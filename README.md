@@ -16,6 +16,20 @@ npm run dev        # http://localhost:5173 (also on your LAN IP for phone testin
 npm run build      # static bundle in client/dist
 ```
 
+## Deploy to DigitalOcean
+
+This prototype is a static Vite site; it does not need an app server or environment variables.
+
+1. Push this repository to GitHub, then in DigitalOcean choose **Create** > **Apps** and connect the repository and branch.
+2. Configure the app component as a **Static Site** with these values:
+   - Source directory: `client`
+   - Build command: `npm run build`
+   - Output directory: `dist`
+3. Deploy. DigitalOcean will provide an HTTPS URL; add a custom domain in the app's **Settings** if desired.
+4. For Telegram, set the Mini App URL in BotFather to the deployed HTTPS URL.
+
+Every push to the selected branch will trigger a new build and deployment. Optional custom avatars belong in `client/public/models/`; they are copied into the published site automatically.
+
 **Controls (Play mode):**
 - Tap the deck to walk there (or use WASD/arrow keys).
 - Tap drifting debris to hook it. Tap open water to fish.
