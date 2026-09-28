@@ -1,0 +1,155 @@
+// Stylized shallow-sea water: depth-tinted and translucent (the sandy seabed and fish show
+// through), animated caustics, lacy shoreline foam that surges in and out, and sun glitter.
+
+import * as THREE from 'three';
+import { WORLD } from './Terrain';
+
+const vertex = /* glsl */ `
+#include <common>
+#include <fog_pars_vertex>
+varying vec3 vWorld;
+void main() {
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorld = wp.xyz;
+  vec4 mvPosition = viewMatrix * wp;
+  gl_Position = projectionMatrix * mvPosition;
+  #include <fog_vertex>
+}`;
+
+const fragment = /* glsl */ `
+#include <common>
+#include <fog_pars_fragment>
+uniform float uTime;
+uniform sampler2D uDepth;
+uniform float uWorld;
+uniform vec3 uShallow;
+uniform vec3 uMid;
+uniform vec3 uDeep;
+uniform vec3 uSunDir;
+varying vec3 vWorld;
+
+vec2 h2(vec2 p) {
+  p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+  return fract(sin(p) * 43758.5453);
+}
+float vnoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = h2(i).x, b = h2(i + vec2(1.0, 0.0)).x, c = h2(i + vec2(0.0, 1.0)).x, d = h2(i + vec2(1.0, 1.0)).x;
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+float fbm(vec2 p) {
+  float s = 0.0, a = 0.5;
+  for (int i = 0; i < 4; i++) { s += a * vnoise(p); p = p * 2.03 + 11.7; a *= 0.5; }
+  return s;
+}
+// x: distance to nearest animated cell point, y: distance to cell border (F2 - F1)
+vec2 voronoi(vec2 x, float t) {
+  vec2 n = floor(x), f = fract(x);
+  float f1 = 8.0, f2 = 8.0;
+  for (int j = -1; j <= 1; j++)
+  for (int i = -1; i <= 1; i++) {
+    vec2 g = vec2(float(i), float(j));
+    vec2 o = 0.5 + 0.45 * sin(t + 6.2831 * h2(n + g));
+    float d = length(g + o - f);
+    if (d < f1) { f2 = f1; f1 = d; } else if (d < f2) { f2 = d; }
+  }
+  return vec2(f1, f2 - f1);
+}
+
+void main() {
+  vec2 p = vWorld.xz;
+  float depth = texture2D(uDepth, p / uWorld + 0.5).r * 6.0;
+  float dn = clamp(depth / 5.0, 0.0, 1.0);
+  vec2 wob = vec2(fbm(p * 0.12 + uTime * 0.05), fbm(p * 0.12 - uTime * 0.04 + 7.3)) - 0.5;
+
+  // body color by depth
+  vec3 col = mix(uShallow, uMid, smoothstep(0.0, 0.45, dn));
+  col = mix(col, uDeep, smoothstep(0.35, 1.0, dn));
+  col *= 0.96 + 0.08 * fbm(p * 0.04 + uTime * 0.01);
+
+  // caustic web, strongest in the shallows
+  vec2 cp = p * 0.34 + wob * 1.4;
+  float c1 = 1.0 - smoothstep(0.0, 0.085, voronoi(cp, uTime * 0.9).y);
+  float c2 = 1.0 - smoothstep(0.0, 0.07, voronoi(cp * 0.63 + 3.1, uTime * 0.6 + 2.0).y);
+  float caust = max(c1 * 0.8, c2 * 0.6) * (1.0 - smoothstep(0.02, 0.8, dn));
+  col += caust * vec3(0.55, 0.8, 0.72) * 0.32;
+
+  // soft broad ripples on the surface
+  float rip = vnoise(p * 0.45 + wob * 3.0 + vec2(uTime * 0.12, -uTime * 0.08));
+  col += smoothstep(0.62, 0.9, rip) * 0.035;
+
+  // sun glitter: sparkles concentrated where the sun reflects toward the camera
+  vec3 V = normalize(cameraPosition - vWorld);
+  vec3 N = normalize(vec3(wob.x * 0.35, 1.0, wob.y * 0.35));
+  float spec = pow(max(dot(reflect(-uSunDir, N), V), 0.0), 60.0);
+  float g1 = vnoise(p * 4.5 + wob * 6.0 + vec2(uTime * 1.1, uTime * 0.5));
+  float g2 = vnoise(p * 6.1 - wob * 5.0 - vec2(uTime * 0.6, uTime * 0.9) + 5.0);
+  float gg = g1 * g2 * 1.75;
+  float glint = smoothstep(0.955, 1.0, gg) * spec * 2.0;
+  col += min(glint, 1.0) * 0.85;
+  col += spec * 0.08;
+
+  // lacy shore foam that surges back and forth
+  float n = fbm(p * 0.45 + vec2(uTime * 0.03, 0.0));
+  float surge = 0.5 + 0.5 * sin(uTime * 0.55 + n * 3.0);
+  float edge = 0.14 + 0.28 * surge;
+  float dd = depth + (n - 0.5) * 0.22;
+  float band = 1.0 - smoothstep(edge - 0.015, edge, dd);
+  float cell = voronoi(p * 1.5 + wob, uTime * 0.35).x;
+  float holeT = mix(0.0, 0.5, smoothstep(0.0, edge, dd));
+  float lace = band * smoothstep(holeT, holeT + 0.05, cell);
+  float solid = 1.0 - smoothstep(0.04, 0.09, dd);
+  float rim = (1.0 - smoothstep(0.0, 0.035, abs(dd - edge))) * step(0.12, cell);
+  // a fading second wave left behind as the surge retreats
+  float trail = (1.0 - smoothstep(0.0, 0.03, abs(dd - edge - 0.18))) * step(0.3, cell) * (1.0 - surge) * 0.8;
+  float foam = clamp(max(max(solid, lace), max(rim, trail)), 0.0, 1.0);
+  foam *= step(0.005, depth + 0.02);
+
+  float alpha = mix(0.28, 0.97, smoothstep(0.0, 0.75, dn));
+  col = mix(col, vec3(1.0), foam * 0.95);
+  alpha = max(alpha, foam * 0.97);
+
+  gl_FragColor = vec4(col, alpha);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+  #include <fog_fragment>
+}`;
+
+export class Water {
+  mesh: THREE.Mesh;
+  private uniforms: Record<string, THREE.IUniform>;
+
+  constructor(depthTex: THREE.Texture, sunDir: THREE.Vector3) {
+    this.uniforms = THREE.UniformsUtils.merge([
+      THREE.UniformsLib.fog,
+      {
+        uTime: { value: 0 },
+        uDepth: { value: null },
+        uWorld: { value: WORLD },
+        uShallow: { value: new THREE.Color('#9be8d6') },
+        uMid: { value: new THREE.Color('#62cbc6') },
+        uDeep: { value: new THREE.Color('#44adb5') },
+        uSunDir: { value: new THREE.Vector3() },
+      },
+    ]);
+    this.uniforms.uDepth.value = depthTex;
+    this.uniforms.uSunDir.value = sunDir.clone();
+    const mat = new THREE.ShaderMaterial({
+      vertexShader: vertex,
+      fragmentShader: fragment,
+      uniforms: this.uniforms,
+      transparent: true,
+      depthWrite: false,
+      fog: true,
+    });
+    const geo = new THREE.PlaneGeometry(900, 900, 1, 1);
+    geo.rotateX(-Math.PI / 2);
+    this.mesh = new THREE.Mesh(geo, mat);
+    this.mesh.renderOrder = -1; // first among transparents; ripples/particles draw on top
+  }
+
+  update(t: number) {
+    this.uniforms.uTime.value = t;
+  }
+}

@@ -1,0 +1,133 @@
+// Open sea: a sandy seabed with a few reef shallows. One analytic height function drives the
+// seabed mesh, the water depth texture, and gameplay queries so they always agree.
+
+import * as THREE from 'three';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { fbm, noise2, smoothstep } from '../util/math';
+
+export const WORLD = 170; // size of the detailed seabed square (meters)
+
+/** Reef shallows: where caustics show and a few special fish live. */
+export const REEFS = [
+  { x: -30, z: 16, r: 9, top: -1.3 },
+  { x: 29, z: -22, r: 8, top: -1.1 },
+  { x: 10, z: 36, r: 7, top: -1.6 },
+  { x: -20, z: -34, r: 6, top: -1.8 },
+];
+
+export function terrainHeight(x: number, z: number): number {
+  let h = -6.2 + fbm(x * 0.03, z * 0.03, 3) * 1.6 + fbm(x * 0.2, z * 0.2, 2) * 0.18;
+  for (const r of REEFS) {
+    const d = Math.hypot(x - r.x, z - r.z) / (r.r * (1 + fbm(x * 0.12 + r.x, z * 0.12, 2) * 0.35));
+    const k = 1 - smoothstep(0.2, 1.15, d);
+    if (k > 0) h = Math.max(h, h + (r.top - h) * k + fbm(x * 0.4, z * 0.4, 2) * 0.25 * k);
+  }
+  return h;
+}
+
+// ---------------------------------------------------------------- reef rocks
+export interface RockDef { x: number; z: number; r: number; sy: number; lift: number; seed: number }
+
+export const ROCKS: RockDef[] = [];
+{
+  let seed = 1;
+  for (const reef of REEFS) {
+    for (let k = 0; k < 6; k++) {
+      const a = k * 2.3 + reef.x, d = reef.r * (0.15 + ((k * 37) % 10) / 14);
+      const breach = k === 0;
+      ROCKS.push({ x: reef.x + Math.cos(a) * d, z: reef.z + Math.sin(a) * d, r: breach ? 1.5 : 0.8 + (k % 3) * 0.4, sy: breach ? 1.7 : 0.8, lift: breach ? 0.3 : -0.2, seed: seed++ });
+    }
+  }
+}
+
+export const rockBase = (r: RockDef) => terrainHeight(r.x, r.z) - r.r * 0.35 + r.lift;
+
+function rockSurface(x: number, z: number) {
+  let best = -Infinity;
+  for (const r of ROCKS) {
+    const d = Math.hypot(x - r.x, z - r.z) / (r.r * 1.02);
+    if (d < 1) best = Math.max(best, rockBase(r) + r.r * r.sy * Math.sqrt(1 - d * d));
+  }
+  return best;
+}
+
+export function groundHeight(x: number, z: number) {
+  return Math.max(terrainHeight(x, z), rockSurface(x, z));
+}
+export const waterDepth = (x: number, z: number) => Math.max(0, -groundHeight(x, z));
+
+export function createRocks(): THREE.Mesh {
+  const parts: THREE.BufferGeometry[] = [];
+  for (const r of ROCKS) {
+    let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(1, 3);
+    g.deleteAttribute('normal');
+    g.deleteAttribute('uv');
+    g = mergeVertices(g);
+    const pos = g.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i), vy = pos.getY(i), vz = pos.getZ(i);
+      const k = 1 + noise2(vx * 1.3 + r.seed * 3, vz * 1.3 + vy, r.seed) * 0.16 + noise2(vx * 3 + vy, vz * 3, r.seed + 9) * 0.05;
+      pos.setXYZ(i, vx * k, Math.max(vy * k, -0.6), vz * k);
+    }
+    g.computeVertexNormals();
+    g.applyMatrix4(new THREE.Matrix4().compose(
+      new THREE.Vector3(r.x, rockBase(r), r.z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(0, r.seed * 1.7, 0)),
+      new THREE.Vector3(r.r * 1.05, r.r * r.sy, r.r * 0.95),
+    ));
+    parts.push(g);
+  }
+  const mesh = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshStandardMaterial({ color: '#b9c2b8', roughness: 0.92 }));
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+// ---------------------------------------------------------------- seabed mesh
+const SAND = new THREE.Color('#e6d6a6');
+const DEEP = new THREE.Color('#6fb3aa');
+const WEED = new THREE.Color('#7f9f6a');
+
+export function createTerrain(): THREE.Mesh {
+  const seg = 200;
+  const geo = new THREE.PlaneGeometry(WORLD, WORLD, seg, seg);
+  geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const colors = new Float32Array(pos.count * 3);
+  const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i);
+    const h = terrainHeight(x, z);
+    pos.setY(i, h);
+    c.copy(SAND).lerp(DEEP, smoothstep(1, 6, -h));
+    const w = noise2(x * 0.3, z * 0.3, 11);
+    if (h > -3 && w > 0.2) c.lerp(WEED, Math.min(1, (w - 0.2) * 2));
+    c.multiplyScalar(0.95 + 0.1 * noise2(x * 0.7, z * 0.7, 3));
+    colors.set([c.r, c.g, c.b], i * 3);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97 }));
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+/** Depth (meters/6) in R, sampled by the water shader for color, caustics, and foam. */
+export function createDepthTexture(n = 320): THREE.DataTexture {
+  const data = new Uint8Array(n * n * 4);
+  for (let j = 0; j < n; j++) {
+    for (let i = 0; i < n; i++) {
+      const x = ((i + 0.5) / n - 0.5) * WORLD;
+      const z = ((j + 0.5) / n - 0.5) * WORLD;
+      const k = (j * n + i) * 4;
+      data[k] = Math.round(Math.min(1, waterDepth(x, z) / 6) * 255);
+      data[k + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
