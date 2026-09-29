@@ -49,26 +49,6 @@ function withRim<T extends THREE.Material>(m: T): T {
 export const TOON = withRim(new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: RAMP, side: THREE.DoubleSide }));
 const toonTex = (map: THREE.Texture) => withRim(new THREE.MeshToonMaterial({ map, gradientMap: RAMP, side: THREE.DoubleSide }));
 
-/** Inverted-hull outline whose width scales with view distance (≈ constant pixel width). */
-export const OUTLINE = new THREE.ShaderMaterial({
-  side: THREE.BackSide,
-  uniforms: { uColor: { value: new THREE.Color('#2a1c18') }, uWidth: { value: 0.0036 } },
-  vertexShader: /* glsl */ `
-    uniform float uWidth;
-    void main() {
-      vec4 mv = modelViewMatrix * vec4(position, 1.0);
-      vec3 n = normalize(normalMatrix * normal);
-      mv.xyz += n * uWidth * clamp(-mv.z, 1.0, 40.0);
-      gl_Position = projectionMatrix * mv;
-    }`,
-  fragmentShader: /* glsl */ `
-    uniform vec3 uColor;
-    void main() {
-      gl_FragColor = vec4(uColor, 1.0);
-      #include <colorspace_fragment>
-    }`,
-});
-
 // ---------------------------------------------------------------- geometry helpers
 /** Flip a geometry so its normals point away from the vertical axis through `c` (lathe/shell winding varies). */
 function orientOutward(g: THREE.BufferGeometry, c = V(0, 0, 0)) {
@@ -101,12 +81,12 @@ function latheUV(pts: [number, number][], seg = 28) {
   return orientOutward(g);
 }
 
-/** A textured toon mesh plus its ink outline. */
+/** A textured toon mesh, positioned and optionally flattened in z. */
 function inked(geo: THREE.BufferGeometry, mat: THREE.Material, t: { x?: number; y?: number; z?: number; sz?: number } = {}) {
   const g = new THREE.Group();
   const m = new THREE.Mesh(geo, mat);
   m.castShadow = m.receiveShadow = true;
-  g.add(m, new THREE.Mesh(geo, OUTLINE));
+  g.add(m);
   g.position.set(t.x ?? 0, t.y ?? 0, t.z ?? 0);
   g.scale.z = t.sz ?? 1;
   return g;
@@ -289,7 +269,7 @@ function kit() {
   k.ao = 0;
   return k;
 }
-const built = (k: Kit) => k.build({ material: TOON, outline: OUTLINE });
+const built = (k: Kit) => k.build({ material: TOON });
 
 export function buildAvatar(): AvatarParts {
   const body = new THREE.Group();
@@ -433,7 +413,7 @@ export function buildAvatar(): AvatarParts {
   }
   body.traverse((o) => {
     const m = o as THREE.Mesh;
-    if (m.isMesh && m.material !== OUTLINE) (m.castShadow = true), (m.receiveShadow = true);
+    if (m.isMesh) (m.castShadow = true), (m.receiveShadow = true);
   });
   return { body, legs, arms };
 }
@@ -447,12 +427,9 @@ export function buildHat(map: THREE.Texture) {
   const rim = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.022, 10, 72), matOf({ color: '#b5b85a' }));
   rim.rotation.x = Math.PI / 2;
   rim.position.y = 1.83;
-  const rimLine = new THREE.Mesh(rim.geometry, OUTLINE);
-  rimLine.rotation.copy(rim.rotation);
-  rimLine.position.copy(rim.position);
   const knot = new THREE.Mesh(new THREE.SphereGeometry(0.04, 12, 10), matOf({ color: '#b39a5f' }));
   knot.position.y = 2.3;
-  hat.add(cone, rim, rimLine, knot);
+  hat.add(cone, rim, knot);
   cone.castShadow = rim.castShadow = true;
   return hat;
 }

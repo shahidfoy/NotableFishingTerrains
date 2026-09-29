@@ -23,6 +23,16 @@ export function initTelegram() {
     tg.setHeaderColor('#9fd9d6');
     tg.setBackgroundColor('#9fd9d6');
   }
+  // Edge-to-edge (Bot API 8.0+). Clients that refuse it fire fullscreenFailed and stay
+  // expanded, which is the old behaviour. The HUD keeps clear of the overlaid Telegram
+  // controls through --tg-content-safe-area-inset-*, which styles.css folds into --safe-top.
+  if (tg.isVersionAtLeast?.('8.0') && !tg.isFullscreen) {
+    try {
+      tg.requestFullscreen?.();
+    } catch {
+      /* stays expanded */
+    }
+  }
 }
 
 type Impact = 'light' | 'medium' | 'heavy' | 'rigid' | 'soft';
