@@ -9,13 +9,16 @@
   --shadow: 0 3px 0 rgba(58, 48, 36, 0.35);
   --safe-top: max(env(safe-area-inset-top), var(--tg-content-safe-area-inset-top, 0px) + var(--tg-safe-area-inset-top, 0px));
   --safe-bottom: max(env(safe-area-inset-bottom), var(--tg-safe-area-inset-bottom, 0px));
-  --vh: var(--tg-viewport-stable-height, 100dvh);
+  /* The Telegram SDK also sets --tg-viewport-stable-height outside Telegram, to 100vh, which on mobile
+     browsers includes the area behind the address bar — so only trust it inside Telegram (html.tg). */
+  --vh: 100dvh;
   font-family: 'Fredoka', ui-rounded, 'Segoe UI', system-ui, sans-serif;
   color: var(--ink);
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #9fd9d6; overscroll-behavior: none; user-select: none; -webkit-user-select: none; }
+html.tg { --vh: var(--tg-viewport-stable-height, 100dvh); }
 #app { position: fixed; inset: 0; height: var(--vh); }
 #scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 button { font: inherit; color: inherit; cursor: pointer; }
@@ -61,13 +64,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .actionbtn.pressed { transform: translateY(2px); box-shadow: 0 1px 0 rgba(58, 48, 36, 0.35); filter: brightness(0.92); }
 .actionbtn.strike { background: var(--red); animation: pop 0.3s ease-out infinite alternate; }
 
-.modes { display: flex; gap: 6px; background: var(--cream); border: 2.5px solid var(--ink); border-radius: 22px; padding: 5px; box-shadow: var(--shadow); }
+.modes { display: flex; max-width: calc(100% - 16px); gap: 6px; background: var(--cream); border: 2.5px solid var(--ink); border-radius: 22px; padding: 5px; box-shadow: var(--shadow); }
 .modes button { display: flex; flex-direction: column; align-items: center; gap: 1px; border: 0; background: transparent; padding: 5px 12px; border-radius: 16px; font-size: 13px; font-weight: 600; min-width: 64px; }
 .modes button .ic { width: 28px; height: 28px; }
 .modes button.on { background: var(--cream-2); box-shadow: inset 0 0 0 2px var(--ink); }
 
 /* ---------- fight meter */
-.fight { position: absolute; top: calc(var(--safe-top) + 64px); left: 50%; transform: translateX(-50%); width: min(340px, calc(100% - 24px)); background: var(--cream); border: 2.5px solid var(--ink); border-radius: 18px; padding: 8px 12px; box-shadow: var(--shadow); display: grid; gap: 6px; }
+.fight { position: absolute; top: calc(var(--safe-top) + var(--topbar-h, 54px) + 18px); left: 50%; transform: translateX(-50%); width: min(340px, calc(100% - 24px)); background: var(--cream); border: 2.5px solid var(--ink); border-radius: 18px; padding: 8px 12px; box-shadow: var(--shadow); display: grid; gap: 6px; }
 .fight.surge { animation: shake 0.12s linear infinite; }
 @keyframes shake { 25% { transform: translateX(calc(-50% - 2px)); } 75% { transform: translateX(calc(-50% + 2px)); } }
 .meter { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
@@ -88,7 +91,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .floater { position: absolute; left: 0; top: 0; font-weight: 700; font-size: 17px; color: var(--cream); -webkit-text-stroke: 1px var(--ink); text-shadow: 0 2px 0 var(--ink); white-space: nowrap; }
 
 /* ---------- toast */
-.toast { position: absolute; top: calc(var(--safe-top) + 64px); left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--cream); padding: 8px 16px; border-radius: 999px; font-weight: 500; font-size: 15px; animation: pop 0.2s ease-out; white-space: nowrap; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; }
+.toast { position: absolute; top: calc(var(--safe-top) + var(--topbar-h, 54px) + 18px); left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--cream); padding: 8px 16px; border-radius: 999px; font-weight: 500; font-size: 15px; animation: pop 0.2s ease-out; white-space: nowrap; max-width: calc(100% - 24px); overflow: hidden; text-overflow: ellipsis; }
 .toast.good { background: #2f7d4f; }
 .toast.bad { background: #a6392f; }
 
@@ -148,8 +151,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .catch .ribbon { position: absolute; top: -14px; left: 50%; transform: translateX(-50%) rotate(-3deg); background: var(--red); color: var(--cream); border: 2.5px solid var(--ink); border-radius: 999px; padding: 3px 14px; font-weight: 700; font-size: 14px; white-space: nowrap; }
 
 /* ---------- v2: resources, cost chips */
-.topbar .stack { display: grid; gap: 6px; justify-items: start; }
-.pill.mats { gap: 10px; font-size: 15px; padding: 4px 12px 4px 8px; }
+.topbar .stack { display: grid; gap: 6px; justify-items: start; min-width: 0; }
+.pill.cooler { flex: none; }
+.pill.mats { gap: 2px 10px; flex-wrap: wrap; border-radius: 16px; font-size: 15px; padding: 4px 12px 4px 8px; }
 .pill.mats span { display: inline-flex; align-items: center; gap: 3px; }
 .pill.mats b { min-width: 0; }
 .chips { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 4px; }
@@ -161,7 +165,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .row.dim { opacity: 0.55; }
 .need { color: var(--ink-soft); font-size: 12px; white-space: nowrap; }
 .modes button { min-width: 56px; padding: 5px 8px; }
-@media (max-width: 380px) { .modes button { min-width: 50px; padding: 4px 5px; font-size: 12px; } }
+@media (max-width: 380px) { .modes button { min-width: 0; flex: 1 1 0; padding: 4px 5px; font-size: 12px; } }
 .floater.loot { font-size: 15px; color: #fff6d8; }
 .topbar { align-items: flex-start; }
 
@@ -176,3 +180,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .bar.prog { height: 10px; margin-top: 4px; }
 .bar.prog i { background: #f2994a; }
 @media (max-width: 420px) { .modes button { min-width: 46px; padding: 4px 4px; font-size: 11px; } .modes button .ic { width: 24px; height: 24px; } .tier small { display: none; } }
+
+/* ---------- phones: keep the top bar inside the screen */
+@media (max-width: 480px) {
+  .topbar { top: calc(var(--safe-top) + 8px); left: 8px; right: 8px; gap: 6px; }
+  .pill { font-size: 16px; padding: 5px 10px 5px 6px; gap: 5px; }
+  .pill small { font-size: 11px; }
+  .pill.mats { font-size: 13px; gap: 2px 7px; padding: 3px 9px 3px 6px; }
+  .pill.mats span { gap: 2px; }
+  .hint { border-radius: 20px; text-align: center; font-size: 15px; }
+}
+@media (max-width: 380px) { .modes { width: calc(100% - 16px); } .modes button { min-width: 0; flex: 1 1 0; padding: 4px 2px; } }

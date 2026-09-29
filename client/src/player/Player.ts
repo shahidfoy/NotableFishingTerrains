@@ -1,4 +1,4 @@
-// The player: a wild-haired wandering swordsman (inspired by the brief: red short-sleeve
+// The player: a wandering swordsman (inspired by the brief: red short-sleeve
 // jinbei, baggy navy shorts, wrist tattoos, geta, sword on the back) under a woven bamboo hat.
 // The body comes from Avatar.ts (anime toon style) or, if present, a VRM file (Vrm.ts).
 // Walks the deck/stairs/dock (tap-to-move or WASD) and holds a rod that bends under load.

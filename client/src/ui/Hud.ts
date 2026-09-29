@@ -87,6 +87,9 @@ export class Hud {
     this.sheet = this.q('.sheet');
     this.toastEl = this.q('.toast');
     this.floatLayer = this.q('.floaters');
+    // Fight meter / toasts sit just below the top bar, whose height varies (resources wrap on narrow phones).
+    const topbar = this.q('.topbar');
+    new ResizeObserver(() => this.el.style.setProperty('--topbar-h', `${topbar.offsetHeight}px`)).observe(topbar);
 
     this.el.addEventListener('click', (e) => {
       const t = (e.target as HTMLElement).closest('[data-act],[data-mode]') as HTMLElement | null;

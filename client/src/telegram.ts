@@ -14,6 +14,7 @@ export const tg: any = raw && raw.initData ? raw : null;
 
 export function initTelegram() {
   if (!tg) return;
+  document.documentElement.classList.add('tg');
   tg.ready();
   tg.expand();
   // Vertical swipes would close the app while panning the camera.
