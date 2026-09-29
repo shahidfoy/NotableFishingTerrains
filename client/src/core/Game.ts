@@ -98,6 +98,9 @@ export class Game {
     });
 
     this.onResize();
+    // Telegram resizes the viewport by changing --tg-viewport-stable-height (expand animation,
+    // keyboard), which moves #app without always firing a window resize — so watch the element.
+    new ResizeObserver(() => this.onResize()).observe(this.app);
     window.addEventListener('resize', () => this.onResize());
     document.addEventListener('visibilitychange', () => document.hidden && this.persist());
     window.addEventListener('pagehide', () => this.persist());
