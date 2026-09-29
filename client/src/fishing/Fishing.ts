@@ -9,7 +9,7 @@ import { clamp, damp, lerp } from '../util/math';
 import { Particles, Ripples } from '../world/Effects';
 import { waterDepth } from '../world/Terrain';
 import type { Player } from '../player/Player';
-import { FishSchool, fishGeometry } from './FishSchool';
+import { FishSchool, fishGeometry, swimmable } from './FishSchool';
 
 type Phase = 'idle' | 'windup' | 'casting' | 'waiting' | 'nibble' | 'bite' | 'fight' | 'landing' | 'reelback' | 'haul';
 
@@ -82,6 +82,7 @@ export class Fishing {
   private line = new Line();
   private hooked: THREE.Mesh;
   private hookedMat = new THREE.MeshStandardMaterial({ color: '#888', roughness: 0.5, transparent: true, opacity: 0.85 });
+  private hookedSwim = swimmable(this.hookedMat);
   private bobPos = new THREE.Vector3();
   private castFrom = new THREE.Vector3();
   private castTo = new THREE.Vector3();
@@ -472,7 +473,12 @@ export class Fishing {
     this.bobPos.y = -0.08 + Math.sin(this.t * 12) * 0.04;
     this.hooked.position.set(this.bobPos.x, -0.35, this.bobPos.z);
     const toTip = Math.atan2(this.bobPos.x - tip.x, this.bobPos.z - tip.z);
-    this.hooked.rotation.set(0, toTip + Math.sin(this.t * (this.surge ? 22 : 9)) * (this.surge ? 0.6 : 0.25), 0);
+    this.hooked.rotation.set(0, toTip + Math.sin(this.t * (this.surge ? 11 : 4)) * (this.surge ? 0.35 : 0.12), 0);
+    // thrash hard during surges, steady tail beat while being reeled
+    const sw = this.hookedSwim.value;
+    sw.x += dt * (this.surge ? 24 : 12);
+    sw.y = this.surge ? 0.2 : 0.11;
+    sw.z = 0;
     {
       const o = this.fisher.position;
       let rel = Math.atan2(this.bobPos.x - o.x, this.bobPos.z - o.z) - this.fisher.facing;

@@ -63,7 +63,10 @@ export const OUTLINE = new THREE.ShaderMaterial({
     }`,
   fragmentShader: /* glsl */ `
     uniform vec3 uColor;
-    void main() { gl_FragColor = vec4(uColor, 1.0); #include <colorspace_fragment> }`,
+    void main() {
+      gl_FragColor = vec4(uColor, 1.0);
+      #include <colorspace_fragment>
+    }`,
 });
 
 // ---------------------------------------------------------------- geometry helpers
@@ -181,6 +184,22 @@ function deformHead(g: THREE.BufferGeometry, r: number) {
   }
   g.computeVertexNormals();
   return g;
+}
+
+/** Hair cap: a head-shaped shell trimmed to a hairline — high on the forehead, down to the ears, lower at the nape. */
+function hairShell(r: number) {
+  const g = new THREE.SphereGeometry(r, 48, 32);
+  const p = g.attributes.position as THREE.BufferAttribute, idx = g.index!;
+  const keep: number[] = [];
+  const d = new THREE.Vector3();
+  for (let i = 0; i < idx.count; i += 3) {
+    const a = idx.getX(i), b = idx.getX(i + 1), c = idx.getX(i + 2);
+    d.set(p.getX(a) + p.getX(b) + p.getX(c), p.getY(a) + p.getY(b) + p.getY(c), p.getZ(a) + p.getZ(b) + p.getZ(c)).normalize();
+    const hairline = d.z > 0 ? THREE.MathUtils.lerp(-0.02, 0.44, d.z) : THREE.MathUtils.lerp(-0.02, -0.62, -d.z);
+    if (d.y > hairline) keep.push(a, b, c);
+  }
+  g.setIndex(keep);
+  return deformHead(g, r);
 }
 
 /** Painted anime face: sharp eyes, scowling brows, tiny nose and a smirk. */
@@ -350,25 +369,31 @@ export function buildAvatar(): AvatarParts {
   const HR = 0.122, HY = 1.66;
   k.add(deformHead(new THREE.SphereGeometry(HR, 28, 20), HR), PAL.skin, { y: HY, z: 0.005 });
   for (const s of [-1, 1]) k.add(new THREE.SphereGeometry(0.024, 10, 8), PAL.skinShade, { x: s * 0.106, y: HY - 0.005, z: -0.005, sz: 0.6 });
-  // hair: cap tilted back to leave a hairline, then wild clumps all around (seeded, stable)
-  k.add(new THREE.SphereGeometry(0.121, 24, 16, 0, Math.PI * 2, 0, 1.8), PAL.hair, { y: HY + 0.015, z: -0.012, rx: -0.42, sx: 1.05 });
+  // hair: the head shape scaled up and trimmed to a hairline (so no scalp pokes through), then soft
+  // clumps lying along it — a side-swept fringe in front, flowing down the sides and back
+  const HS = HR * 1.09;
+  k.add(hairShell(HS), PAL.hair, { y: HY, z: 0.005 });
+  const onHead = (yaw: number, el: number, lift = 0.012) => {
+    // same squash as deformHead so clumps hug the jaw/nape instead of flaring out
+    const r = HS + lift, k = el < 0 ? Math.pow(-Math.sin(el), 1.3) : 0;
+    const x = Math.sin(yaw) * Math.cos(el) * r * (1 - 0.3 * k), z = Math.cos(yaw) * Math.cos(el) * r * (1 - 0.12 * k);
+    return V(x, HY + Math.sin(el) * r * (el > 0 ? 1.06 : 1 + 0.12 * k), 0.005 + z);
+  };
   const rng = mulberry32(1987);
-  const center = V(0, HY + 0.025, -0.015);
-  for (let n = 0; n < 34; n++) {
-    const yaw = (n / 34) * Math.PI * 2 + rng() * 0.3;
-    const front = Math.cos(yaw) > 0.45;
-    if (front && Math.abs(Math.sin(yaw)) < 0.2) continue; // keep the eyes visible
-    const el = front ? 0.35 + rng() * 0.3 : -0.3 + rng() * 0.95;
-    const dir = V(Math.sin(yaw) * Math.cos(el), Math.sin(el), Math.cos(yaw) * Math.cos(el)).normalize();
-    const root = center.clone().addScaledVector(dir, 0.112);
-    const len = front ? 0.07 + rng() * 0.05 : 0.14 + rng() * 0.14;
-    // bangs droop over the forehead; the rest flares out and curls up
-    const out = front ? V(dir.x * 0.9, -0.8, dir.z * 0.9).normalize() : V(dir.x * 1.2, Math.max(dir.y, -0.2) + 0.05, dir.z * 1.2 - 0.25).normalize();
-    const curl = V(rng() - 0.5, rng() * 0.6, rng() - 0.5).multiplyScalar(len * 0.35);
-    const pts = [root, root.clone().addScaledVector(dir, len * 0.3), root.clone().addScaledVector(out, len * 0.7).add(curl.clone().multiplyScalar(0.5)), root.clone().addScaledVector(out, len).add(curl)];
-    k.add(strand(pts, 0.045 + rng() * 0.03, { flat: 0.6, segs: 7, radial: 6 }), PAL.hair);
+  for (let n = 0; n < 5; n++) {
+    const yaw = -0.62 + n * 0.28, sweep = 0.22 + rng() * 0.08;
+    // roots start inside the cap so the thick end of each clump doesn't poke up at the crown
+    const pts = [onHead(yaw - 0.1, 1.15, -0.02), onHead(yaw, 0.8), onHead(yaw + sweep * 0.6, 0.55, 0.014), onHead(yaw + sweep, 0.4, 0.016)];
+    k.add(strand(pts, 0.03 + rng() * 0.008, { flat: 0.55, segs: 8, radial: 6 }), PAL.hair);
   }
-  for (const s of [-1, 1]) k.add(strand([V(s * 0.1, HY + 0.03, 0.02), V(s * 0.108, HY - 0.03, 0.03), V(s * 0.1, HY - 0.07, 0.035)], 0.014, { flat: 0.5 }), PAL.hair);
+  for (let n = 0; n < 16; n++) {
+    const yaw = Math.PI * 0.56 + (n / 15) * Math.PI * 0.88 + (rng() - 0.5) * 0.1; // sides and back
+    const endEl = -0.05 - 0.5 * Math.max(0, -Math.cos(yaw)) - rng() * 0.06;
+    const pts = [onHead(yaw, 1.05, -0.02), onHead(yaw, 0.7), onHead(yaw, 0.25), onHead(yaw, endEl, 0.008)];
+    k.add(strand(pts, 0.03 + rng() * 0.008, { flat: 0.55, segs: 8, radial: 6 }), PAL.hair);
+  }
+  // sideburns just in front of the ears
+  for (const s of [-1, 1]) k.add(strand([onHead(s * 1.2, 0.3), onHead(s * 1.22, 0.05), onHead(s * 1.25, -0.2, 0.004)], 0.016, { flat: 0.5 }), PAL.hair);
   // sword across the back
   k.with({ y: 1.22, z: -0.19, rz: 0.85 }, () => {
     k.cyl(0.028, 0.026, 0.78, PAL.sheath, { y: -0.18 }, 14);
