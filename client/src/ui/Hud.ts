@@ -15,7 +15,7 @@ import { speciesArt } from './fishArt';
 import { icon } from './icons';
 
 export type Mode = 'play' | 'build';
-export type SheetKind = 'shop' | 'bag' | 'journal' | 'tile' | 'expand' | 'struct' | 'bed' | 'craft' | 'smelter' | 'tackle' | 'smoke' | 'dock';
+export type SheetKind = 'shop' | 'bag' | 'journal' | 'tile' | 'expand' | 'struct' | 'bed' | 'craft' | 'smelter' | 'tackle' | 'smoke' | 'dock' | 'help';
 
 export interface HudHandlers {
   mode(m: Mode): void;
@@ -87,6 +87,10 @@ export class Hud {
       <div class="fight hidden">
         <div class="meter"><span>Tension</span><div class="bar"><i data-tension></i></div></div>
         <div class="meter"><span>Distance</span><div class="bar dist"><i data-progress></i><em data-fishicon>${icon.fish('#3a3024')}</em></div></div>
+      </div>
+      <div class="sidebtns">
+        <button class="roundbtn" data-act="camRotate" aria-label="Rotate camera 90°"><i class="ic">${icon.rotate}</i></button>
+        <button class="roundbtn" data-act="open" data-arg="help" aria-label="How to play"><b>?</b></button>
       </div>
       <div class="floaters"></div>
       <div class="bottom">
@@ -291,12 +295,29 @@ export class Hud {
       tackle: () => [`Tackle Shop${this.store.shopTier ? ` · Lv ${this.store.shopTier}` : ''}`, this.gearHtml()],
       smoke: () => ['Smokehouse', this.smokeHtml()],
       dock: () => ['Wooden dock', this.dockHtml()],
+      help: () => ['How to play', this.helpHtml()],
     };
     if (!this.open) return;
     const [title, body] = views[this.open]();
     if (!body) return this.closeSheet();
     inner.innerHTML = `<header><h1>${title}</h1><button class="x" data-act="close">${icon.close}</button></header><div class="body">${body}</div>`;
     (inner.querySelector('.body') as HTMLElement).scrollTop = scroll;
+  }
+
+  private helpHtml() {
+    const step = (ic: string, title: string, text: string) =>
+      `<div class="row"><i class="ic">${ic}</i><div class="grow"><b>${title}</b><small>${text}</small></div></div>`;
+    return [
+      step(icon.rod, 'Fish', 'Tap the water to cast. When the float dips, hold Strike! and reel. Keep the tension bar out of the red or the line snaps.'),
+      step(icon.wood, 'Collect debris', 'Tap drifting wood and junk to hook it for wood, scrap and rope.'),
+      step(icon.plus, 'Walk', 'Tap your deck to walk there, or use WASD / arrow keys.'),
+      step(icon.cooler, 'Sell', 'Catches go in your cooler. Open the Bag and sell them for coins.'),
+      step(icon.hammer, 'Build', 'Switch to Build, then tap a + to add platforms or a tile to place structures. Drag to pan the view.'),
+      step(icon.shop, 'Upgrade', 'Spend coins in the Shop on better rods, lures, boats and docks to reach rarer fish and dragons.'),
+      step(icon.rotate, 'Rotate the view', 'Tap the round arrow button (or press R) to turn the camera 90°. Pinch or scroll to zoom.'),
+      `<button class="btn primary wide" data-act="close">Let’s fish!</button>`,
+      `<p class="note">You can reopen this any time with the ? button.</p>`,
+    ].join('');
   }
 
   private chips(c: Cost) {

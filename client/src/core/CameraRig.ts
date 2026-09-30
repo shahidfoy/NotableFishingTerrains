@@ -12,6 +12,7 @@ export class CameraRig {
   goalDist = 30;
   pitch = THREE.MathUtils.degToRad(38);
   yaw = THREE.MathUtils.degToRad(46.5);
+  goalYaw = this.yaw;
   minDist = 12;
   maxDist = 70;
   bound = 42; // far enough to pan out along a fully extended dock
@@ -55,7 +56,13 @@ export class CameraRig {
     this.goalDist = clamp(this.goalDist * factor, this.minDist, this.maxDist);
   }
 
+  /** Swing the view a quarter turn around the target (smoothed in update). */
+  rotate90() {
+    this.goalYaw += Math.PI / 2;
+  }
+
   update(dt: number) {
+    this.yaw += (this.goalYaw - this.yaw) * damp(8, dt);
     this.target.lerp(this.goal, damp(5, dt));
     this.dist += (this.goalDist - this.dist) * damp(5, dt);
     const h = Math.cos(this.pitch) * this.dist;
