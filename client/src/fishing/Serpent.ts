@@ -429,6 +429,8 @@ export class DragonSea {
   // ---- hooked
   hook(id: string, x: number, z: number, heading: number) {
     if (this.hooked) this.hooked.visible = false;
+    // the dragon circling offshore *is* the one that took the bait: don't show two of it
+    if (this.current && this.current.id === id) this.current.visible = false;
     const s = this.get(this.hookedPool, id);
     s.mode = 'driven';
     s.surge = false;
