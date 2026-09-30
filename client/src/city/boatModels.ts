@@ -78,8 +78,8 @@ export function buildBoat(level: number, pal: number): BoatModel {
       k.cyl(0.35, 0.35, 0.5, '#e0503f', { x: -L * 0.36, y: 0.35, z: -0.3, rx: Math.PI / 2 }, 10); // line drum
     }
   } else {
-    L = 6.6;
-    const W = 2.5;
+    L = 6.6 + (level - 5) * 0.9;
+    const W = 2.5 + (level - 5) * 0.2;
     hull(k, L, W, 0.9, color);
     const cx = L * 0.08;
     k.box(1.9, 1.1, W * 0.74, accent, { x: cx, y: 0.57 });
@@ -96,6 +96,27 @@ export function buildBoat(level: number, pal: number): BoatModel {
     stringLights(k, new THREE.Vector3(cx, 3.1, 0), new THREE.Vector3(-L * 0.5, 2.4, 0), 0.2);
     tinyFisher(k, -L * 0.1, 0.02, 0.6, '#e8b84a');
     tinyFisher(k, L * 0.36, 0.02, -0.3, '#3d6fa3');
+    // the big hulls are salvage haulers: deck cargo, a swinging crane, then a full gantry
+    if (level >= 6) {
+      for (const [dx, dz, col] of [[-1.5, 0.6, '#4aa3c7'], [-1.5, -0.6, '#6e8f5a'], [-2.3, 0, '#e0503f']] as const) {
+        crate(k, dx, 0.04, dz, 0.6, 0.2, col);
+      }
+      k.cyl(0.1, 0.12, 2.2, C.metal, { x: L * 0.02, y: 1.2, z: -1.0 }, 8);
+      k.beam(new THREE.Vector3(L * 0.02, 2.3, -1.0), new THREE.Vector3(L * 0.02 - 1.6, 2.0, -1.4), 0.1, C.metal);
+    }
+    if (level >= 7) {
+      k.box(1.1, 0.7, W * 0.5, accent, { x: cx + 0.15, y: 2.32 });
+      k.box(1.25, 0.08, W * 0.56, shade(color, 0.8), { x: cx + 0.15, y: 2.7 });
+      antenna(k, cx + 0.15, 2.74, 0, 1.4);
+      for (let i = 0; i < 3; i++) k.cyl(0.4, 0.4, 0.8, '#3b6b4a', { x: -L * 0.34, y: 0.45, z: -0.8 + i * 0.8, rx: Math.PI / 2 }, 12);
+    }
+    if (level >= 8) {
+      for (const s of [-1, 1]) k.beam(new THREE.Vector3(L * 0.1, 0.05, s * W * 0.42), new THREE.Vector3(L * 0.1, 3.6, s * 0.3), 0.12, '#e8b84a');
+      k.beam(new THREE.Vector3(L * 0.1, 3.6, -0.35), new THREE.Vector3(L * 0.1, 3.6, 0.35), 0.12, '#e8b84a');
+      stringLights(k, new THREE.Vector3(L * 0.1, 3.7, 0), new THREE.Vector3(-L * 0.5, 2.4, 0), 0.3);
+      k.cyl(0.03, 0.03, 1.2, C.metal, { x: L * 0.44, y: 0.6 }, 5);
+      k.box(0.5, 0.34, 0.03, '#e4574b', { x: L * 0.44 + 0.26, y: 1.05 });
+    }
   }
   const group = k.build();
   return { group, length: L };

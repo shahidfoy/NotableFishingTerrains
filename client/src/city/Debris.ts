@@ -26,9 +26,28 @@ function model(type: string) {
     case 'fronds':
       for (let i = 0; i < 4; i++) k.box(1.2, 0.03, 0.32, i % 2 ? C.leaf : C.leafLight, { ry: i * 0.5, y: i * 0.02 });
       break;
+    case 'kelp':
+      for (let i = 0; i < 6; i++) {
+        const a = i * 1.05;
+        k.box(1.5, 0.03, 0.22, i % 2 ? '#4f7f3f' : '#6e9f4a', { ry: a, y: i * 0.015, x: Math.cos(a) * 0.2, z: Math.sin(a) * 0.2 });
+      }
+      for (let i = 0; i < 3; i++) k.sphere(0.09, '#c8d26a', { x: (i - 1) * 0.35, y: 0.06, z: (i % 2 ? 0.2 : -0.2) }, 6, 5);
+      break;
     case 'barrel':
       k.cyl(0.32, 0.32, 0.9, '#3f7f93', { rz: Math.PI / 2 }, 12);
       for (const x of [-0.3, 0.3]) k.cyl(0.335, 0.335, 0.06, C.metalDark, { x, rz: Math.PI / 2 }, 12);
+      break;
+    case 'buoy':
+      k.sphere(0.34, '#e0503f', { y: 0.05, sy: 1.1 }, 12, 8);
+      k.cyl(0.05, 0.05, 0.5, C.metalDark, { y: 0.45 }, 6);
+      k.sphere(0.09, '#f2efe6', { y: 0.72 }, 8, 6, true);
+      k.cyl(0.36, 0.36, 0.06, '#f2efe6', { y: 0.0 }, 12);
+      break;
+    case 'chest':
+      k.box(0.85, 0.5, 0.55, '#6f4b31', { y: 0.1 });
+      k.add(new THREE.CylinderGeometry(0.28, 0.28, 0.85, 12, 1, false, 0, Math.PI), '#8a5a3c', { y: 0.35, rz: Math.PI / 2, ry: Math.PI / 2, sz: 0.65 });
+      for (const x of [-0.3, 0.3]) k.box(0.08, 0.6, 0.58, '#c9a227', { x, y: 0.18 });
+      k.box(0.16, 0.2, 0.08, '#e8c65c', { y: 0.2, z: 0.29 }, true);
       break;
     default:
       k.box(0.7, 0.55, 0.7, C.woodLight, { y: 0.1 });

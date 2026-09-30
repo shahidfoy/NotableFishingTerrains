@@ -2,18 +2,24 @@
 // Species is rolled on strike; in Phase 2 the server rolls it (seeded per cast) to stop cheating.
 
 import * as THREE from 'three';
-import { HOOK_SPEED, RARITY_LUCK, ROD_RANGE, SPECIES, Species } from '../data/content';
+import { RARITY_LUCK, SPECIES, Species } from '../data/content';
 import { Store } from '../state/Store';
 import { haptic } from '../telegram';
 import { clamp, damp, lerp } from '../util/math';
 import { Particles, Ripples } from '../world/Effects';
-import { waterDepth } from '../world/Terrain';
+import { REEFS, waterDepth } from '../world/Terrain';
 import type { Player } from '../player/Player';
 import { FishSchool, fishGeometry, swimmable } from './FishSchool';
+import type { DragonSea } from './Serpent';
 
 type Phase = 'idle' | 'windup' | 'casting' | 'waiting' | 'nibble' | 'bite' | 'fight' | 'landing' | 'reelback' | 'haul';
 
 export interface CatchInfo { species: Species; size: number; value: number }
+/** Where the bobber landed — decides which species can possibly be on the other end. */
+interface Spot { depth: number; offshore: number; reef: boolean }
+
+/** Is this point over one of the reef shallows (where the reef-only species live)? */
+const overReef = (x: number, z: number) => REEFS.some((r) => Math.hypot(x - r.x, z - r.z) <= r.r + 3);
 export interface FightView { tension: number; progress: number; surge: boolean }
 export interface FishingHooks {
   hint(text: string, tone?: 'info' | 'alert' | 'good' | 'bad'): void;
@@ -103,6 +109,7 @@ export class Fishing {
   private lateral = 0;
   private landT = 0;
   private landFrom = new THREE.Vector3();
+  private dragonHooked = false;
 
   constructor(
     scene: THREE.Scene,
@@ -114,6 +121,7 @@ export class Fishing {
     private hooks: FishingHooks,
     private camera: THREE.Camera,
     private isDeck: (x: number, z: number) => boolean,
+    private dragons: DragonSea,
   ) {
     this.hooked = new THREE.Mesh(fishGeometry(), this.hookedMat);
     this.hooked.visible = false;
@@ -128,7 +136,7 @@ export class Fishing {
     return this.phase === 'fight' || this.phase === 'landing' || this.phase === 'haul' || this.phase === 'bite';
   }
   get range() {
-    return ROD_RANGE[this.store.data.rod - 1];
+    return this.store.rodTier.range;
   }
 
   private idleHint() {
@@ -204,8 +212,7 @@ export class Fishing {
       return;
     }
     this.phase = 'waiting';
-    const baitF = 1 - 0.1 * (this.store.data.bait - 1);
-    this.timer = (2.5 + Math.random() * 5) * baitF;
+    this.timer = (2.5 + Math.random() * 5) * this.store.lureTier.bite;
     this.particles.splash(this.bobPos.x, this.bobPos.z, 10, 0.6);
     this.ripples.spawn(this.bobPos.x, this.bobPos.z, 1.6, 1.2);
     this.biter = this.school.attract(this.bobPos);
@@ -248,12 +255,32 @@ export class Fishing {
     this.biter = -1;
   }
 
+  /** Which species could take the bait here, given the water and the player's gear. */
+  private candidates(spot: Spot): Species[] {
+    const d = this.store.data;
+    return SPECIES.filter((s) => {
+      if (spot.depth < s.minDepth) return false;
+      if (s.minOff !== undefined && spot.offshore < s.minOff) return false;
+      if (s.reef && !spot.reef) return false;
+      if (s.minRod !== undefined && d.rod < s.minRod) return false;
+      if (s.minLure !== undefined && d.bait < s.minLure) return false;
+      if (s.shrine && !this.store.hasShrine) return false;
+      return true;
+    });
+  }
+
   private rollSpecies(): CatchInfo {
-    const depth = waterDepth(this.bobPos.x, this.bobPos.z);
+    const spot: Spot = {
+      depth: waterDepth(this.bobPos.x, this.bobPos.z),
+      offshore: Math.hypot(this.bobPos.x, this.bobPos.z),
+      reef: overReef(this.bobPos.x, this.bobPos.z),
+    };
     const luck = this.store.luck;
-    const opts = SPECIES.filter((s) => depth >= s.minDepth);
+    // a dragon circling in sight means the deep is stirring: mythic odds roughly triple
+    const mythic = this.store.mythicLuck + (this.dragons.present ? 2 : 0);
+    const opts = this.candidates(spot);
     const pool = opts.length ? opts : [SPECIES[0]];
-    const w = pool.map((s) => s.weight * (1 + luck * RARITY_LUCK[s.rarity]));
+    const w = pool.map((s) => s.weight * (1 + luck * RARITY_LUCK[s.rarity]) * (s.rarity === 'mythic' ? 1 + mythic : 1));
     let r = Math.random() * w.reduce((a, b) => a + b, 0);
     let species = pool[0];
     for (let i = 0; i < pool.length; i++) if ((r -= w[i]) <= 0) { species = pool[i]; break; }
@@ -277,10 +304,22 @@ export class Fishing {
     this.castFrom.copy(this.bobPos);
     if (this.biter >= 0) this.school.hide(this.biter);
     this.hookedMat.color.set(species.color);
-    this.hooked.scale.setScalar(Math.max(0.5, size / 55));
-    this.hooked.visible = true;
-    haptic.impact('medium');
-    this.hooks.hint('Hold to reel — let go when it pulls!', 'info');
+    // huge species would swallow the screen at true scale, so the silhouette tops out
+    this.hooked.scale.setScalar(clamp(size / 60, 0.5, 4.2));
+    this.dragonHooked = species.kind === 'dragon';
+    this.hooked.visible = !this.dragonHooked;
+    if (this.dragonHooked) {
+      // it comes at you: head toward the deck, body trailing away out to sea
+      const tipNow = this.fisher.tipWorld();
+      this.dragons.hook(species.id, this.bobPos.x, this.bobPos.z, Math.atan2(tipNow.x - this.bobPos.x, tipNow.z - this.bobPos.z));
+    }
+    const big = species.rarity === 'legendary' || species.rarity === 'mythic';
+    if (big) {
+      this.particles.splash(this.bobPos.x, this.bobPos.z, 34, 1.6);
+      this.ripples.spawn(this.bobPos.x, this.bobPos.z, 4.5, 1.6, 1);
+    }
+    haptic.impact(big ? 'heavy' : 'medium');
+    this.hooks.hint(species.kind === 'dragon' ? 'Something enormous took it — hold on!' : big ? `A ${species.name}! Don't lose it!` : 'Hold to reel — let go when it pulls!', big ? 'alert' : 'info');
     this.hooks.action('Hold to reel');
   }
 
@@ -288,6 +327,15 @@ export class Fishing {
     this.hooks.fight(null);
     this.reeling = false;
     this.fisher.bend = 0;
+    if (this.dragonHooked) {
+      this.dragons.release();
+      if (won) {
+        // the serpent slips under; a glimmer of it (tinted its colour) is what flies to the rod
+        this.hooked.visible = true;
+        this.hooked.scale.setScalar(1.6);
+      }
+      this.dragonHooked = false;
+    }
     if (won) {
       this.phase = 'landing';
       this.landT = 0;
@@ -399,7 +447,7 @@ export class Fishing {
         break;
       }
       case 'haul': {
-        this.timer += (dt * HOOK_SPEED[this.store.data.hook - 1]) / 1.3;
+        this.timer += (dt * this.store.hookTier.haul) / 1.3;
         const k = Math.min(1, this.timer);
         this.bobPos.lerpVectors(this.castFrom, this.reelEnd, k * k * (3 - 2 * k));
         this.bobPos.y = Math.sin(this.t * 10) * 0.03;
@@ -438,14 +486,19 @@ export class Fishing {
   }
 
   private updateFight(dt: number, tip: THREE.Vector3) {
-    const rod = this.store.data.rod;
-    const lineStrength = 1 + 0.22 * (rod - 1);
-    const reelSpeed = (0.13 * (1 + 0.15 * (rod - 1))) / this.fightF;
+    // The rod holds the tension, the reel decides how fast line comes in and how fast it cools.
+    // `pull` puts the fish's strength on one curve: it both slows the reel and loads the line, so
+    // a monster takes far longer to land without its surges becoming mathematically unridable.
+    const lineStrength = this.store.rodTier.line;
+    const reel = this.store.reelTier;
+    const pull = Math.pow(this.fightF, 0.6);
+    const reelSpeed = (0.13 * reel.speed) / pull;
 
     this.surgeTimer -= dt;
     if (this.surgeTimer <= 0) {
       this.surge = !this.surge;
-      this.surgeTimer = this.surge ? 0.6 + Math.random() * 0.9 * this.fightF : 0.9 + Math.random() * 1.8 / this.fightF;
+      // surges stay short enough to wait out; a stronger fish just gives you less calm between them
+      this.surgeTimer = this.surge ? 0.5 + Math.random() * 0.7 : 2.0 + Math.random() * 2.0 / Math.sqrt(this.fightF);
       if (this.surge) {
         this.lateral = (Math.random() < 0.5 ? -1 : 1) * (0.8 + Math.random());
         haptic.impact('rigid');
@@ -453,11 +506,12 @@ export class Fishing {
       } else this.hooks.hint('Reel! Hold down', 'info');
     }
     if (this.reeling) {
-      this.tension += ((0.28 + (this.surge ? 1.25 : 0)) * Math.pow(this.fightF, 0.6) / lineStrength) * dt;
+      this.tension += ((0.28 + (this.surge ? 1.25 : 0)) * pull / lineStrength) * dt;
       this.progress += reelSpeed * (this.surge ? 0.25 : 1) * dt;
     } else {
-      this.tension -= 0.6 * dt;
-      this.progress -= 0.05 * this.fightF * (this.surge ? 1.6 : 0.5) * dt;
+      this.tension -= 0.6 * reel.recover * dt;
+      // letting go costs line, but never more than a steady reel can win back
+      this.progress -= 0.02 * (this.surge ? 1.4 : 0.5) * Math.sqrt(this.fightF) * dt;
     }
     this.tension = clamp(this.tension, 0, 1.2);
     this.progress = clamp(this.progress, 0, 1);
@@ -473,6 +527,7 @@ export class Fishing {
     this.bobPos.y = -0.08 + Math.sin(this.t * 12) * 0.04;
     this.hooked.position.set(this.bobPos.x, -0.35, this.bobPos.z);
     const toTip = Math.atan2(this.bobPos.x - tip.x, this.bobPos.z - tip.z);
+    if (this.dragonHooked) this.dragons.drive(this.bobPos.x, this.bobPos.z, toTip + Math.PI, this.surge);
     this.hooked.rotation.set(0, toTip + Math.sin(this.t * (this.surge ? 11 : 4)) * (this.surge ? 0.35 : 0.12), 0);
     // thrash hard during surges, steady tail beat while being reeled
     const sw = this.hookedSwim.value;

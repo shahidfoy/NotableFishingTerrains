@@ -4,6 +4,11 @@ A cozy three.js sea-survival fishing game for Telegram Mini Apps, in the spirit 
 Stardew Valley. Start on a tiny concrete platform in the open sea, hook drifting debris,
 fish, farm, and expand tile by tile into your own stacked sea town.
 
+Coins come from one place only: selling what you catch and grow. Buildings and boats pay you
+in materials, reach and preserved fish instead of coins per second, and the last rungs of every
+gear ladder need **pearls** and **dragon scales**, which drop only off legendary catches and the
+four dragons living far offshore.
+
 - `client/`: the game (three.js + TypeScript + Vite), Phase 1 prototype, runs standalone
 - `docs/ARCHITECTURE.md`: system design, data model, API, and the phase plan (backend is Phase 2)
 
@@ -35,9 +40,17 @@ Every push to the selected branch will trigger a new build and deployment. Optio
 - Tap drifting debris to hook it. Tap open water to fish.
 - Tap a garden bed to plant, water, or harvest.
 - When fishing, tap on the bite (Strike!), then hold to reel and let go when the fish surges.
+- Tap a Tackle Shop to buy rods, reels, lures and hooks; a Smokehouse to cure your best fish.
 
 **Controls (Build mode):** tap a "+" tile to add platform, tap a tile to build, and tap a
-building to upgrade, recolor, or rotate it. Drag to pan, and pinch or scroll to zoom.
+building to upgrade, recolor, or rotate it. Tap the **wooden dock** to extend it another bay
+out over deeper water. Drag to pan, and pinch or scroll to zoom.
+
+**Progression at a glance:** 40 species in seven groups, each gated by depth, distance offshore,
+reef cover, rod tier and lure tier — the Journal spells out what every undiscovered one needs.
+Rods (8), reels (6), lures (8) and hooks (5) are stocked by the Tackle Shop, whose level decides
+which tiers it carries. Dragons need a Dragon Shrine, a Lv 7–8 rod and lure, and deep water a
+long way from the base.
 
 ## Test inside Telegram
 1. Create a bot with @BotFather, then run `/newapp` (or set the menu button URL).

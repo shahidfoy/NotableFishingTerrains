@@ -14,7 +14,7 @@ export class CameraRig {
   yaw = THREE.MathUtils.degToRad(46.5);
   minDist = 12;
   maxDist = 70;
-  bound = 30;
+  bound = 42; // far enough to pan out along a fully extended dock
   private w = 1;
   private h = 1;
   private ray = new THREE.Raycaster();
