@@ -111,7 +111,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .note { margin: 2px 4px; color: var(--ink-soft); font-size: 14px; }
 .max { font-weight: 700; color: var(--teal); padding: 0 8px; }
 .val { font-weight: 600; white-space: nowrap; }
-.fishic { width: 48px !important; height: 26px !important; }
+.fishic { width: 64px !important; height: 32px !important; }
 
 .btn { border: 2.5px solid var(--ink); border-radius: 999px; background: var(--cream-2); padding: 8px 14px; font-weight: 600; font-size: 15px; box-shadow: 0 2px 0 rgba(58, 48, 36, 0.35); white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
 .btn:active { transform: translateY(2px); box-shadow: none; }
@@ -130,10 +130,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .swatch { width: 34px; height: 34px; border-radius: 50%; border: 2.5px solid var(--ink); padding: 0; flex: none; }
 .swatch.on { box-shadow: 0 0 0 3px var(--cream), 0 0 0 5.5px var(--ink); }
 
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
 .jcard { border: 2px solid var(--ink); border-radius: 16px; padding: 8px; background: #fffaf0; display: grid; justify-items: center; gap: 1px; text-align: center; border-top: 6px solid var(--rar, #aaa); }
-.jcard .fishart { width: 70px; height: 36px; }
-.jcard.unknown { opacity: 0.6; border-top-color: #bbb; }
+.jcard .fishart { width: 100%; max-width: 128px; aspect-ratio: 2 / 1; height: auto; }
+.jcard.unknown { opacity: 0.75; border-top-color: #bbb; }
+.jcard.unknown .fishart svg { filter: brightness(0) opacity(0.2); }
 .jcard small { color: var(--ink-soft); font-size: 12px; text-transform: capitalize; }
 .fishart svg { width: 100%; height: 100%; }
 
@@ -143,7 +144,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .catch .card { position: relative; width: min(300px, 84%); background: var(--cream); border: 3px solid var(--ink); border-radius: 26px; padding: 18px 18px 16px; text-align: center; box-shadow: 0 6px 0 rgba(58, 48, 36, 0.35), 0 0 0 6px var(--rar) inset; animation: cardin 0.45s cubic-bezier(0.2, 1.6, 0.4, 1); }
 @keyframes cardin { from { transform: scale(0.4) rotate(-8deg); opacity: 0; } }
 .catch .rar { text-transform: uppercase; letter-spacing: 2px; font-weight: 700; font-size: 12px; color: var(--rar); }
-.catch .fishart { width: 170px; height: 86px; margin: 4px auto; animation: wiggle 1s ease-in-out infinite; }
+.catch .fishart { width: 230px; max-width: 100%; aspect-ratio: 2 / 1; margin: 2px auto 4px; animation: wiggle 1s ease-in-out infinite; }
 @keyframes wiggle { 50% { transform: rotate(-4deg) translateY(-3px); } }
 .catch h2 { margin: 0 0 4px; font-size: 26px; }
 .catch .stats { display: flex; justify-content: center; gap: 14px; font-size: 18px; font-weight: 600; }
@@ -180,6 +181,23 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .bar.prog { height: 10px; margin-top: 4px; }
 .bar.prog i { background: #f2994a; }
 @media (max-width: 420px) { .modes button { min-width: 46px; padding: 4px 4px; font-size: 11px; } .modes button .ic { width: 24px; height: 24px; } .tier small { display: none; } }
+
+/* ---------- v3: gear ladders, mythic catches, dock */
+.row small.nextup { color: var(--teal); }
+.row small.nextup b { font-weight: 600; font-size: 12.5px; }
+.chips.center { justify-content: center; margin: 6px 0 0; }
+/* Rows carry more on the right now (buy buttons, lock reasons). Let the control drop onto its
+   own line rather than crushing the label column on a narrow phone. */
+.row { flex-wrap: wrap; }
+.row .grow { flex: 1 1 58%; }
+.row > .btn, .row > .need, .row > .max { margin-left: auto; }
+.need { white-space: normal; text-align: right; max-width: 100%; }
+.btn.buy { max-width: none; }
+.tabs button { flex: 1 1 0; min-width: 0; padding: 7px 2px; font-size: 13.5px; }
+.catch .card.mythic { box-shadow: 0 6px 0 rgba(58, 48, 36, 0.35), 0 0 0 6px var(--rar) inset, 0 0 40px 6px rgba(224, 69, 95, 0.45); }
+.catch .card.mythic .fishart { animation: wiggle 0.5s ease-in-out infinite; }
+.jcard small { overflow-wrap: anywhere; }
+.tabs button { padding: 7px 4px; font-size: 14px; }
 
 /* ---------- phones: keep the top bar inside the screen */
 @media (max-width: 480px) {

@@ -119,10 +119,15 @@ export class FishSchool {
     this.mesh.renderOrder = 1; // after the water so silhouettes read through it
     for (let i = 0; i < count; i++) {
       const pos = this.randomSpot(new THREE.Vector3());
+      // one in six is a big slow shape cruising deeper down, so the sea reads as more than bait fish
+      const big = Math.random() < 0.16;
       this.fish.push({
         pos, target: this.randomSpot(new THREE.Vector3()), heading: Math.random() * Math.PI * 2, vel: 0, turn: 0,
-        speed: 0.6 + Math.random() * 0.7, scale: 0.55 + Math.random() * 0.5, phase: Math.random() * 10, mode: 'wander', timer: 0,
-        depth: -0.35 - Math.random() * 0.5, pace: 1, paceGoal: 1, paceTimer: Math.random() * 2,
+        speed: big ? 0.4 + Math.random() * 0.3 : 0.6 + Math.random() * 0.7,
+        scale: big ? 1.7 + Math.random() * 1.1 : 0.55 + Math.random() * 0.5,
+        phase: Math.random() * 10, mode: 'wander', timer: 0,
+        depth: big ? -0.85 - Math.random() * 0.6 : -0.35 - Math.random() * 0.5,
+        pace: 1, paceGoal: 1, paceTimer: Math.random() * 2,
       });
     }
   }

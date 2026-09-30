@@ -1,17 +1,28 @@
 // Game state + economy. Every mutation is a named command (craft tile, place, plant, sell...)
 // so in Phase 2 each maps 1:1 onto a server endpoint and the server becomes authoritative.
+//
+// Economy shape: coins come out of *selling what you catch and grow*, never out of thin air.
+// Buildings and boats produce materials, preserved fish and reach — not a coins-per-second tap.
+// Pearls and dragon scales only drop off rare catches, so the top of every gear ladder is gated
+// by fishing skill and luck rather than by how long you left the game open.
 
 import {
-  BAIT_COST, CROP_BY_ID, Cost, DEBRIS, HOOK_COST, MATS, MAT_NAME, MAX_BOATS, Mat, PALETTES, ROD_CRAFT, ROPE_RECIPE, SMELT_COST,
-  SMELT_SECONDS, STRUCTS, StructType, boatCost, boatIncome, boatUpgradeCost, scaleCost, upgradeCost, wetSeconds,
+  CROP_BY_ID, Cost, DEBRIS, GEAR, GearKind, HOOKS, LURES, MATS, MAT_NAME, MAX_BOATS, Mat, PALETTES, REELS, RODS, ROPE_RECIPE,
+  SMELT_COST, SMELT_SECONDS, SPECIES, STRUCTS, StructType, boatCost, boatLootPool, boatTripSeconds, boatUpgradeCost, boatYield,
+  scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost, wetSeconds,
 } from '../data/content';
-import { BOUND, inBounds, key, parseKey, tileCost } from '../data/grid';
+import { BOUND, MAX_DOCKS, dockBoatBonus, dockCost, dockLuck, inBounds, key, parseKey, tileCost } from '../data/grid';
 
-export interface Structure { id: string; type: StructType; i: number; j: number; level: number; rot: number; pal: number; crop?: CropState; smelt?: SmeltState }
+export interface Structure { id: string; type: StructType; i: number; j: number; level: number; rot: number; pal: number; crop?: CropState; smelt?: SmeltState; cure?: CureState }
 export interface SmeltState { q: number; t: number } // queued ingots, seconds into the current one
-export type StoreEvent = { kind: 'metal'; id: string } | { kind: 'sprinkled'; id: string };
+export interface CureState { n: number; value: number; t: number } // fish curing, their raw value, seconds elapsed
+export type StoreEvent =
+  | { kind: 'metal'; id: string }
+  | { kind: 'sprinkled'; id: string }
+  | { kind: 'smoked'; id: string; text: string }
+  | { kind: 'haul'; id: string; text: string };
 export interface CropState { id: string; growth: number; wet: number } // growth 0..1, wet = seconds of moisture left
-export interface BoatState { id: string; level: number; pal: number }
+export interface BoatState { id: string; level: number; pal: number; t?: number } // t = seconds into the current trip
 /** [speciesId, sizeCm, rawValue] — tuple keeps saves small (Telegram CloudStorage is 4 KB/key). */
 export type CatchEntry = [string, number, number];
 
@@ -24,8 +35,11 @@ export interface SaveData {
   seeds: Record<string, number>;
   crops: Record<string, number>; // harvested produce
   rod: number;
-  bait: number;
+  bait: number; // lure tier (field name kept for save compatibility)
+  reel: number;
   hook: number;
+  docks: number; // wooden dock sections built beyond the starting one
+  smoked: number; // coins-worth of cured fish waiting to be sold
   hat: boolean;
   cooler: CatchEntry[];
   tiles: string[];
@@ -45,13 +59,16 @@ export const defaultSave = (): SaveData => ({
   v: 2,
   coins: 25,
   earned: 0,
-  mats: { wood: 6, fiber: 0, scrap: 0, rope: 2, metal: 0 },
+  mats: { wood: 6, fiber: 0, scrap: 0, rope: 2, metal: 0, pearl: 0, scale: 0 },
   water: 0,
   seeds: { radish: 3 },
   crops: {},
   rod: 1,
   bait: 1,
+  reel: 1,
   hook: 1,
+  docks: 0,
+  smoked: 0,
   hat: true,
   cooler: [],
   tiles: START_TILES,
@@ -69,6 +86,7 @@ const fail = (msg: string): Result => ({ ok: false, msg });
 const OK: Result = { ok: true };
 
 const OFFLINE_CAP_S = 8 * 3600;
+/** Boats and smokers keep working while you are away, at half pace. */
 const OFFLINE_RATE = 0.5;
 
 let uid = 0;
@@ -80,9 +98,12 @@ export class Store {
   /** Side-effect notifications for the view (floating text etc.). */
   onEvent?: (e: StoreEvent) => void;
   constructor(public data: SaveData) {
-    // older saves predate crafting: fill in new fields
+    // older saves predate crafting, reels, docks and the pearl economy: fill in new fields
     for (const m of MATS) data.mats[m] ??= 0;
     data.hook ??= 1;
+    data.reel ??= 1;
+    data.docks ??= 0;
+    data.smoked ??= 0;
     data.hat ??= true;
     this.tileSet = new Set(data.tiles);
   }
@@ -96,30 +117,45 @@ export class Store {
   }
 
   // ---------- derived stats ----------
+  /** Total levels of a building type. Every stat built on this is capped, so stacking twelve
+   *  markets can't inflate prices forever. */
   levels(type: StructType) {
     let n = 0;
     for (const s of this.data.structs) if (s.type === type) n += s.level;
     return n;
   }
-  get coolerCap() { return Math.min(40, 12 + 4 * this.levels('house')); }
-  get sellMult() { return 1 + 0.08 * this.levels('market'); }
-  get luck() { return this.data.bait - 1 + 0.5 * this.levels('bait'); }
+  get rodTier() { return RODS[Math.min(this.data.rod, RODS.length) - 1]; }
+  get reelTier() { return REELS[Math.min(this.data.reel, REELS.length) - 1]; }
+  get lureTier() { return LURES[Math.min(this.data.bait, LURES.length) - 1]; }
+  get hookTier() { return HOOKS[Math.min(this.data.hook, HOOKS.length) - 1]; }
+  get coolerCap() { return Math.min(64, 12 + 3 * this.levels('house') + 2 * this.levels('aquarium')); }
+  get sellMult() { return 1 + Math.min(0.9, 0.06 * this.levels('market')); }
+  /** Garden beds pay off for the farm specifically. */
+  get cropMult() { return this.sellMult * (1 + Math.min(0.6, 0.08 * this.levels('garden'))); }
+  get discovered() { return SPECIES.filter((s) => this.data.journal[s.id]).length; }
+  get aquariumLuck() { return Math.min(0.3 * this.levels('aquarium'), 0.06 * this.discovered); }
+  get luck() {
+    return this.lureTier.luck + Math.min(4, 0.35 * this.levels('bait')) + this.aquariumLuck + dockLuck(this.data.docks);
+  }
+  /** Extra pull the Dragon Shrine gives mythic spawns, on top of normal luck. */
+  get mythicLuck() { return 0.5 * this.levels('shrine'); }
+  get hasShrine() { return this.has('shrine'); }
   get boatSlots() { return Math.min(MAX_BOATS, this.levels('boathouse')); }
-  get boatMult() { return 1 + 0.15 * this.levels('lighthouse') + 0.05 * this.levels('boathouse'); }
-  get charm() { return 1 + 0.03 * this.levels('garden'); }
-  get waterCap() { return 8 * this.levels('collector'); }
+  /** Boats bring back materials; towers, boathouses and a long dock make each trip richer. */
+  get boatMult() {
+    return 1 + Math.min(1.2, 0.12 * this.levels('lighthouse')) + 0.06 * this.levels('boathouse') + dockBoatBonus(this.data.docks);
+  }
+  get waterCap() { return 8 * this.levels('collector') + 2 * this.levels('garden'); }
   /** Seconds per unit of rain water collected, across all collectors. */
   get waterRate() { return this.levels('collector') * (1 / 30); }
-  boatRate(level: number) { return boatIncome(level) * this.boatMult * this.charm; }
-  get income() {
-    const base = 0.25 * this.levels('house') + 0.8 * this.levels('smoke');
-    const boats = this.data.boats.reduce((s, b) => s + boatIncome(b.level) * this.boatMult, 0);
-    return (base + boats) * this.charm;
-  }
+  /** Units of material a boat of this level lands per trip. */
+  boatRate(level: number) { return boatYield(level) * this.boatMult; }
   get coolerValue() { return this.data.cooler.reduce((s, c) => s + c[2], 0) * this.sellMult; }
-  get cropValue() { return Object.entries(this.data.crops).reduce((s, [id, n]) => s + CROP_BY_ID[id].price * n, 0) * this.sellMult; }
+  get smokedValue() { return this.data.smoked * this.sellMult; }
+  get cropValue() { return Object.entries(this.data.crops).reduce((s, [id, n]) => s + CROP_BY_ID[id].price * n, 0) * this.cropMult; }
   get extraTiles() { return this.data.tiles.length - 9; }
   get nextTileCost(): Cost { return tileCost(this.extraTiles); }
+  get nextDockCost(): Cost { return dockCost(this.data.docks); }
 
   // ---------- costs ----------
   canAfford(c: Cost) {
@@ -151,24 +187,16 @@ export class Store {
   }
 
   // ---------- time ----------
-  private frac = 0;
   private waterFrac = 0;
   tick(dt: number) {
-    let changed = false;
-    this.frac += this.income * dt;
-    if (this.frac >= 1) {
-      const whole = Math.floor(this.frac);
-      this.frac -= whole;
-      this.gain(whole);
-      changed = true;
-    }
-    if (this.simulate(dt, true)) changed = true;
-    if (changed) this.emit();
+    if (this.simulate(dt, 1)) this.emit();
   }
 
-  /** Advances water, sprinklers, crops and smelters. Shared by live play and offline catch-up. */
-  private simulate(dt: number, live: boolean) {
+  /** Advances water, sprinklers, crops, smelters, smokers and boat trips. Shared by live play
+   *  and offline catch-up; `rate` slows the production lines down while the player is away. */
+  private simulate(dt: number, rate: number) {
     let changed = false;
+    const live = rate >= 1;
     if (this.data.water < this.waterCap) {
       this.waterFrac += this.waterRate * dt;
       if (this.waterFrac >= 1) {
@@ -190,7 +218,7 @@ export class Store {
       }
       if (s.crop && this.growCrop(s.crop, dt)) changed = true;
       if (s.smelt && s.smelt.q > 0) {
-        s.smelt.t += dt;
+        s.smelt.t += dt * rate;
         const each = SMELT_SECONDS[s.level - 1] ?? 15;
         while (s.smelt.q > 0 && s.smelt.t >= each) {
           s.smelt.t -= each;
@@ -201,8 +229,57 @@ export class Store {
         }
         if (s.smelt.q === 0) s.smelt.t = 0;
       }
+      if (s.cure) {
+        s.cure.t += dt * rate;
+        if (s.cure.t >= smokeSeconds(s.level)) {
+          const amount = Math.round(s.cure.value * smokeMult(s.level));
+          this.data.smoked += amount;
+          if (live) this.onEvent?.({ kind: 'smoked', id: s.id, text: `${s.cure.n} smoked` });
+          s.cure = undefined;
+          changed = true;
+        }
+      }
+    }
+    if (this.runBoats(dt * rate, live)) changed = true;
+    return changed;
+  }
+
+  /** Boat trips: every boat is away for a while, then lands a crate of salvage. */
+  private runBoats(dt: number, live: boolean) {
+    let changed = false;
+    for (const b of this.data.boats) {
+      const trip = boatTripSeconds(b.level);
+      b.t = (b.t ?? 0) + dt;
+      while (b.t >= trip) {
+        b.t -= trip;
+        const loot = this.rollBoatLoot(b.level);
+        const parts: string[] = [];
+        for (const m of MATS) if (loot[m]) {
+          this.data.mats[m] += loot[m]!;
+          parts.push(`+${loot[m]} ${m}`);
+        }
+        if (live && parts.length) this.onEvent?.({ kind: 'haul', id: b.id, text: parts.join(' ') });
+        changed = true;
+      }
     }
     return changed;
+  }
+
+  private rollBoatLoot(level: number): Partial<Record<Mat, number>> {
+    const pool = boatLootPool(level);
+    const total = pool.reduce((s, [, w]) => s + w, 0);
+    const units = Math.max(1, Math.round(this.boatRate(level)));
+    const out: Partial<Record<Mat, number>> = {};
+    for (let n = 0; n < units; n++) {
+      let r = Math.random() * total;
+      for (const [mat, w] of pool) {
+        if ((r -= w) <= 0) {
+          out[mat] = (out[mat] ?? 0) + 1;
+          break;
+        }
+      }
+    }
+    return out;
   }
 
   /** Planted beds a sprinkler reaches (Chebyshev distance = its level). */
@@ -219,20 +296,27 @@ export class Store {
     c.growth = Math.min(1, c.growth + t / def.grow);
     return Math.floor(c.growth * 4) !== before || c.wet === 0;
   }
+
+  /** Catch-up for time spent away: no coins appear, but the production lines ran. */
   applyOffline(now = Date.now()) {
     const secs = Math.min(OFFLINE_CAP_S, Math.max(0, (now - this.data.seen) / 1000));
-    const amount = Math.floor(secs * this.income * OFFLINE_RATE);
-    if (amount > 0) this.gain(amount);
-    // step in chunks so sprinklers can re-water crops while the player was away
-    for (let left = secs; left > 0; left -= 20) this.simulate(Math.min(20, left), false);
-    return { secs, amount };
+    const before = { ...this.data.mats };
+    const smokedBefore = this.data.smoked;
+    // step in chunks so sprinklers can re-water crops and boats can run several trips
+    for (let left = secs; left > 0; left -= 20) this.simulate(Math.min(20, left), OFFLINE_RATE);
+    const loot: Partial<Record<Mat, number>> = {};
+    for (const m of MATS) {
+      const d = this.data.mats[m] - before[m];
+      if (d > 0) loot[m] = d;
+    }
+    return { secs, loot, smoked: this.data.smoked - smokedBefore };
   }
 
   // ---------- gathering ----------
-  addLoot(debrisId: string): { text: string; seed?: string } {
+  addLoot(debrisId: string): { text: string; seed?: string; pearl?: boolean } {
     const d = DEBRIS.find((x) => x.id === debrisId)!;
     const parts: string[] = [];
-    const bonus = this.data.hook >= 3 ? 1 : 0;
+    const bonus = this.hookTier.bonus;
     for (const m of MATS) {
       const n = (d.loot[m] ?? 0) + (d.loot[m] ? bonus : 0);
       if (n) {
@@ -242,17 +326,24 @@ export class Store {
     }
     let seed: string | undefined;
     if (d.seedChance && Math.random() < d.seedChance) {
-      const pool = ['radish', 'radish', 'carrot', 'carrot', 'tomato', 'cabbage', 'eggplant'];
+      const pool = ['radish', 'radish', 'carrot', 'carrot', 'tomato', 'cabbage', 'eggplant', 'pumpkin'];
       seed = pool[Math.floor(Math.random() * pool.length)];
       this.data.seeds[seed] = (this.data.seeds[seed] ?? 0) + 1;
       parts.push(`+1 ${CROP_BY_ID[seed].name} seed`);
     }
+    let pearl = false;
+    if (d.pearlChance && Math.random() < d.pearlChance) {
+      this.data.mats.pearl++;
+      pearl = true;
+      parts.push('+1 pearl');
+    }
     this.emit();
-    return { text: parts.join(' '), seed };
+    return { text: parts.join(' '), seed, pearl };
   }
 
   // ---------- fishing ----------
   addCatch(speciesId: string, size: number, value: number) {
+    const def = SPECIES.find((s) => s.id === speciesId);
     const j = (this.data.journal[speciesId] ??= { n: 0, best: 0 });
     const firstTime = j.n === 0;
     const record = size > j.best;
@@ -260,23 +351,33 @@ export class Store {
     j.best = Math.max(j.best, Math.round(size));
     const kept = this.data.cooler.length < this.coolerCap;
     if (kept) this.data.cooler.push([speciesId, Math.round(size), Math.round(value * 10) / 10]);
+    // rare drops land even when the cooler is full — they never sat in the cooler anyway
+    const pearls = def?.pearls ?? 0;
+    const scales = def?.scales ?? 0;
+    this.data.mats.pearl += pearls;
+    this.data.mats.scale += scales;
     this.emit();
-    return { kept, firstTime, record };
+    return { kept, firstTime, record, pearls, scales };
   }
   sellAll(): Result {
-    const amount = Math.round(this.coolerValue + this.cropValue);
+    const amount = Math.round(this.coolerValue + this.cropValue + this.smokedValue);
     if (amount <= 0) return fail('Nothing to sell yet.');
     this.data.cooler = [];
     this.data.crops = {};
+    this.data.smoked = 0;
     this.gain(amount);
     this.emit();
     return { ok: true, amount };
   }
 
-  // ---------- gear & seeds ----------
-  // ---------- crafting ----------
+  // ---------- crafting & gear ----------
   has(type: StructType) {
     return this.data.structs.some((s) => s.type === type);
+  }
+  /** Highest gear tier the player's Tackle Shop stocks (0 when they haven't built one). */
+  get shopTier() {
+    const l = this.levels('tackle');
+    return l ? Math.min(l, STRUCTS.tackle.maxLevel) : 0;
   }
   craftRope(n: number): Result {
     if (!this.has('workbench')) return fail('Build a Workbench first.');
@@ -286,44 +387,66 @@ export class Store {
     this.emit();
     return OK;
   }
-  upgradeRod(): Result {
-    if (!this.has('workbench')) return fail('Rod upgrades are crafted at a Workbench.');
-    const cost = ROD_CRAFT[this.data.rod - 1];
-    if (!cost) return fail('Rod is maxed out.');
-    if ((cost.metal ?? 0) > 0 && !this.has('smelter') && this.data.mats.metal < (cost.metal ?? 0)) return fail('Needs metal — build a Smelter.');
-    if (!this.pay(cost)) return fail(this.missing(cost));
-    this.data.rod++;
-    this.emit();
-    return OK;
+  private gearLevel(kind: GearKind) {
+    return kind === 'rod' ? this.data.rod : kind === 'reel' ? this.data.reel : kind === 'lure' ? this.data.bait : this.data.hook;
   }
-  upgradeHook(): Result {
-    if (!this.has('workbench')) return fail('Build a Workbench first.');
-    const cost = HOOK_COST[this.data.hook - 1];
-    if (!cost) return fail('Hook is maxed out.');
+  /** What it takes to reach the next tier of a ladder, or null when it is maxed. */
+  nextGear(kind: GearKind) {
+    const tier = GEAR[kind][this.gearLevel(kind)];
+    return tier ? { tier, level: this.gearLevel(kind) + 1 } : null;
+  }
+  /** Why this tier isn't buyable yet, or '' when it is. */
+  gearBlocked(kind: GearKind): string {
+    const next = this.nextGear(kind);
+    if (!next) return 'Maxed out.';
+    const shop = next.tier.shop;
+    if (shop === undefined) return this.has('workbench') ? '' : 'Craft this at a Workbench.';
+    if (!this.shopTier) return 'Build a Tackle Shop (2×2) to stock this.';
+    if (this.shopTier < shop) return `Tackle Shop Lv ${shop} stocks this.`;
+    return '';
+  }
+  /** Buy or craft the next tier of rod / reel / lure / hook. */
+  upgradeGear(kind: GearKind): Result {
+    const next = this.nextGear(kind);
+    if (!next) return fail('Already the best there is.');
+    const why = this.gearBlocked(kind);
+    if (why) return fail(why);
+    const cost = next.tier.cost ?? {};
     if (!this.pay(cost)) return fail(this.missing(cost));
-    this.data.hook++;
+    if (kind === 'rod') this.data.rod++;
+    else if (kind === 'reel') this.data.reel++;
+    else if (kind === 'lure') this.data.bait++;
+    else this.data.hook++;
     this.emit();
-    return OK;
+    return { ok: true, msg: next.tier.name };
   }
   /** Queue `n` metal ingots in a smelter (pays scrap + fuel up front). */
   smelt(id: string, n: number): Result {
     const s = this.structById(id);
     if (!s || s.type !== 'smelter') return fail('Not a smelter.');
     const queued = s.smelt?.q ?? 0;
-    if (queued + n > 10) return fail('The smelter holds up to 10 at a time.');
+    const cap = 10 + 5 * (s.level - 1);
+    if (queued + n > cap) return fail(`This smelter holds up to ${cap} at a time.`);
     const cost = scaleCost(SMELT_COST, n);
     if (!this.pay(cost)) return fail(this.missing(cost));
     s.smelt = { q: queued + n, t: s.smelt?.t ?? 0 };
     this.emit();
     return OK;
   }
-  upgradeBait(): Result {
-    const cost = BAIT_COST[this.data.bait - 1];
-    if (cost === undefined) return fail('Bait is maxed out.');
-    if (!this.pay({ coins: cost })) return fail('Not enough coins.');
-    this.data.bait++;
+  /** Load the smokehouse with the most valuable fish in the cooler. */
+  cure(id: string): Result {
+    const s = this.structById(id);
+    if (!s || s.type !== 'smoke') return fail('Not a smokehouse.');
+    if (s.cure) return fail('Still curing this batch.');
+    if (!this.data.cooler.length) return fail('Catch some fish first.');
+    const n = Math.min(smokeBatch(s.level), this.data.cooler.length);
+    const sorted = [...this.data.cooler].sort((a, b) => b[2] - a[2]);
+    const take = sorted.slice(0, n);
+    const value = take.reduce((acc, c) => acc + c[2], 0);
+    for (const c of take) this.data.cooler.splice(this.data.cooler.indexOf(c), 1);
+    s.cure = { n, value, t: 0 };
     this.emit();
-    return OK;
+    return { ok: true, msg: `Curing ${n} fish`, amount: n };
   }
   buySeeds(cropId: string, n = 1): Result {
     const c = CROP_BY_ID[cropId];
@@ -364,6 +487,24 @@ export class Store {
     this.data.tiles = rest;
     this.tileSet.delete(key(i, j));
     const cost = tileCost(this.extraTiles);
+    this.data.mats.wood += Math.floor((cost.wood ?? 0) / 2);
+    this.emit();
+    return OK;
+  }
+
+  // ---------- the wooden dock ----------
+  addDock(): Result {
+    if (this.data.docks >= MAX_DOCKS) return fail('The dock is as long as the moorings allow.');
+    const cost = this.nextDockCost;
+    if (!this.pay(cost)) return fail(this.missing(cost));
+    this.data.docks++;
+    this.emit();
+    return { ok: true, msg: `Dock extended to ${this.data.docks + 1} bays` };
+  }
+  removeDock(): Result {
+    if (this.data.docks <= 0) return fail('Nothing left to take apart.');
+    this.data.docks--;
+    const cost = dockCost(this.data.docks);
     this.data.mats.wood += Math.floor((cost.wood ?? 0) / 2);
     this.emit();
     return OK;
@@ -416,6 +557,7 @@ export class Store {
     if (!s) return fail('Nothing here.');
     if (s.id === 'home') return fail('You can’t tear down your home.');
     if (s.type === 'boathouse' && this.data.boats.length > this.boatSlots - s.level) return fail('Your boats need this boathouse.');
+    if (s.cure) return fail('Wait for the smokehouse to finish.');
     this.data.structs = this.data.structs.filter((x) => x !== s);
     const refund = STRUCTS[s.type].cost;
     for (const m of MATS) this.data.mats[m] += Math.floor((refund[m] ?? 0) / 2);
@@ -474,17 +616,19 @@ export class Store {
 
   // ---------- boats ----------
   buyBoat(): Result {
-    if (this.data.boats.length >= this.boatSlots) return fail(this.boatSlots ? 'Upgrade a Boathouse for more slots.' : 'Build a Boathouse first.');
-    if (!this.pay({ coins: boatCost(this.data.boats.length) })) return fail('Not enough coins.');
-    this.data.boats.push({ id: newId(), level: 1, pal: this.data.boats.length % 6 });
+    if (this.data.boats.length >= this.boatSlots) return fail(this.boatSlots ? 'Upgrade a Boathouse for another berth.' : 'Build a Boathouse first.');
+    const cost = boatCost(this.data.boats.length);
+    if (!this.pay(cost)) return fail(this.missing(cost));
+    this.data.boats.push({ id: newId(), level: 1, pal: this.data.boats.length % 6, t: 0 });
     this.emit();
     return OK;
   }
   upgradeBoat(id: string): Result {
     const b = this.data.boats.find((x) => x.id === id);
     if (!b) return fail('No such boat.');
-    if (b.level >= 5) return fail('Boat is maxed out.');
-    if (!this.pay({ coins: boatUpgradeCost(b.level) })) return fail('Not enough coins.');
+    if (b.level >= 8) return fail('Boat is maxed out.');
+    const cost = boatUpgradeCost(b.level);
+    if (!this.pay(cost)) return fail(this.missing(cost));
     b.level++;
     this.emit();
     return OK;

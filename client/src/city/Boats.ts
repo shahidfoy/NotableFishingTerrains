@@ -1,24 +1,28 @@
-// Player-owned fishing boats sailing loops around the island (visual side of passive income),
-// plus a few seagulls for life.
+// Player-owned boats working salvage loops around the base (the visual side of the material
+// hauls they bring home), plus a few seagulls for life.
 
 import * as THREE from 'three';
-import { BoatState, Store } from '../state/Store';
+import { Store } from '../state/Store';
 import { Particles } from '../world/Effects';
 import { Kit, disposeGroup } from '../world/Kit';
 import { buildBoat } from './boatModels';
 
-interface Sailing { id: string; key: string; obj: THREE.Group; length: number; radius: number; speed: number; angle: number; wobble: number; wakeT: number; payT: number }
+interface Sailing { id: string; key: string; obj: THREE.Group; length: number; radius: number; speed: number; angle: number; wobble: number; wakeT: number }
 
-const ROUTES = [26, 32, 38, 44];
+const ROUTES = [26, 32, 38, 44, 50, 56];
 
 export class Boats {
   group = new THREE.Group();
   private list: Sailing[] = [];
-  /** Called periodically per boat with its position — used for "+coins" floaters. */
-  onPayout?: (pos: THREE.Vector3, boat: BoatState) => void;
 
   constructor(private store: Store, private particles: Particles) {
     this.sync();
+  }
+
+  /** Where a boat currently is, so its haul can float above it. */
+  positionOf(id: string): THREE.Vector3 | null {
+    const s = this.list.find((x) => x.id === id);
+    return s ? s.obj.position.clone() : null;
   }
 
   sync() {
@@ -42,7 +46,7 @@ export class Boats {
         s.key = key;
         s.length = model.length;
       } else {
-        s = { id: b.id, key, obj: model.group, length: model.length, radius: ROUTES[i % ROUTES.length], speed: 0, angle: Math.PI / 2 + i * 1.7, wobble: Math.random() * 10, wakeT: 0, payT: 6 + i * 3 };
+        s = { id: b.id, key, obj: model.group, length: model.length, radius: ROUTES[i % ROUTES.length], speed: 0, angle: Math.PI / 2 + i * 1.7, wobble: Math.random() * 10, wakeT: 0 };
         this.list.push(s);
       }
       s.speed = (3.2 + b.level * 0.35) / s.radius * (i % 2 ? -1 : 1);
@@ -75,12 +79,6 @@ export class Boats {
         this.particles.emit({ x: bx, y: 0.05, z: bz, vx: -fx * 0.4, vz: -fz * 0.4, life: 1.6, size: 0.7, grow: 0.8, drag: 1, alpha: 0.5 });
         const bowX = x + fx * s.length * 0.45, bowZ = z + fz * s.length * 0.45;
         if (Math.random() < 0.5) this.particles.emit({ x: bowX, y: 0.05, z: bowZ, vx: sx * (Math.random() - 0.5) * 2, vz: sz * (Math.random() - 0.5) * 2, life: 0.8, size: 0.3, grow: 0.3, alpha: 0.6 });
-      }
-      s.payT -= dt;
-      if (s.payT <= 0) {
-        s.payT = 15;
-        const b = this.store.data.boats.find((q) => q.id === s.id);
-        if (b) this.onPayout?.(s.obj.position.clone().setY(2.5), b);
       }
     }
   }

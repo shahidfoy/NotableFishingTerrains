@@ -1,31 +1,87 @@
 // Static game content. In Phase 2 this same table is mirrored server-side (the server is the
 // source of truth for prices/costs); keep ids stable because saves and the DB reference them.
 
-export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythic';
+/** What is actually on the hook — drives journal grouping and the catch card. */
+export type FishKind = 'fish' | 'shell' | 'ceph' | 'shark' | 'ray' | 'odd' | 'dragon';
 
 export interface Species {
   id: string;
   name: string;
   rarity: Rarity;
+  kind: FishKind;
   price: number; // coins at average size
   size: [number, number]; // cm
   weight: number; // base spawn weight
   minDepth: number; // meters of water needed at the bobber
   fight: number; // how hard it pulls
   color: string;
+  /** Only bites this far out from the base — the offshore gate (see Store.offshore). */
+  minOff?: number;
+  /** Only found over the reef shallows. */
+  reef?: boolean;
+  /** Your line has to be this strong before it will take the bait. */
+  minRod?: number;
+  /** Lure tier needed to interest it. */
+  minLure?: number;
+  /** Needs a Dragon Shrine on your base before it surfaces at all. */
+  shrine?: boolean;
+  pearls?: number; // rare currency dropped on landing
+  scales?: number; // dragon scales dropped on landing
 }
 
 export const SPECIES: Species[] = [
-  { id: 'sardine', name: 'Sardine', rarity: 'common', price: 4, size: [12, 22], weight: 40, minDepth: 0.5, fight: 0.6, color: '#8fa7b3' },
-  { id: 'mackerel', name: 'Mackerel', rarity: 'common', price: 9, size: [25, 40], weight: 28, minDepth: 1, fight: 0.8, color: '#4d7f8f' },
-  { id: 'bream', name: 'Sea Bream', rarity: 'common', price: 16, size: [25, 45], weight: 20, minDepth: 1.5, fight: 1.0, color: '#c7b8a3' },
-  { id: 'puffer', name: 'Pufferfish', rarity: 'uncommon', price: 30, size: [15, 30], weight: 10, minDepth: 1.5, fight: 0.7, color: '#d9c56b' },
-  { id: 'snapper', name: 'Red Snapper', rarity: 'uncommon', price: 38, size: [35, 70], weight: 9, minDepth: 2.5, fight: 1.2, color: '#d9644f' },
-  { id: 'octopus', name: 'Octopus', rarity: 'rare', price: 70, size: [40, 90], weight: 5, minDepth: 2.5, fight: 1.3, color: '#b0617a' },
-  { id: 'grouper', name: 'Grouper', rarity: 'rare', price: 110, size: [60, 120], weight: 4, minDepth: 3.5, fight: 1.6, color: '#7a6a4f' },
-  { id: 'ray', name: 'Stingray', rarity: 'rare', price: 140, size: [60, 130], weight: 3, minDepth: 3, fight: 1.5, color: '#6c7a80' },
-  { id: 'koi', name: 'Golden Koi', rarity: 'epic', price: 320, size: [40, 70], weight: 1.2, minDepth: 0.8, fight: 1.4, color: '#f2b43c' },
-  { id: 'marlin', name: 'Blue Marlin', rarity: 'legendary', price: 900, size: [180, 300], weight: 0.35, minDepth: 4.2, fight: 2.2, color: '#2f5f9e' },
+  // ---- inshore commons: the bread and butter
+  { id: 'anchovy', name: 'Anchovy', rarity: 'common', kind: 'fish', price: 3, size: [8, 16], weight: 34, minDepth: 0.5, fight: 0.5, color: '#b8c6cc' },
+  { id: 'sardine', name: 'Sardine', rarity: 'common', kind: 'fish', price: 4, size: [12, 22], weight: 40, minDepth: 0.5, fight: 0.6, color: '#8fa7b3' },
+  { id: 'shrimp', name: 'Shrimp', rarity: 'common', kind: 'shell', price: 6, size: [5, 12], weight: 22, minDepth: 0.5, fight: 0.4, color: '#e29a86' },
+  { id: 'jelly', name: 'Moon Jelly', rarity: 'common', kind: 'odd', price: 9, size: [15, 45], weight: 12, minDepth: 1.2, fight: 0.3, color: '#cdb0e2' },
+  { id: 'mackerel', name: 'Mackerel', rarity: 'common', kind: 'fish', price: 9, size: [25, 40], weight: 28, minDepth: 1, fight: 0.8, color: '#4d7f8f' },
+  { id: 'mullet', name: 'Grey Mullet', rarity: 'common', kind: 'fish', price: 12, size: [20, 40], weight: 18, minDepth: 1, fight: 0.8, color: '#a8b39a' },
+  { id: 'crab', name: 'Rock Crab', rarity: 'common', kind: 'shell', price: 14, size: [10, 25], weight: 16, minDepth: 0.8, fight: 0.9, color: '#cf6a4a' },
+  { id: 'bream', name: 'Sea Bream', rarity: 'common', kind: 'fish', price: 16, size: [25, 45], weight: 20, minDepth: 1.5, fight: 1.0, color: '#c7b8a3' },
+
+  // ---- uncommons: reward the first rod and lure upgrades
+  { id: 'puffer', name: 'Pufferfish', rarity: 'uncommon', kind: 'odd', price: 30, size: [15, 30], weight: 10, minDepth: 1.5, fight: 0.7, color: '#d9c56b' },
+  { id: 'flounder', name: 'Flounder', rarity: 'uncommon', kind: 'fish', price: 34, size: [25, 55], weight: 9, minDepth: 2, fight: 0.9, color: '#8d7f63' },
+  { id: 'snapper', name: 'Red Snapper', rarity: 'uncommon', kind: 'fish', price: 38, size: [35, 70], weight: 9, minDepth: 2.5, fight: 1.2, color: '#d9644f' },
+  { id: 'squid', name: 'Squid', rarity: 'uncommon', kind: 'ceph', price: 42, size: [25, 55], weight: 8, minDepth: 2, fight: 1.0, color: '#e0a7ae' },
+  { id: 'seabass', name: 'Sea Bass', rarity: 'uncommon', kind: 'fish', price: 46, size: [40, 80], weight: 8, minDepth: 2.2, fight: 1.3, color: '#7f8f9a' },
+  { id: 'cuttle', name: 'Cuttlefish', rarity: 'uncommon', kind: 'ceph', price: 48, size: [20, 45], weight: 6, minDepth: 2, fight: 1.0, color: '#b0a2c8' },
+  { id: 'parrot', name: 'Parrotfish', rarity: 'uncommon', kind: 'fish', price: 52, size: [25, 50], weight: 7, minDepth: 1.2, fight: 0.9, color: '#3fa0a8', reef: true },
+  { id: 'moray', name: 'Moray Eel', rarity: 'uncommon', kind: 'fish', price: 58, size: [60, 140], weight: 5, minDepth: 2.4, fight: 1.5, color: '#5f7a4a' },
+  { id: 'lobster', name: 'Spiny Lobster', rarity: 'uncommon', kind: 'shell', price: 70, size: [25, 50], weight: 5, minDepth: 1.4, fight: 1.1, color: '#c0442f', reef: true },
+
+  // ---- rares: need a real rod
+  { id: 'octopus', name: 'Octopus', rarity: 'rare', kind: 'ceph', price: 110, size: [40, 90], weight: 4.5, minDepth: 2.5, fight: 1.4, color: '#b0617a', minRod: 2 },
+  { id: 'lionfish', name: 'Lionfish', rarity: 'rare', kind: 'odd', price: 140, size: [20, 40], weight: 3, minDepth: 1.4, fight: 1.1, color: '#e2743c', reef: true, minRod: 2 },
+  { id: 'grouper', name: 'Grouper', rarity: 'rare', kind: 'fish', price: 150, size: [60, 120], weight: 4, minDepth: 3.5, fight: 1.8, color: '#7a6a4f', minRod: 2 },
+  { id: 'ray', name: 'Stingray', rarity: 'rare', kind: 'ray', price: 175, size: [60, 130], weight: 3.2, minDepth: 3, fight: 1.6, color: '#6c7a80', minRod: 2 },
+  { id: 'amberjack', name: 'Amberjack', rarity: 'rare', kind: 'fish', price: 190, size: [70, 140], weight: 3, minDepth: 3.4, fight: 1.9, color: '#9fb0a0', minRod: 2, minLure: 2 },
+  { id: 'kingcrab', name: 'King Crab', rarity: 'rare', kind: 'shell', price: 230, size: [40, 90], weight: 2, minDepth: 1.6, fight: 1.7, color: '#a33c2c', reef: true, minRod: 3 },
+  { id: 'tuna', name: 'Bluefin Tuna', rarity: 'rare', kind: 'fish', price: 300, size: [90, 180], weight: 2.4, minDepth: 4, fight: 2.2, color: '#35607f', minRod: 3, minLure: 2, minOff: 18 },
+
+  // ---- epics: gear checks, and the first reasons to fish far from the deck
+  { id: 'koi', name: 'Golden Koi', rarity: 'epic', kind: 'fish', price: 420, size: [40, 70], weight: 1.2, minDepth: 0.8, fight: 1.4, color: '#f2b43c', minLure: 3 },
+  { id: 'angler', name: 'Anglerfish', rarity: 'epic', kind: 'odd', price: 560, size: [30, 70], weight: 0.9, minDepth: 5, fight: 1.9, color: '#52456b', minRod: 4, minLure: 3, minOff: 22 },
+  { id: 'swordfish', name: 'Swordfish', rarity: 'epic', kind: 'fish', price: 640, size: [150, 300], weight: 1.0, minDepth: 4.4, fight: 2.6, color: '#4a6f8f', minRod: 4, minLure: 3, minOff: 18 },
+  { id: 'hammerhead', name: 'Hammerhead', rarity: 'epic', kind: 'shark', price: 720, size: [180, 360], weight: 0.9, minDepth: 4.4, fight: 2.8, color: '#7d8c93', minRod: 4, minLure: 3, minOff: 20 },
+  { id: 'manta', name: 'Manta Ray', rarity: 'epic', kind: 'ray', price: 800, size: [200, 420], weight: 0.8, minDepth: 4.6, fight: 2.5, color: '#4d5a63', minRod: 4, minLure: 4, minOff: 20 },
+  { id: 'sunfish', name: 'Ocean Sunfish', rarity: 'epic', kind: 'odd', price: 880, size: [140, 300], weight: 0.6, minDepth: 4.2, fight: 2.4, color: '#9aa7ad', minRod: 4, minLure: 4, minOff: 22 },
+  { id: 'coelacanth', name: 'Coelacanth', rarity: 'epic', kind: 'fish', price: 1500, size: [90, 180], weight: 0.35, minDepth: 5.2, fight: 2.3, color: '#4f6a5a', minRod: 5, minLure: 4, minOff: 26, pearls: 1 },
+
+  // ---- legendaries: the pearl economy. Rare, far out, and they pull hard.
+  { id: 'marlin', name: 'Blue Marlin', rarity: 'legendary', kind: 'fish', price: 2400, size: [180, 360], weight: 0.3, minDepth: 4.8, fight: 3.2, color: '#2f5f9e', minRod: 5, minLure: 4, minOff: 22, pearls: 1 },
+  { id: 'oarfish', name: 'Giant Oarfish', rarity: 'legendary', kind: 'odd', price: 3400, size: [300, 700], weight: 0.2, minDepth: 5.2, fight: 3.4, color: '#b8c2cf', minRod: 5, minLure: 5, minOff: 26, pearls: 2 },
+  { id: 'whiteshark', name: 'Great White', rarity: 'legendary', kind: 'shark', price: 4400, size: [320, 600], weight: 0.16, minDepth: 5.4, fight: 4.0, color: '#8d9aa0', minRod: 6, minLure: 5, minOff: 26, pearls: 2 },
+  { id: 'kraken', name: 'Colossal Squid', rarity: 'legendary', kind: 'ceph', price: 6200, size: [400, 900], weight: 0.1, minDepth: 5.6, fight: 4.4, color: '#7d3f6a', minRod: 6, minLure: 6, minOff: 30, pearls: 3 },
+  { id: 'megalodon', name: 'Megalodon', rarity: 'legendary', kind: 'shark', price: 9500, size: [700, 1400], weight: 0.05, minDepth: 5.8, fight: 5.0, color: '#5f6b72', minRod: 7, minLure: 6, minOff: 30, pearls: 5 },
+
+  // ---- dragons: need the Dragon Shrine, a master lure, and some nerve
+  { id: 'reefdragon', name: 'Coral Wyrm', rarity: 'mythic', kind: 'dragon', price: 16000, size: [400, 800], weight: 0.05, minDepth: 1.6, fight: 4.6, color: '#e0705a', reef: true, minRod: 7, minLure: 7, shrine: true, pearls: 4, scales: 1 },
+  { id: 'stormdragon', name: 'Storm Serpent', rarity: 'mythic', kind: 'dragon', price: 28000, size: [600, 1200], weight: 0.03, minDepth: 5, fight: 5.2, color: '#6f8fd0', minRod: 7, minLure: 7, shrine: true, minOff: 26, pearls: 6, scales: 2 },
+  { id: 'abyssdragon', name: 'Abyssal Leviathan', rarity: 'mythic', kind: 'dragon', price: 52000, size: [900, 1800], weight: 0.014, minDepth: 5.8, fight: 6.0, color: '#4a4372', minRod: 8, minLure: 8, shrine: true, minOff: 30, pearls: 10, scales: 4 },
+  { id: 'tidedragon', name: 'Tide Emperor', rarity: 'mythic', kind: 'dragon', price: 95000, size: [1200, 2400], weight: 0.006, minDepth: 6, fight: 6.8, color: '#f2d27a', minRod: 8, minLure: 8, shrine: true, minOff: 34, pearls: 18, scales: 8 },
 ];
 
 export const SPECIES_BY_ID: Record<string, Species> = Object.fromEntries(SPECIES.map((s) => [s.id, s]));
@@ -36,21 +92,27 @@ export const RARITY_COLOR: Record<Rarity, string> = {
   rare: '#3b7fc4',
   epic: '#9b59c9',
   legendary: '#e0922f',
+  mythic: '#e0455f',
 };
 
 /** How much each point of luck multiplies the spawn weight, per rarity. */
-export const RARITY_LUCK: Record<Rarity, number> = { common: 0, uncommon: 0.25, rare: 0.45, epic: 0.7, legendary: 1 };
+export const RARITY_LUCK: Record<Rarity, number> = { common: 0, uncommon: 0.25, rare: 0.45, epic: 0.7, legendary: 1, mythic: 1.3 };
 
-// Raw materials come from debris (wood, fiber, scrap); rope is crafted at a Workbench and
-// metal is smelted in a Smelter. Each tier unlocks the next set of structures and tools.
-export type Mat = 'wood' | 'fiber' | 'scrap' | 'rope' | 'metal';
+export const KIND_NAME: Record<FishKind, string> = { fish: 'Fish', shell: 'Shellfish', ceph: 'Cephalopods', shark: 'Sharks', ray: 'Rays', odd: 'Oddities', dragon: 'Dragons' };
+export const KIND_ORDER: FishKind[] = ['fish', 'shell', 'ceph', 'shark', 'ray', 'odd', 'dragon'];
+
+// Raw materials come from debris and boat trips; rope is crafted at a Workbench, metal is smelted,
+// and pearls + dragon scales only drop off rare catches — no pile of coins will buy them.
+export type Mat = 'wood' | 'fiber' | 'scrap' | 'rope' | 'metal' | 'pearl' | 'scale';
 export type Cost = Partial<Record<Mat | 'coins', number>>;
-export const MATS: Mat[] = ['wood', 'fiber', 'scrap', 'rope', 'metal'];
-export const MAT_NAME: Record<Mat | 'coins', string> = { wood: 'wood', fiber: 'fiber', scrap: 'scrap', rope: 'rope', metal: 'metal', coins: 'coins' };
+export const MATS: Mat[] = ['wood', 'fiber', 'scrap', 'rope', 'metal', 'pearl', 'scale'];
+export const MAT_NAME: Record<Mat | 'coins', string> = {
+  wood: 'wood', fiber: 'fiber', scrap: 'scrap', rope: 'rope', metal: 'metal', pearl: 'pearls', scale: 'dragon scales', coins: 'coins',
+};
 
 export type StructType =
   | 'house' | 'bed' | 'collector' | 'net' | 'lantern' | 'workbench' | 'smelter' | 'sprinkler'
-  | 'market' | 'bait' | 'smoke' | 'boathouse' | 'lighthouse' | 'garden';
+  | 'market' | 'bait' | 'smoke' | 'boathouse' | 'lighthouse' | 'garden' | 'tackle' | 'aquarium' | 'shrine';
 
 export interface StructDef {
   name: string;
@@ -58,48 +120,99 @@ export interface StructDef {
   size: 1 | 2; // footprint in tiles (square)
   cost: Cost;
   maxLevel: number;
-  requires?: StructType; // crafting station needed before this can be built
+  requires?: StructType; // station or building needed before this can be built
   effect: (level: number) => string;
 }
 
+// ---------- smelter / smokehouse timings (declared before STRUCTS, which quotes them)
+export const SMELT_SECONDS = [15, 10, 7, 5];
+export const SMELT_COST: Cost = { scrap: 2, wood: 1 };
+export const smokeBatch = (level: number) => 2 + 2 * level;
+export const smokeSeconds = (level: number) => Math.round(300 / (0.6 + 0.4 * level));
+export const smokeMult = (level: number) => 1.5 + 0.12 * level;
+
 export const STRUCTS: Record<StructType, StructDef> = {
-  house: { name: 'Stilt House', blurb: 'Your home. Upgrades stack new floors on top.', size: 2, cost: { coins: 60, wood: 10, rope: 4 }, maxLevel: 5, effect: (l) => `Cooler +${4 * l} · rent +${(0.25 * l).toFixed(2)}/s` },
+  house: { name: 'Stilt House', blurb: 'Your home. Upgrades stack new floors on top.', size: 2, cost: { coins: 60, wood: 10, rope: 4 }, maxLevel: 6, effect: (l) => `Cooler +${3 * l} slots` },
   bed: { name: 'Garden Bed', blurb: 'Soil box for growing vegetables.', size: 1, cost: { coins: 15, wood: 3 }, maxLevel: 1, effect: () => 'Plant seeds, water, harvest' },
-  collector: { name: 'Rain Collector', blurb: 'Fresh water for your crops.', size: 1, cost: { wood: 2, scrap: 2, rope: 1 }, maxLevel: 3, effect: (l) => `Water tank +${8 * l} · refills faster` },
-  net: { name: 'Debris Net', blurb: 'Catches drifting debris for you.', size: 1, cost: { wood: 2, fiber: 6 }, maxLevel: 3, effect: (l) => `Grabs debris within ${2 + l} m` },
+  collector: { name: 'Rain Collector', blurb: 'Fresh water for your crops.', size: 1, cost: { wood: 2, scrap: 2, rope: 1 }, maxLevel: 5, effect: (l) => `Water tank +${8 * l} · refills faster` },
+  net: { name: 'Debris Net', blurb: 'Catches drifting debris for you.', size: 1, cost: { wood: 2, fiber: 6 }, maxLevel: 5, effect: (l) => `Grabs debris within ${2 + l} m` },
   lantern: { name: 'Lantern Post', blurb: 'A warm light for the evenings.', size: 1, cost: { wood: 1, scrap: 1 }, maxLevel: 1, effect: () => 'Cozy' },
-  workbench: { name: 'Workbench', blurb: 'Tier 1 · craft rope, tools and rod upgrades.', size: 1, cost: { wood: 6, fiber: 4 }, maxLevel: 1, effect: () => 'Unlocks the Craft menu' },
-  smelter: { name: 'Smelter', blurb: 'Tier 2 · melts scrap into metal (burns wood).', size: 1, cost: { wood: 4, scrap: 6, rope: 2 }, maxLevel: 2, requires: 'workbench', effect: (l) => `2 scrap + 1 wood → 1 metal · ${l === 1 ? 15 : 8}s each` },
-  sprinkler: { name: 'Sprinkler', blurb: 'Tier 3 · waters nearby garden beds for you.', size: 1, cost: { metal: 2, scrap: 2, rope: 1 }, maxLevel: 2, requires: 'smelter', effect: (l) => `Auto-waters beds within ${l} tile${l > 1 ? 's' : ''}` },
-  garden: { name: 'Flower Garden', blurb: 'Palms, planters and charm.', size: 2, cost: { coins: 40, wood: 6, fiber: 4 }, maxLevel: 5, effect: (l) => `All income +${3 * l}%` },
-  market: { name: 'Fish Market', blurb: 'Better buyers for fish and crops.', size: 2, cost: { coins: 150, wood: 8, rope: 2 }, maxLevel: 5, requires: 'workbench', effect: (l) => `Sell price +${8 * l}%` },
-  bait: { name: 'Bait Shop', blurb: 'Fancy bait attracts rarer fish.', size: 2, cost: { coins: 200, wood: 8, scrap: 4 }, maxLevel: 5, requires: 'workbench', effect: (l) => `Luck +${(0.5 * l).toFixed(1)}` },
-  smoke: { name: 'Smokehouse', blurb: 'Smoked fish sells while you sleep.', size: 2, cost: { coins: 300, wood: 12, metal: 3 }, maxLevel: 5, requires: 'smelter', effect: (l) => `+${(0.8 * l).toFixed(1)} coins/s` },
-  boathouse: { name: 'Boathouse', blurb: 'Room for fishing boats.', size: 2, cost: { coins: 250, wood: 16, rope: 6, metal: 4 }, maxLevel: 5, requires: 'smelter', effect: (l) => `+${l} boat slot · boats +${5 * l}%` },
-  lighthouse: { name: 'Radio Tower', blurb: 'Guides your boats home.', size: 2, cost: { coins: 500, wood: 10, scrap: 10, metal: 8 }, maxLevel: 5, requires: 'smelter', effect: (l) => `Boat income +${15 * l}%` },
+  workbench: { name: 'Workbench', blurb: 'Tier 1 · craft rope, basic rods and hooks.', size: 1, cost: { wood: 6, fiber: 4 }, maxLevel: 1, effect: () => 'Unlocks the Craft menu' },
+  smelter: { name: 'Smelter', blurb: 'Tier 2 · melts scrap into metal (burns wood).', size: 1, cost: { wood: 4, scrap: 6, rope: 2 }, maxLevel: 4, requires: 'workbench', effect: (l) => `2 scrap + 1 wood → 1 metal · ${SMELT_SECONDS[l - 1] ?? 15}s each` },
+  sprinkler: { name: 'Sprinkler', blurb: 'Tier 3 · waters nearby garden beds for you.', size: 1, cost: { metal: 2, scrap: 2, rope: 1 }, maxLevel: 3, requires: 'smelter', effect: (l) => `Auto-waters beds within ${l} tile${l > 1 ? 's' : ''}` },
+  garden: { name: 'Flower Garden', blurb: 'Palms, planters and charm. Helps the farm.', size: 2, cost: { coins: 40, wood: 6, fiber: 4 }, maxLevel: 6, effect: (l) => `Crops sell +${8 * l}% · water tank +${2 * l}` },
+  market: { name: 'Fish Market', blurb: 'Better buyers for everything you land.', size: 2, cost: { coins: 150, wood: 8, rope: 2 }, maxLevel: 8, requires: 'workbench', effect: (l) => `Sell price +${6 * l}% (cap +90%)` },
+  bait: { name: 'Bait Shop', blurb: 'Live bait wells. Rarer fish come looking.', size: 2, cost: { coins: 200, wood: 8, scrap: 4 }, maxLevel: 8, requires: 'workbench', effect: (l) => `Luck +${(0.35 * l).toFixed(2)} (cap +4)` },
+  tackle: { name: 'Tackle Shop', blurb: 'Buy rods, reels, lures and hooks. Better levels stock better gear.', size: 2, cost: { coins: 320, wood: 12, rope: 4, scrap: 4 }, maxLevel: 6, requires: 'workbench', effect: (l) => `Stocks gear up to tier ${l + 2}` },
+  smoke: { name: 'Smokehouse', blurb: 'Cures your catch into smoked fish worth far more.', size: 2, cost: { coins: 300, wood: 12, metal: 3 }, maxLevel: 6, requires: 'smelter', effect: (l) => `Cure ${smokeBatch(l)} fish → ×${smokeMult(l).toFixed(2)} value · ${smokeSeconds(l)}s` },
+  boathouse: { name: 'Boathouse', blurb: 'Berths for boats. They bring back materials.', size: 2, cost: { coins: 250, wood: 16, rope: 6, metal: 4 }, maxLevel: 6, requires: 'smelter', effect: (l) => `+${l} berth · boat haul +${6 * l}%` },
+  lighthouse: { name: 'Radio Tower', blurb: 'Guides your boats to richer salvage grounds.', size: 2, cost: { coins: 500, wood: 10, scrap: 10, metal: 8 }, maxLevel: 8, requires: 'smelter', effect: (l) => `Boat haul +${12 * l}% (cap +120%)` },
+  aquarium: { name: 'Aquarium', blurb: 'Show off the species in your journal. Fish come to look.', size: 2, cost: { coins: 2800, wood: 20, metal: 14, rope: 8 }, maxLevel: 5, requires: 'market', effect: (l) => `Luck +0.06 per species found, up to +${(0.3 * l).toFixed(1)}` },
+  shrine: { name: 'Dragon Shrine', blurb: 'Old rites for older things. Dragons begin to surface.', size: 2, cost: { coins: 45000, wood: 40, metal: 40, rope: 20, pearl: 12 }, maxLevel: 3, requires: 'aquarium', effect: (l) => `Dragons appear · mythic luck +${(0.5 * l).toFixed(1)}` },
 };
 
-export const STRUCT_ORDER: StructType[] = ['bed', 'collector', 'net', 'lantern', 'workbench', 'smelter', 'sprinkler', 'house', 'garden', 'market', 'bait', 'boathouse', 'smoke', 'lighthouse'];
+export const STRUCT_ORDER: StructType[] = [
+  'bed', 'collector', 'net', 'lantern', 'workbench', 'smelter', 'sprinkler',
+  'house', 'garden', 'market', 'bait', 'tackle', 'boathouse', 'smoke', 'lighthouse', 'aquarium', 'shrine',
+];
 
 // ---------- crafting (at the Workbench)
 export const ROPE_RECIPE: Cost = { fiber: 3 };
-export const SMELT_SECONDS = [15, 8];
-export const SMELT_COST: Cost = { scrap: 2, wood: 1 };
-export const HOOK_NAMES = ['Plastic Hook', 'Metal Hook', 'Grappling Hook'];
-export const HOOK_COST: Cost[] = [{ metal: 3, rope: 2 }, { metal: 8, rope: 4, scrap: 4 }];
-export const HOOK_INFO = ['Hauls debris slowly', '2× faster hauling · longer reach', '3× hauling · +1 bonus loot per haul'];
-export const HOOK_SPEED = [1, 2, 3];
-/** Rod upgrades are crafted: price of rod level (index + 2). */
-export const ROD_CRAFT: Cost[] = [
-  { coins: 60, wood: 4, rope: 2 },
-  { coins: 180, metal: 3, rope: 2 },
-  { coins: 450, metal: 6, rope: 3 },
-  { coins: 1100, metal: 12, rope: 4 },
+
+// ---------- gear ladders
+/** One rung of a gear ladder. `cost` is what it takes to reach this tier; `shop` is the Tackle
+ *  Shop level that stocks it (absent = craftable at a Workbench instead). */
+export interface Tier { name: string; info: string; cost?: Cost; shop?: number }
+export interface RodTier extends Tier { range: number; line: number }
+export interface ReelTier extends Tier { speed: number; recover: number }
+export interface LureTier extends Tier { luck: number; bite: number }
+export interface HookTier extends Tier { haul: number; reach: number; bonus: number }
+
+export const RODS: RodTier[] = [
+  { name: 'Bamboo Rod', info: 'A stick and a prayer', range: 11, line: 1 },
+  { name: 'Fiberglass Rod', info: 'Longer cast, stronger line', range: 14, line: 1.26, cost: { coins: 80, wood: 6, rope: 3 } },
+  { name: 'Carbon Rod', info: 'Handles rare fish', range: 17, line: 1.52, cost: { coins: 280, metal: 3, rope: 3 }, shop: 1 },
+  { name: 'Deep-sea Rod', info: 'Built for offshore water', range: 20, line: 1.78, cost: { coins: 1100, metal: 8, rope: 5 }, shop: 2 },
+  { name: 'Tournament Rod', info: 'Marlin-grade backbone', range: 23, line: 2.04, cost: { coins: 4200, metal: 18, rope: 8 }, shop: 3 },
+  { name: 'Abyssal Rod', info: 'Whalebone core, braided steel', range: 26, line: 2.3, cost: { coins: 15000, metal: 32, rope: 12, pearl: 2 }, shop: 4 },
+  { name: 'Leviathan Rod', info: 'Holds what should not be held', range: 29, line: 2.56, cost: { coins: 52000, metal: 55, pearl: 7, scale: 1 }, shop: 5 },
+  { name: 'Dragonbone Rod', info: 'Forged from a dragon that lost', range: 32, line: 2.9, cost: { coins: 160000, metal: 80, pearl: 22, scale: 6 }, shop: 6 },
 ];
+
+export const REELS: ReelTier[] = [
+  { name: 'Hand Reel', info: 'Wind it in yourself', speed: 1, recover: 1 },
+  { name: 'Spinning Reel', info: 'Faster line pickup', speed: 1.18, recover: 1.1, cost: { coins: 180, scrap: 6, rope: 2 }, shop: 1 },
+  { name: 'Baitcast Reel', info: 'Smooth drag, cooler line', speed: 1.36, recover: 1.2, cost: { coins: 800, metal: 5, scrap: 8 }, shop: 2 },
+  { name: 'Lever Drag Reel', info: 'Big-game drag washers', speed: 1.54, recover: 1.32, cost: { coins: 3400, metal: 14, rope: 6 }, shop: 3 },
+  { name: 'Two-speed Reel', info: 'Shift down and haul', speed: 1.74, recover: 1.46, cost: { coins: 13000, metal: 28, rope: 10 }, shop: 4 },
+  { name: 'Deepwater Winch', info: 'Geared for monsters', speed: 1.96, recover: 1.62, cost: { coins: 48000, metal: 48, pearl: 5 }, shop: 5 },
+];
+
+export const LURES: LureTier[] = [
+  { name: 'Bread', info: 'Anything nibbles bread', luck: 0, bite: 1 },
+  { name: 'Corn', info: 'Quicker bites', luck: 0.5, bite: 0.92, cost: { coins: 70 }, shop: 1 },
+  { name: 'Worms', info: 'Uncommon fish take notice', luck: 1.1, bite: 0.85, cost: { coins: 260 }, shop: 1 },
+  { name: 'Live Shrimp', info: 'Rare fish take notice', luck: 1.8, bite: 0.78, cost: { coins: 950, fiber: 10 }, shop: 2 },
+  { name: 'Squid Strips', info: 'Epic fish take notice', luck: 2.6, bite: 0.72, cost: { coins: 3200, rope: 8 }, shop: 3 },
+  { name: 'Glow Jig', info: 'Works down where it is dark', luck: 3.5, bite: 0.66, cost: { coins: 11000, metal: 14 }, shop: 4 },
+  { name: 'Silver Spoon', info: 'Legendary fish take notice', luck: 4.6, bite: 0.6, cost: { coins: 38000, metal: 30, pearl: 3 }, shop: 5 },
+  { name: 'Dragon Lure', info: 'Smells like the deep itself', luck: 6, bite: 0.55, cost: { coins: 120000, pearl: 14, scale: 2 }, shop: 6 },
+];
+
+export const HOOKS: HookTier[] = [
+  { name: 'Plastic Hook', info: 'Hauls debris slowly', haul: 1, reach: 0, bonus: 0 },
+  { name: 'Metal Hook', info: '2× hauling · longer reach', haul: 2, reach: 1.2, bonus: 0, cost: { metal: 3, rope: 2 } },
+  { name: 'Grappling Hook', info: '3× hauling · +1 bonus loot', haul: 3, reach: 2.4, bonus: 1, cost: { metal: 8, rope: 4, scrap: 4 } },
+  { name: 'Magnet Hook', info: '4× hauling · +2 bonus loot', haul: 4, reach: 3.6, bonus: 2, cost: { coins: 2400, metal: 18, rope: 6 }, shop: 3 },
+  { name: 'Salvage Claw', info: '5× hauling · +3 bonus loot', haul: 5, reach: 5, bonus: 3, cost: { coins: 14000, metal: 36, pearl: 2 }, shop: 5 },
+];
+
+export type GearKind = 'rod' | 'reel' | 'lure' | 'hook';
+export const GEAR: Record<GearKind, Tier[]> = { rod: RODS, reel: REELS, lure: LURES, hook: HOOKS };
 
 export const scaleCost = (c: Cost, k: number): Cost =>
   Object.fromEntries(Object.entries(c).map(([m, v]) => [m, Math.round((v ?? 0) * k)])) as Cost;
-export const upgradeCost = (t: StructType, level: number) => scaleCost(STRUCTS[t].cost, Math.pow(1.9, level));
+export const upgradeCost = (t: StructType, level: number) => scaleCost(STRUCTS[t].cost, Math.pow(2.15, level));
 
 // ---------- farming
 export interface Crop { id: string; name: string; seed: number; grow: number; price: number; color: string; leaf: string; shape: 'root' | 'round' | 'long' | 'leafy' | 'big' }
@@ -110,19 +223,23 @@ export const CROPS: Crop[] = [
   { id: 'cabbage', name: 'Cabbage', seed: 25, grow: 900, price: 75, color: '#a5d36b', leaf: '#86c35a', shape: 'leafy' },
   { id: 'eggplant', name: 'Eggplant', seed: 40, grow: 1500, price: 120, color: '#6b3a86', leaf: '#4f9a3f', shape: 'long' },
   { id: 'pumpkin', name: 'Pumpkin', seed: 80, grow: 3000, price: 260, color: '#f09a2a', leaf: '#5e9f4c', shape: 'big' },
+  { id: 'melon', name: 'Sea Melon', seed: 180, grow: 5400, price: 620, color: '#8fd07a', leaf: '#5e9f4c', shape: 'big' },
 ];
 export const CROP_BY_ID: Record<string, Crop> = Object.fromEntries(CROPS.map((c) => [c.id, c]));
 /** One watering keeps soil wet for a third of the grow time (min 60 s). */
 export const wetSeconds = (c: Crop) => Math.max(60, c.grow / 3);
 
 // ---------- drifting debris (Raft-style)
-export interface DebrisDef { id: string; name: string; loot: Cost; weight: number; seedChance?: number }
+export interface DebrisDef { id: string; name: string; loot: Cost; weight: number; seedChance?: number; pearlChance?: number }
 export const DEBRIS: DebrisDef[] = [
-  { id: 'plank', name: 'Planks', loot: { wood: 2 }, weight: 40 },
+  { id: 'plank', name: 'Planks', loot: { wood: 2 }, weight: 36 },
   { id: 'logs', name: 'Driftwood', loot: { wood: 4 }, weight: 16 },
-  { id: 'fronds', name: 'Palm fronds', loot: { fiber: 3 }, weight: 24 },
+  { id: 'fronds', name: 'Palm fronds', loot: { fiber: 3 }, weight: 22 },
+  { id: 'kelp', name: 'Kelp raft', loot: { fiber: 5 }, weight: 12 },
   { id: 'barrel', name: 'Barrel', loot: { scrap: 3 }, weight: 16 },
+  { id: 'buoy', name: 'Lost buoy', loot: { scrap: 4, rope: 1 }, weight: 9 },
   { id: 'crate', name: 'Crate', loot: { wood: 1, scrap: 1, rope: 1 }, weight: 9, seedChance: 0.6 },
+  { id: 'chest', name: 'Sunken chest', loot: { wood: 2, scrap: 3, rope: 2, metal: 1 }, weight: 2, seedChance: 0.8, pearlChance: 0.3 },
 ];
 
 export interface Palette { name: string; wall: string; wall2: string; accent: string; trim: string }
@@ -138,14 +255,24 @@ export const PALETTES: Palette[] = [
 
 export const BOAT_COLORS = ['#d9534f', '#3f7fbf', '#2f9e8f', '#e8b84a', '#f2f2ea', '#6b5b95'];
 
-// Costs are indexed by current level (level 1 -> index 0 is the price of level 2).
-export const BAIT_COST = [40, 130, 380, 950];
-export const ROD_RANGE = [11, 14, 17, 20, 23];
-export const BAIT_NAMES = ['Bread', 'Corn', 'Worms', 'Shrimp', 'Squid'];
-export const ROD_NAMES = ['Bamboo Rod', 'Fiberglass Rod', 'Carbon Rod', 'Pro Rod', 'Master Rod'];
-
-export const boatCost = (owned: number) => Math.round(250 * Math.pow(2.4, owned));
-export const boatUpgradeCost = (level: number) => Math.round(180 * Math.pow(2, level));
-export const boatIncome = (level: number) => 0.4 * Math.pow(1.8, level - 1);
-export const BOAT_NAMES = ['Dinghy', 'Skiff', 'Cabin Boat', 'Longliner', 'Trawler'];
-export const MAX_BOATS = 4;
+// ---------- boats: they bring back materials, never coins
+export const MAX_BOATS = 6;
+export const BOAT_MAX_LEVEL = 8;
+export const BOAT_NAMES = ['Dinghy', 'Skiff', 'Cabin Boat', 'Longliner', 'Trawler', 'Purse Seiner', 'Deep Trawler', 'Factory Ship'];
+export const boatCost = (owned: number): Cost => ({ coins: Math.round(400 * Math.pow(2.7, owned)), wood: 12 + 6 * owned, rope: 4 + 3 * owned });
+export const boatUpgradeCost = (level: number): Cost => ({ coins: Math.round(300 * Math.pow(2.15, level - 1)), metal: (level - 1) * 3, wood: 6 + 3 * level });
+/** Seconds per round trip, and how many units of material it comes home with. */
+export const boatTripSeconds = (level: number) => Math.round(300 - 22 * level);
+export const boatYield = (level: number) => 2 + level;
+/**
+ * Weighted material table per boat level — bigger boats reach the better salvage grounds.
+ * Deliberately no pearls: those only come off rare catches and sunken chests, so a big fleet
+ * can never grind its way to the top of a gear ladder.
+ */
+export function boatLootPool(level: number): [Mat, number][] {
+  const pool: [Mat, number][] = [['wood', 4], ['fiber', 3], ['scrap', 3]];
+  if (level >= 2) pool.push(['rope', 1.6]);
+  if (level >= 4) pool.push(['metal', 1.2]);
+  if (level >= 6) pool.push(['metal', 1.6]);
+  return pool;
+}

@@ -61,14 +61,23 @@ const house: Gen = (k, L, p, rng) => {
     dish(k, -2.2, aTop, 0.3, 0.6);
     acUnit(k, -2.85, y0 + 1.1, 0.8, -Math.PI / 2);
   }
+  let t3 = top2;
   if (L >= 5) {
-    const t3 = block(k, 0.4, top2, -0.35, 1.7, 1.9, 1.6, p.wall, rng, { lit: 0.5, trim: p.trim });
+    t3 = block(k, 0.4, top2, -0.35, 1.7, 1.9, 1.6, p.wall, rng, { lit: 0.5, trim: p.trim });
     antenna(k, 0.2, t3, -0.3, 2.2);
     const mast = latticeTower(k, 1.9, top1, -1.6, t3 + 2.6 - top1);
     bunting(k, mast, V(-0.9, top2 + 0.5, 0.95), 0.6);
     bunting(k, mast, V(-1.6, top1 + 0.6, 1.55), 0.8);
     k.box(1.8, 0.55, 0.08, C.dark, { x: 0.35, y: top2 - 0.45, z: 0.97 });
     k.box(1.6, 0.36, 0.05, '#ff8fb0', { x: 0.35, y: top2 - 0.45, z: 1.02 }, true);
+  }
+  if (L >= 6) {
+    // penthouse with a rooftop garden
+    const t4 = block(k, 0.5, t3, -0.4, 1.3, 1.5, 1.2, p.wall2, rng, { lit: 0.6, trim: p.trim });
+    rectRailing(k, 0.5, -0.4, 1.5, 1.4, t4, p.trim);
+    bush(k, 0.5, t4, -0.4, rng, 0.6, true);
+    waterTank(k, -0.5, t3, -0.3, shade(p.trim, 0.95));
+    stringLights(k, V(0.5, t4 + 0.4, -0.4), V(-1.6, top1 + 0.5, 1.55), 0.8);
   }
 };
 
@@ -115,6 +124,24 @@ const market: Gen = (k, L, p, rng) => {
     bunting(k, V(-2.2, t + 0.9, -0.6), V(2.2, t + 0.9, -0.6), 0.3);
     for (const x of [-2.2, 2.2]) k.box(0.06, 0.9, 0.06, C.white, { x, y: t + 0.45, z: -0.6 });
   }
+  if (L >= 6) {
+    // an auction floor over the stalls: scales, a chalkboard of prices, and a bidding bell
+    const t = 0.3 + 2.3 + 0.14;
+    const up = block(k, 0, t, -1.45, 3.4, 1.8, 1.5, p.wall2, rng, { lit: 0.5, trim: p.trim });
+    railing(k, [[-1.9, -0.6], [1.9, -0.6]], t, p.trim);
+    k.box(1.4, 0.9, 0.08, C.dark, { x: -0.9, y: t + 0.9, z: -0.68 });
+    for (let i = 0; i < 3; i++) k.box(1.0, 0.06, 0.04, C.white, { x: -0.9, y: t + 1.15 - i * 0.22, z: -0.73 });
+    if (L >= 7) {
+      k.cyl(0.26, 0.3, 0.3, '#e8b84a', { x: 1.5, y: up + 0.16, z: -1.45 }, 12);
+      dish(k, 1.0, up, -1.9, 1.6);
+      stringLights(k, V(-1.9, up + 0.3, -0.7), V(1.9, up + 0.3, -0.7), 0.3);
+    }
+    if (L >= 8) {
+      const mast = latticeTower(k, -2.1, t, -1.9, 3.2);
+      bunting(k, mast, V(2.4, 3.05, 2.3), 0.9);
+      fishShape(k, 0, up + 0.7, -1.45, 1.6, p.accent, { rz: 0.2 });
+    }
+  }
 };
 
 const bait: Gen = (k, L, p, rng) => {
@@ -149,6 +176,22 @@ const bait: Gen = (k, L, p, rng) => {
     dish(k, 0.3, t2, -0.9, 2.2);
     bunting(k, V(-1.0, t2 + 1.4, -1.0), V(1.2, top + 0.5, -1.5), 0.3);
   }
+  if (L >= 6) {
+    // a wall of glowing live-bait wells
+    for (let i = 0; i < 3; i++) {
+      k.cyl(0.34, 0.34, 1.0, '#5fd6c9', { x: -1.9, y: 0.82, z: 1.2 - i * 0.78 }, 12, true);
+      k.cyl(0.38, 0.38, 0.08, C.metalDark, { x: -1.9, y: 1.34, z: 1.2 - i * 0.78 }, 12);
+    }
+    if (L >= 7) {
+      const t3 = block(k, -0.8, t2, -0.8, 1.5, 1.4, 1.2, p.wall, rng, { lit: 0.55, trim: p.trim });
+      antenna(k, -0.8, t3, -0.8, 1.8);
+      paperLantern(k, 1.3, 1.9, 1.6);
+    }
+    if (L >= 8) {
+      fishShape(k, 1.6, 2.9, 0.4, 2.6, p.accent, { rz: -0.3, ry: 0.4 });
+      stringLights(k, V(-2.1, 2.6, -1.4), V(2.1, 2.4, 1.9), 0.4);
+    }
+  }
 };
 
 const smoke: Gen = (k, L, p, rng, out) => {
@@ -182,6 +225,15 @@ const smoke: Gen = (k, L, p, rng, out) => {
     chimney(bx, bz - 1.0, 2.2);
     stringLights(k, V(-2.3, 2.0, 2.2), V(2.3, 2.0, 2.2), 0.3);
     for (const x of [-2.3, 2.3]) k.box(0.08, 1.7, 0.08, C.woodDark, { x, y: 1.15, z: 2.2 });
+  }
+  if (L >= 6) {
+    // a second smoking shed, and racks of fish curing in the open air
+    chimney(bx - 1.2, bz - 1.1, 2.6);
+    for (const z of [0.9, 1.2]) {
+      for (const x of [-1.9, -1.3]) k.box(0.08, 1.7, 0.08, C.woodDark, { x, y: 1.15, z });
+      k.box(0.08, 0.08, 0.45, C.woodDark, { x: -1.6, y: 1.95, z, ry: Math.PI / 2 });
+    }
+    for (let i = 0; i < 5; i++) fishShape(k, -1.85 + i * 0.13, 1.5, 1.05, 0.42, i % 2 ? '#c98a4b' : '#b57a3f', { rz: Math.PI / 2, ry: Math.PI / 2 });
   }
 };
 
@@ -218,6 +270,14 @@ const boathouse: Gen = (k, L, p, rng) => {
   if (L >= 5) {
     bunting(k, V(-w / 2, 0.3 + h + 1.0, z), V(2.2, 3.7, 1.6), 0.4);
     stringLights(k, V(-w / 2, 0.3 + h, z + d / 2), V(w / 2, 0.3 + h, z + d / 2), 0.3);
+  }
+  if (L >= 6) {
+    // salvage yard: the crates the boats keep bringing home
+    crate(k, -2.1, 0.3, -0.4, 0.5, 0.2, '#4aa3c7');
+    crate(k, -2.1, 0.8, -0.4, 0.42, 0.5);
+    crate(k, -1.5, 0.3, -1.2, 0.46, 0.8, '#6e8f5a');
+    for (let i = 0; i < 4; i++) k.cyl(0.09, 0.09, 1.1, i % 2 ? C.metal : C.metalDark, { x: 2.1, y: 0.4 + (i % 2) * 0.2, z: -1.8 + Math.floor(i / 2) * 0.22, rx: Math.PI / 2 }, 6);
+    lifeRing(k, -w / 2 - 0.12, 1.6, z, Math.PI / 2);
   }
 };
 
@@ -271,6 +331,188 @@ const garden: Gen = (k, L, p, rng) => {
   if (L >= 5) {
     k.box(0.7, 0.9, 0.7, C.stone, { x: 0.6, y: 0.75, z: -0.2 });
     fishShape(k, 0.6, 1.8, -0.2, 1.2, '#e2b84a', { rz: 0.9 });
+  }
+  if (L >= 6) {
+    palm(k, 2.0, 0.3, 1.0, rng, 1.05);
+    bush(k, -1.4, 0.3, 1.9, rng, 1.1, true);
+    bush(k, 1.0, 0.3, 2.0, rng, 0.9, true);
+    for (const [x, z] of [[-2.2, 1.8], [2.2, -1.9]]) lanternPost(k, x, 0.3, z, 2.1);
+    stringLights(k, V(-2.2, 2.5, 1.8), V(2.2, 2.5, -1.9), 0.6);
+  }
+};
+
+/** A rod leaning in a rack — the Tackle Shop's stock in trade. */
+function rodProp(k: Kit, x: number, y: number, z: number, lean: number, color: string) {
+  const tip = V(x + Math.sin(lean) * 1.5, y + 1.5, z + Math.cos(lean) * 0.15);
+  k.beam(V(x, y, z), tip, 0.045, color);
+  k.cyl(0.09, 0.09, 0.05, C.metal, { x: x + Math.sin(lean) * 0.3, y: y + 0.32, z, rz: Math.PI / 2 }, 8);
+}
+
+const tackle: Gen = (k, L, p, rng) => {
+  foundation(k, 4.8, 4.6);
+  const top = block(k, -0.1, 0.3, -0.5, 3.4, 2.2, 2.2, p.wall, rng, { lit: 0.4, trim: p.trim, door: -0.9 });
+  // counter under a striped awning, facing the deck
+  k.box(2.6, 0.75, 0.6, C.wood, { x: 0.3, y: 0.68, z: 1.0 });
+  k.box(2.7, 0.08, 0.7, C.woodLight, { x: 0.3, y: 1.09, z: 1.0 });
+  for (let i = 0; i < 7; i++) k.box(0.4, 0.05, 0.9, i % 2 ? p.accent : p.trim, { x: -1.0 + i * 0.4, y: 1.85, z: 1.15, rx: -0.32 });
+  for (const x of [-1.05, 1.65]) k.box(0.08, 0.9, 0.08, C.woodDark, { x, y: 1.45, z: 1.35 });
+  // rod rack along the side wall
+  k.box(0.12, 0.1, 2.0, C.woodDark, { x: -1.7, y: 0.72, z: -0.4 });
+  const rodColors = ['#c24b3c', '#3d6fa3', '#e8b84a', '#4f8f6a', '#8b5fb0'];
+  for (let i = 0; i < 4; i++) rodProp(k, -1.7, 0.3, -1.1 + i * 0.5, 0.35 + i * 0.06, rodColors[i % rodColors.length]);
+  // reels and lures on a pegboard by the door
+  k.box(1.5, 0.9, 0.06, C.woodDark, { x: 0.9, y: 1.7, z: 0.62 });
+  for (let i = 0; i < 4; i++) k.cyl(0.13, 0.13, 0.1, i % 2 ? C.metal : p.accent, { x: 0.35 + (i % 2) * 0.5, y: 1.5 + Math.floor(i / 2) * 0.42, z: 0.68, rx: Math.PI / 2 }, 10);
+  crate(k, 1.9, 0.3, -1.6, 0.45, rng());
+  k.box(0.5, 0.2, 0.34, '#e0503f', { x: 1.9, y: 1.0, z: 0.0 }); // tackle box
+  // hanging sign: a hook and a fish
+  k.box(1.6, 0.6, 0.08, C.dark, { x: -0.1, y: top + 0.4, z: 1.0 });
+  k.box(1.4, 0.42, 0.05, '#ffd98a', { x: -0.1, y: top + 0.4, z: 1.06 }, true);
+  fishShape(k, -0.5, top + 0.4, 1.12, 0.6, p.accent);
+  rodProp(k, 0.55, top + 0.18, 1.1, 0.5, '#3a3024');
+  if (L >= 2) {
+    for (let i = 0; i < 3; i++) rodProp(k, -1.7, 0.3, 0.2 + i * 0.5, 0.3 + i * 0.08, rodColors[(i + 2) % rodColors.length]);
+    barrel(k, 1.9, 0.3, 1.5, '#8a5a3c');
+  }
+  let t2 = top;
+  if (L >= 3) {
+    t2 = block(k, -0.5, top, -0.8, 2.2, 1.8, 1.5, p.wall2, rng, { lit: 0.45, trim: p.trim });
+    railing(k, [[-1.75, 1.0], [1.6, 1.0], [1.6, -1.6]], top, p.trim);
+    acUnit(k, 1.2, top + 0.3, -1.4, Math.PI);
+  }
+  if (L >= 4) {
+    // lit display window full of gear
+    k.box(2.2, 1.1, 0.12, C.dark, { x: 0.2, y: 1.5, z: -1.68 });
+    k.box(2.0, 0.92, 0.06, '#8fe6df', { x: 0.2, y: 1.5, z: -1.75 }, true);
+    for (let i = 0; i < 3; i++) fishShape(k, -0.5 + i * 0.7, 1.5, -1.79, 0.5, rodColors[i], { rz: 0.2 * i });
+    stringLights(k, V(-1.9, 2.6, 1.4), V(2.0, 2.6, 1.4), 0.3);
+  }
+  if (L >= 5) {
+    antenna(k, -1.4, t2, -0.8, 1.6);
+    k.box(0.9, 0.4, 0.06, C.dark, { x: 1.55, y: 1.8, z: 1.05, ry: Math.PI / 2 });
+    k.box(0.76, 0.28, 0.04, '#7cf0c8', { x: 1.62, y: 1.8, z: 1.05, ry: Math.PI / 2 }, true);
+    bunting(k, V(-1.9, t2 + 0.6, 1.0), V(1.9, top + 0.4, 1.3), 0.35);
+  }
+  if (L >= 6) {
+    const t3 = block(k, -0.6, t2, -0.9, 1.6, 1.4, 1.2, p.wall, rng, { lit: 0.5, trim: p.trim });
+    const mast = latticeTower(k, 1.5, top, -1.5, t3 + 1.8 - top);
+    bunting(k, mast, V(-1.4, t2 + 0.5, -0.9), 0.5);
+    for (const x of [-1.2, 0, 1.2]) paperLantern(k, x, top + 0.9, 1.2);
+  }
+};
+
+const aquarium: Gen = (k, L, p, rng) => {
+  foundation(k, 5.0, 4.8, C.stone);
+  // a low hall set back from the front, leaving a strip for the display tanks
+  const h = 1.9, hz = -0.7, hd = 3.0, hw = 3.8;
+  const front = hz + hd / 2; // z = 0.8
+  k.box(hw, h, hd, p.wall, { y: 0.3 + h / 2, z: hz });
+  k.box(hw + 0.2, 0.16, hd + 0.2, p.trim, { y: 0.3 + h + 0.08, z: hz });
+  windowsFace(k, 0, 0.3 + h / 2, hz - hd / 2, hw, h, Math.PI, rng, 0.5, p.trim);
+  k.box(1.0, 1.5, 0.08, p.trim, { y: 1.05, z: front + 0.04 });
+  k.box(0.84, 1.36, 0.06, C.glass, { y: 1.0, z: front + 0.08 });
+  /**
+   * One lit tank. Everything the Kit bakes is opaque, so the glowing water *is* the visible
+   * surface — the glass is only corner posts and rims, and the fish sit just proud of the
+   * front face so they read as silhouettes against the light.
+   */
+  const tank = (x: number, z: number, w: number, hh: number, tint: string) => {
+    k.box(w + 0.06, 0.2, 1.0, C.metalDark, { x, y: 0.38, z });
+    k.box(w, hh, 0.9, tint, { x, y: 0.46 + hh / 2, z }, true);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      k.box(0.09, hh, 0.09, '#bfe9e6', { x: x + (sx * w) / 2, y: 0.46 + hh / 2, z: z + sz * 0.45 });
+    }
+    k.box(w + 0.12, 0.12, 1.02, C.metalDark, { x, y: 0.46 + hh, z });
+    for (let i = 0; i < 2; i++) fishShape(k, x + (i ? 0.28 : -0.28), 0.62 + hh * (i ? 0.62 : 0.32), z + 0.47, 0.42, i ? '#f2b43c' : '#e0705a', { ry: i ? 0.35 : -0.45 });
+  };
+  tank(-1.35, 1.75, 1.5, 1.5, '#4fb8c9');
+  if (L >= 2) tank(1.35, 1.75, 1.5, 1.8, '#3f9dc4');
+  if (L >= 3) {
+    // rooftop show tank under a glass dome
+    k.box(2.4, 1.0, 1.8, '#5fc6cf', { y: 0.3 + h + 0.6, z: hz }, true);
+    k.box(2.56, 0.12, 1.94, C.metalDark, { y: 0.3 + h + 1.1, z: hz });
+    k.box(2.56, 0.12, 1.94, C.metalDark, { y: 0.3 + h + 0.1, z: hz });
+    k.add(new THREE.SphereGeometry(1.1, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), '#dff2ef', { y: 0.3 + h + 1.16, z: hz, sy: 0.6 });
+    fishShape(k, 0, 0.3 + h + 0.62, hz + 0.95, 1.2, '#4a6f8f', { ry: 0.3 });
+  }
+  if (L >= 4) {
+    for (const s of [-1, 1]) lanternPost(k, s * 2.25, 0.3, 2.0, 1.6);
+    stringLights(k, V(-2.25, 2.2, 2.0), V(2.25, 2.2, 2.0), 0.35);
+    k.box(2.0, 0.5, 0.08, C.dark, { y: 0.3 + h + 0.3, z: front + 0.02 });
+    k.box(1.8, 0.34, 0.05, '#8fe6df', { y: 0.3 + h + 0.3, z: front + 0.07 }, true);
+  }
+  if (L >= 5) {
+    // the centrepiece: a deep column tank pushed up through the roof
+    const cz = hz - 0.9;
+    k.cyl(0.62, 0.62, 3.6, '#6f7fd0', { x: 0, y: 2.1, z: cz }, 16, true);
+    k.cyl(0.7, 0.7, 0.16, C.metalDark, { x: 0, y: 3.92, z: cz }, 16);
+    k.cyl(0.7, 0.7, 0.16, C.metalDark, { x: 0, y: 0.34, z: cz }, 16);
+    for (let i = 0; i < 4; i++) {
+      const a = i * (Math.PI / 2) + 0.4;
+      k.box(0.07, 3.6, 0.07, '#bfe9e6', { x: Math.cos(a) * 0.6, y: 2.1, z: cz + Math.sin(a) * 0.6 });
+    }
+    fishShape(k, 0.1, 3.1, cz + 0.66, 0.6, '#f2b43c', { ry: 0.9 });
+    fishShape(k, -0.1, 2.2, cz + 0.66, 0.55, '#e0705a', { ry: -0.5 });
+    dish(k, -1.6, 0.3 + h + 0.16, hz - 1.0, 1.4);
+    bunting(k, V(-2.3, 0.3 + h + 1.2, front), V(2.3, 0.3 + h + 1.2, front), 0.3);
+  }
+};
+
+const shrine: Gen = (k, L, p, rng) => {
+  foundation(k, 5.0, 5.0, C.stone);
+  // torii gate facing the deck
+  const gx = 1.6;
+  for (const s of [-1, 1]) k.cyl(0.16, 0.2, 2.6, '#c0392b', { x: s * 1.5, y: 1.6, z: gx }, 10);
+  k.box(3.8, 0.18, 0.3, '#c0392b', { y: 2.98, z: gx });
+  k.box(4.2, 0.2, 0.36, '#2b3033', { y: 3.2, z: gx, rx: -0.04 });
+  k.box(0.9, 0.16, 0.24, '#c0392b', { y: 2.62, z: gx });
+  for (const x of [-0.7, 0, 0.7]) k.box(0.1, 0.5, 0.1, p.trim, { x, y: 2.85, z: gx + 0.2 });
+  // stone steps up to the shrine house
+  for (let i = 0; i < 3; i++) k.box(2.6 - i * 0.2, 0.16, 0.4, C.stoneDark, { y: 0.34 + i * 0.16, z: 0.7 - i * 0.35 });
+  const y0 = 0.82;
+  k.box(2.6, 1.3, 2.2, '#8a5a3c', { y: y0 + 0.65, z: -0.8 });
+  k.box(2.8, 0.1, 2.4, C.woodDark, { y: y0 + 1.3, z: -0.8 });
+  k.gable(2.6, 1.0, 3.2, shade(p.accent, 0.55), { y: y0 + 1.35, z: -0.8, ry: Math.PI / 2 });
+  k.box(1.1, 0.95, 0.06, '#2b3033', { y: y0 + 0.5, z: 0.32 });
+  k.box(0.94, 0.8, 0.04, '#ffd98a', { y: y0 + 0.5, z: 0.35 }, true);
+  // shimenawa rope with paper streamers across the doorway
+  k.cyl(0.07, 0.07, 1.5, C.rope, { y: y0 + 1.1, z: 0.34, rz: Math.PI / 2 }, 8);
+  for (let i = 0; i < 5; i++) k.box(0.12, 0.3, 0.02, p.trim, { x: -0.55 + i * 0.28, y: y0 + 0.92, z: 0.34 });
+  // the dragon: a coiled serpent of tapering segments over an offering bowl
+  const dragon = (cx: number, cz: number, s: number, color: string) => {
+    let prev = V(cx, 0.4, cz);
+    for (let i = 1; i <= 9; i++) {
+      const t = i / 9;
+      const a = t * Math.PI * 2.4;
+      const p2 = V(cx + Math.cos(a) * 0.7 * s * (1 - t * 0.35), 0.4 + t * 1.9 * s, cz + Math.sin(a) * 0.7 * s * (1 - t * 0.35));
+      k.beam(prev, p2, (0.3 - t * 0.16) * s, i % 2 ? color : shade(color, 0.9));
+      if (i % 3 === 0) k.cone(0.13 * s, 0.3 * s, '#f2d27a', { x: p2.x, y: p2.y + 0.1 * s, z: p2.z, rz: 0.4 }, 4);
+      prev = p2;
+    }
+    k.sphere(0.24 * s, color, { x: prev.x, y: prev.y + 0.1 * s, z: prev.z, sz: 1.5 }, 10, 8);
+    for (const sx of [-1, 1]) k.sphere(0.06 * s, '#ff8a3a', { x: prev.x + sx * 0.1 * s, y: prev.y + 0.18 * s, z: prev.z + 0.16 * s }, 6, 4, true);
+    for (const sx of [-1, 1]) k.cone(0.07 * s, 0.26 * s, '#f2efe6', { x: prev.x + sx * 0.12 * s, y: prev.y + 0.3 * s, z: prev.z - 0.05 * s, rz: sx * 0.4 }, 4);
+  };
+  dragon(-1.75, 0.5, 1, '#3f7f93'); // flanking the path between the gate and the shrine house
+  // offering bowl with pearls
+  k.cyl(0.42, 0.34, 0.26, C.stoneDark, { x: 1.6, y: 0.43, z: -1.5 }, 12);
+  for (let i = 0; i < 3; i++) k.sphere(0.1, '#f6f2e2', { x: 1.6 + Math.cos(i * 2.1) * 0.15, y: 0.58, z: -1.5 + Math.sin(i * 2.1) * 0.15 }, 8, 6, true);
+  for (const [x, z] of [[2.0, 1.4], [-2.1, -1.4]]) {
+    k.box(0.5, 0.26, 0.5, C.stoneDark, { x, y: 0.43, z });
+    k.box(0.36, 0.5, 0.36, C.stone, { x, y: 0.81, z });
+    k.box(0.28, 0.36, 0.28, C.lit, { x, y: 0.83, z }, true);
+    k.cone(0.34, 0.24, C.stoneDark, { x, y: 1.16, z }, 4);
+  }
+  if (L >= 2) {
+    dragon(1.75, 0.5, 0.82, '#9b59c9');
+    for (const x of [-1.2, 0, 1.2]) paperLantern(k, x, 2.5, gx - 0.1);
+    bush(k, -2.2, 0.3, 1.0, rng, 0.8, true);
+  }
+  if (L >= 3) {
+    dragon(0, -1.9, 1.5, '#e0455f'); // the big one, rearing up behind the roof
+    k.cyl(0.1, 0.12, 3.4, '#2b3033', { x: -2.2, y: 2.0, z: -0.2 }, 8);
+    bunting(k, V(-2.2, 3.7, -0.2), V(1.5, 3.1, gx), 0.5);
+    stringLights(k, V(-1.5, 3.05, gx), V(1.5, 3.05, gx), 0.3);
   }
 };
 
@@ -416,7 +658,8 @@ function sprinkler(k: Kit, L: number) {
   k.cyl(0.035, 0.035, 0.9, '#3f7f93', { x: 0.3, y: 0.12, z: 0.1, rz: Math.PI / 2 }, 6); // hose
 }
 
-const GENS: Record<Exclude<StructType, 'bed' | 'collector' | 'net' | 'lantern' | 'workbench' | 'smelter' | 'sprinkler'>, Gen> = { house, market, bait, smoke, boathouse, lighthouse, garden };
+const GENS: Record<Exclude<StructType, 'bed' | 'collector' | 'net' | 'lantern' | 'workbench' | 'smelter' | 'sprinkler'>, Gen> =
+  { house, market, bait, smoke, boathouse, lighthouse, garden, tackle, aquarium, shrine };
 
 export function buildStructure(type: StructType, level: number, pal: number, seedKey: string, crop?: CropState): { group: THREE.Group; out: BuildOut } {
   const k = new Kit();

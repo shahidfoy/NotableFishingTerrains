@@ -4,9 +4,10 @@ import * as THREE from 'three';
 import { Base } from '../city/Base';
 import { Birds, Boats } from '../city/Boats';
 import { DebrisField, Drift } from '../city/Debris';
-import { CROP_BY_ID, STRUCTS, StructType } from '../data/content';
+import { CROP_BY_ID, GearKind, Mat, STRUCTS, StructType } from '../data/content';
 import { DECK_Y, TILE, tileAt } from '../data/grid';
 import { FishSchool } from '../fishing/FishSchool';
+import { DragonSea } from '../fishing/Serpent';
 import { Fishing } from '../fishing/Fishing';
 import { Player } from '../player/Player';
 import { loadCustomAvatar } from '../player/Vrm';
@@ -55,6 +56,7 @@ export class Game {
   private base!: Base;
   private debris!: DebrisField;
   private boats!: Boats;
+  private dragons!: DragonSea;
   private birds = new Birds();
   private mode: Mode = 'play';
   private save = createSaveService();
@@ -82,10 +84,17 @@ export class Game {
       else if (a?.kind === 'glb') this.player.useGlb(a.scene, a.clips);
     });
     this.store.onEvent = (e) => {
+      if (e.kind === 'haul') {
+        // a boat came home: float its salvage over wherever it currently is
+        const at = this.boats.positionOf(e.id);
+        if (at) this.hud.floatAt({ x: at.x, y: 2.6, z: at.z }, e.text, 'loot');
+        return;
+      }
       const s = this.store.structById(e.id);
       if (!s) return;
       const c = this.base.centerOf(s);
       if (e.kind === 'metal') this.hud.floatAt({ x: c.x, y: c.y + 2, z: c.z }, '+1 metal', 'loot');
+      else if (e.kind === 'smoked') this.hud.floatAt({ x: c.x, y: c.y + 2.4, z: c.z }, e.text, 'loot');
       else for (let i = 0; i < 14; i++) this.particles.emit({ x: c.x + (Math.random() - 0.5), y: c.y + 1.3, z: c.z + (Math.random() - 0.5), vx: (Math.random() - 0.5) * 2, vy: 1.5, vz: (Math.random() - 0.5) * 2, grav: 9, life: 0.6, size: 0.1, color: '#7cc8ef', alpha: 0.9 });
     };
     this.store.onChange(() => {
@@ -113,10 +122,18 @@ export class Game {
     this.renderer.setAnimationLoop(() => this.frame());
     this.hud.hideLoading();
     if (!this.store.hasTip(4)) this.hud.hint('Tap drifting debris to hook wood & rope', 'good');
-    if (offline.amount >= 5 && offline.secs > 60) {
-      const hrs = offline.secs / 3600;
-      setTimeout(() => this.hud.toast(`Welcome back! Your base earned ${offline.amount} coins (${hrs >= 1 ? hrs.toFixed(1) + 'h' : Math.round(offline.secs / 60) + 'm'})`, 'good'), 600);
-    }
+    this.welcomeBack(offline);
+  }
+
+  /** Nothing earns coins while you are away — but boats and smokers keep working. */
+  private welcomeBack(offline: { secs: number; loot: Partial<Record<Mat, number>>; smoked: number }) {
+    if (offline.secs < 60) return;
+    const parts = Object.entries(offline.loot).map(([m, n]) => `${n} ${m}`);
+    if (offline.smoked > 0) parts.push('smoked fish');
+    if (!parts.length) return;
+    const hrs = offline.secs / 3600;
+    const ago = hrs >= 1 ? `${hrs.toFixed(1)}h` : `${Math.round(offline.secs / 60)}m`;
+    setTimeout(() => this.hud.toast(`Welcome back! Your fleet landed ${parts.join(', ')} (${ago})`, 'good'), 600);
   }
 
   private initRenderer() {
@@ -163,6 +180,8 @@ export class Game {
     this.boats = new Boats(this.store, this.particles);
     s.add(this.boats.group);
     s.add(this.birds.group, this.particles.points, this.ripples.group);
+    this.dragons = new DragonSea(s, this.particles, this.ripples, () => this.store.hasShrine);
+    this.dragons.onAppear = (_id, name) => this.hud.toast(`A ${name} is circling far offshore…`, 'info');
   }
 
   private initUi() {
@@ -193,8 +212,7 @@ export class Game {
         if (!d || d.gone) return;
         this.collect(d);
       },
-    }, this.rig.camera, (x, z) => this.base.isDeck(x, z));
-    this.boats.onPayout = (pos, b) => this.hud.floatAt(pos, `+${Math.round(this.store.boatRate(b.level) * 15)}`);
+    }, this.rig.camera, (x, z) => this.base.isDeck(x, z), this.dragons);
 
     new Input(this.renderer.domElement, {
       down: () => this.mode === 'play' && this.fishing.pointerDown(),
@@ -225,7 +243,8 @@ export class Game {
   private collect(d: Drift, viaNet = false) {
     const loot = this.store.addLoot(d.type);
     this.hud.floatAt({ x: d.pos.x, y: 1.5, z: d.pos.z }, loot.text, 'loot');
-    if (loot.seed) this.hud.toast(`Found ${CROP_BY_ID[loot.seed].name} seeds in the crate!`, 'good');
+    if (loot.pearl) this.hud.toast('A pearl! Rare gear is bought with these.', 'good');
+    else if (loot.seed) this.hud.toast(`Found ${CROP_BY_ID[loot.seed].name} seeds inside!`, 'good');
     if (!viaNet) haptic.impact('light');
     this.debris.remove(d);
     this.store.setTip(4);
@@ -269,7 +288,7 @@ export class Game {
     if (hit && this.base.zoneAt(hit.point.x, hit.point.z) && Math.abs(hit.point.y - this.base.heightAt(hit.point.x, hit.point.z)) < 0.6) return this.walkTo(hit.point);
     const w = this.rig.pick(x, y, 0);
     if (!w) return;
-    const d = this.debris.nearest(w, 2.4 + (this.store.data.hook - 1) * 1.2);
+    const d = this.debris.nearest(w, 2.4 + this.store.hookTier.reach);
     this.fishToward(d ? d.pos.clone() : w, d);
   }
 
@@ -330,6 +349,16 @@ export class Game {
         return this.hud.openSheet('craft');
       case 'smelter':
         return this.hud.openSheet('smelter', { id: s.id });
+      case 'tackle':
+        return this.hud.openSheet('tackle');
+      case 'smoke':
+        return this.hud.openSheet('smoke', { id: s.id });
+      case 'aquarium':
+        return this.hud.openSheet('journal');
+      case 'shrine':
+        return this.hud.toast('The shrine stirs the deep. Dragons want a Lv 7+ rod and lure, in deep water far offshore.');
+      case 'boathouse':
+        return this.hud.openSheet('shop');
       case 'sprinkler':
         return this.hud.toast(`Sprinkler waters ${this.store.bedsNear(s).length} planted bed(s) nearby.`);
       case 'collector':
@@ -352,6 +381,12 @@ export class Game {
 
   private onBuildTap(x: number, y: number) {
     const hit = this.rig.pickObjects(x, y, this.base.pickables);
+    if (hit && this.base.isDockObject(hit.object)) {
+      this.base.select(null);
+      this.hud.openSheet('dock');
+      this.focus(hit.point.x, hit.point.z);
+      return haptic.impact('light');
+    }
     const s = hit && this.base.structFromObject(hit.object);
     if (s) {
       this.base.select({ i: s.i, j: s.j, n: STRUCTS[s.type].size });
@@ -397,16 +432,30 @@ export class Game {
           this.hud.closeSheet();
         }
         break;
-      case 'rod':
-        r = s.upgradeRod();
-        if (r.ok) this.hud.toast('Rod upgraded!', 'good');
+      case 'gear':
+        r = s.upgradeGear(arg as GearKind);
+        if (r.ok) this.hud.toast(`${r.msg} equipped!`, 'good');
         break;
-      case 'bait': r = s.upgradeBait(); break;
       case 'seed': r = s.buySeeds(arg!, 1); break;
       case 'seed5': r = s.buySeeds(arg!, 5); break;
       case 'buyBoat': r = s.buyBoat(); if (r.ok) this.hud.toast('A new boat joins your fleet!', 'good'); break;
       case 'boatUp': r = s.upgradeBoat(arg!); break;
       case 'boatPaint': r = s.repaintBoat(arg!); break;
+      case 'dock':
+        r = s.addDock();
+        if (r.ok) {
+          this.hud.toast(r.msg ?? 'Dock extended!', 'good');
+          this.particles.splash(this.base.dockPoint.x, this.base.dockPoint.z, 18, 1);
+        }
+        break;
+      case 'dockRemove': r = s.removeDock(); break;
+      case 'cure':
+        r = s.cure(arg!);
+        if (r.ok) this.hud.toast(`${r.msg} — come back when it's smoked.`, 'good');
+        break;
+      case 'openSmoke':
+        this.hud.openSheet('smoke', { id: arg! });
+        return;
       case 'expand':
         r = s.addTile(i, j);
         if (r.ok) {
@@ -433,10 +482,6 @@ export class Game {
         if (r.ok) this.hud.closeSheet();
         break;
       case 'rope': r = s.craftRope(Number(arg)); break;
-      case 'hook':
-        r = s.upgradeHook();
-        if (r.ok) this.hud.toast('Hook upgraded!', 'good');
-        break;
       case 'smelt': r = s.smelt(id, Number(arg)); break;
       case 'hat': r = s.toggleHat(); break;
       case 'plant':
@@ -524,7 +569,9 @@ export class Game {
     fog.far = this.rig.dist * 4.2;
 
     this.sheetT += dt;
-    if (this.sheetT > 0.5 && this.hud.sheetOpen === 'smelter') (this.sheetT = 0), this.hud.refresh();
+    // sheets with a live progress bar (smelting, curing, boat trips) need a periodic redraw
+    const ticking = this.hud.sheetOpen === 'smelter' || this.hud.sheetOpen === 'smoke' || this.hud.sheetOpen === 'shop';
+    if (this.sheetT > 0.5 && ticking) (this.sheetT = 0), this.hud.refresh();
     this.water.update(t);
     this.school.update(dt);
     this.fishing.update(dt);
@@ -532,6 +579,7 @@ export class Game {
     this.runNets();
     this.base.update(dt, t);
     this.boats.update(dt, t);
+    this.dragons.update(dt);
     this.birds.update(t);
     this.particles.update(dt);
     this.ripples.update(dt);

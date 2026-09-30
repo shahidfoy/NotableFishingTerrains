@@ -3,18 +3,19 @@
 
 import * as THREE from 'three';
 import { STRUCTS } from '../data/content';
-import { DECK_Y, TILE, key, parseKey, tileAt } from '../data/grid';
+import { DECK_Y, DOCK_SECTION, TILE, key, parseKey, tileAt } from '../data/grid';
 import { Store, Structure } from '../state/Store';
 import { mulberry32, hashString } from '../util/math';
 import { Particles } from '../world/Effects';
 import { Kit, disposeGroup, shade } from '../world/Kit';
 import { buildStructure } from './buildings';
-import { C, barrel, crate, ladder } from './props';
+import { C, barrel, crate, fishShape, ladder, lanternPost, lifeRing, railing } from './props';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const DIRS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const PILLAR_BOTTOM = -3.5;
 const DOCK_Y = 0.2; // walking height on the floating dock
+const DOCK_HALF = 1.05; // half-width of the walkable dock planking
 const SLAB = 0.6;
 /** Must match the scene's sun direction (Game.SUN_DIR). */
 export const SHADOW_DIR = new THREE.Vector3(-0.6, 1, -0.25).normalize();
@@ -86,6 +87,7 @@ function ghostTexture() {
 export class Base {
   group = new THREE.Group();
   private deck?: THREE.Group;
+  private dock?: THREE.Group;
   private foam?: { mesh: THREE.InstancedMesh; mat: THREE.ShaderMaterial };
   private placed = new Map<string, Placed>();
   private tilesKey = '';
@@ -99,8 +101,9 @@ export class Base {
   private ready = false;
   /** Where the floating dock (stairs down to the water) is attached, for boats and ambience. */
   dockPoint = new THREE.Vector3();
-  /** Staircase + floating dock geometry, for walking and pathing. */
-  private stair: { x: number; zTop: number; zBot: number; dockX: number; dockZ: number } | null = null;
+  /** Staircase + floating dock geometry, for walking and pathing. `dockZ` is the middle of the
+   *  first bay (at the foot of the stairs) and `dockEnd` the far edge of the last one. */
+  private stair: { x: number; zTop: number; zBot: number; dockX: number; dockZ: number; dockEnd: number } | null = null;
 
   constructor(private store: Store, private particles: Particles) {
     const gm = new THREE.MeshBasicMaterial({ map: ghostTexture(), transparent: true, depthWrite: false });
@@ -126,7 +129,7 @@ export class Base {
 
   // ------------------------------------------------------------------ building the scene
   sync() {
-    const tk = [...this.store.data.tiles].sort().join('|');
+    const tk = `${[...this.store.data.tiles].sort().join('|')}#${this.store.data.docks}`;
     if (tk !== this.tilesKey) {
       this.tilesKey = tk;
       this.rebuildDeck();
@@ -143,7 +146,14 @@ export class Base {
     }
     for (const [id, p] of this.placed) if (!seen.has(id)) (this.drop(p), this.placed.delete(id));
     this.pickables = [...this.placed.values()].map((p) => p.obj);
+    if (this.dock) this.pickables.push(this.dock);
     this.updateGhosts();
+  }
+
+  /** True when a tapped object is part of the wooden dock (build mode opens the dock sheet). */
+  isDockObject(o: THREE.Object3D | null) {
+    for (let c: THREE.Object3D | null = o; c; c = c.parent) if (c.userData.dock) return true;
+    return false;
   }
 
   private drop(p: Placed) {
@@ -169,6 +179,11 @@ export class Base {
     if (this.deck) {
       this.group.remove(this.deck);
       disposeGroup(this.deck);
+    }
+    if (this.dock) {
+      this.group.remove(this.dock);
+      disposeGroup(this.dock);
+      this.dock = undefined;
     }
     if (this.foam) {
       this.group.remove(this.foam.mesh);
@@ -248,7 +263,7 @@ export class Base {
     this.addStairs(k, tiles);
     this.deck = k.build();
     this.group.add(this.deck);
-    this.foam = pillarFoam(pillars.concat([this.dockPoint.clone()]));
+    this.foam = pillarFoam(pillars.concat(this.buildDock()));
     this.group.add(this.foam.mesh);
     this.updateShadow(tiles);
   }
@@ -290,13 +305,73 @@ export class Base {
         k.beam(V(px, py, pz), V(px, py + 0.9, pz), 0.04, '#4c5559');
       }
     }
-    // floating dock at the bottom
     const dz = z0 + run + 1.3;
-    for (let s = 0; s < 6; s++) k.box(2.2, 0.08, 0.34, s % 2 ? C.wood : shade(C.wood, 0.9), { x: x0 + 0.3, y: 0.14, z: dz - 0.9 + s * 0.36 });
-    k.box(2.2, 0.2, 2.1, C.woodDark, { x: x0 + 0.3, y: 0.0, z: dz });
-    for (const [ox, oz] of [[-0.9, -0.9], [1.5, -0.9], [-0.9, 1.0], [1.5, 1.0]]) k.cyl(0.08, 0.08, 1.4, C.woodDark, { x: x0 + ox, y: 0.3, z: dz + oz }, 6);
     this.dockPoint.set(x0 + 0.3, 0, dz);
-    this.stair = { x: x0, zTop: z0, zBot: z0 + run + 0.3, dockX: x0 + 0.3, dockZ: dz };
+    this.stair = { x: x0, zTop: z0, zBot: z0 + run + 0.3, dockX: x0 + 0.3, dockZ: dz, dockEnd: dz + 1.05 + DOCK_SECTION * this.store.data.docks };
+  }
+
+  /**
+   * The wooden dock: one bay at the foot of the stairs plus a bay for every section the player
+   * has paid for, marching out over deeper water. Returns the piling positions for foam rings.
+   */
+  private buildDock(): THREE.Vector3[] {
+    const st = this.stair;
+    if (!st) return [];
+    const k = new Kit();
+    const n = this.store.data.docks;
+    const cx = st.dockX;
+    const piles: THREE.Vector3[] = [];
+    for (let b = 0; b <= n; b++) {
+      const cz = st.dockZ + b * DOCK_SECTION;
+      const rng = mulberry32(hashString(`dock${b}`));
+      // planking on a sunken frame
+      const boards = Math.round(DOCK_SECTION / 0.36);
+      for (let s = 0; s < boards; s++) {
+        k.box(2.2, 0.08, 0.34, s % 2 ? C.wood : shade(C.wood, 0.9), { x: cx, y: 0.14, z: cz - DOCK_SECTION / 2 + 0.18 + s * 0.36 });
+      }
+      k.box(2.2, 0.2, DOCK_SECTION - 0.05, C.woodDark, { x: cx, y: 0, z: cz });
+      k.box(0.14, 0.34, DOCK_SECTION, shade(C.woodDark, 0.9), { x: cx - 1.06, y: 0.05, z: cz });
+      k.box(0.14, 0.34, DOCK_SECTION, shade(C.woodDark, 0.9), { x: cx + 1.06, y: 0.05, z: cz });
+      // pilings at the seaward corners of every bay
+      for (const ox of [-1.2, 1.2]) {
+        k.cyl(0.09, 0.1, 1.6, C.woodDark, { x: cx + ox, y: 0.35, z: cz + DOCK_SECTION / 2 - 0.15 }, 6);
+        piles.push(V(cx + ox, 0, cz + DOCK_SECTION / 2 - 0.15));
+      }
+      // the entry bay stays clear for the stairs; later bays get rails, lights and clutter
+      if (b === 0) continue;
+      for (const sx of [-1, 1]) {
+        railing(k, [[cx + sx * 1.02, cz - DOCK_SECTION / 2], [cx + sx * 1.02, cz + DOCK_SECTION / 2]], DOCK_Y, C.woodDark, 0.62);
+      }
+      const r = rng();
+      if (b % 2 === 0) lanternPost(k, cx + (b % 4 ? 0.85 : -0.85), DOCK_Y, cz - 0.6, 1.5);
+      if (r < 0.34) {
+        crate(k, cx - 0.6, DOCK_Y, cz + 0.3, 0.42, rng());
+        if (rng() < 0.6) fishShape(k, cx - 0.6, DOCK_Y + 0.5, cz + 0.3, 0.4, '#7d97a3', { ry: rng() });
+      } else if (r < 0.68) {
+        barrel(k, cx + 0.6, DOCK_Y, cz - 0.2, rng() < 0.5 ? '#3f7f93' : C.rust);
+      } else {
+        // rod holders: a rack of spare poles leaning off the rail
+        for (let i = 0; i < 3; i++) k.beam(V(cx + 0.9, DOCK_Y, cz - 0.4 + i * 0.3), V(cx + 1.5, DOCK_Y + 1.5, cz - 0.5 + i * 0.3), 0.04, C.woodDark);
+      }
+      if (rng() < 0.4) lifeRing(k, cx - 1.1, DOCK_Y + 0.55, cz, Math.PI / 2);
+      if (rng() < 0.5) k.cyl(0.13, 0.13, 0.08, C.rope, { x: cx + 0.75, y: DOCK_Y + 0.04, z: cz + 0.7 }, 12); // coiled rope
+    }
+    // the far end earns its keep: a bollard, and a hand crane once the dock is long
+    const endZ = st.dockZ + n * DOCK_SECTION;
+    k.cyl(0.12, 0.15, 0.55, C.metalDark, { x: cx + 0.8, y: DOCK_Y + 0.28, z: endZ + 0.7 }, 8);
+    k.cyl(0.2, 0.2, 0.1, C.metalDark, { x: cx + 0.8, y: DOCK_Y + 0.55, z: endZ + 0.7 }, 8);
+    if (n >= 3) {
+      k.cyl(0.1, 0.12, 2.6, C.metal, { x: cx - 0.8, y: DOCK_Y + 1.3, z: endZ + 0.5 }, 8);
+      k.beam(V(cx - 0.8, DOCK_Y + 2.5, endZ + 0.5), V(cx - 0.8, DOCK_Y + 2.3, endZ + 1.9), 0.1, C.metal);
+      k.beam(V(cx - 0.8, DOCK_Y + 2.3, endZ + 1.9), V(cx - 0.8, DOCK_Y + 1.5, endZ + 1.9), 0.03, C.dark);
+      k.box(0.34, 0.34, 0.34, C.rust, { x: cx - 0.8, y: DOCK_Y + 1.3, z: endZ + 1.9 });
+    }
+    const group = k.build();
+    group.userData.dock = true;
+    this.dock = group;
+    this.group.add(group);
+    piles.push(V(cx, 0, st.dockZ));
+    return piles;
   }
 
   private updateGhosts() {
@@ -336,7 +411,7 @@ export class Base {
     const st = this.stair;
     if (!st) return null;
     if (Math.abs(x - st.x) <= 0.47 && z >= st.zTop - 0.05 && z <= st.zBot + 0.15) return 'stair';
-    if (Math.abs(x - st.dockX) <= 1.05 && Math.abs(z - st.dockZ) <= 1.0) return 'dock';
+    if (Math.abs(x - st.dockX) <= DOCK_HALF && z >= st.dockZ - 1.0 && z <= st.dockEnd) return 'dock';
     return null;
   }
 
@@ -468,9 +543,13 @@ export class Base {
     }
     const st = this.stair;
     if (st) {
-      spots.push({ stand: V(st.dockX - 0.72, DOCK_Y, st.dockZ), nx: -1, nz: 0 });
-      spots.push({ stand: V(st.dockX + 0.72, DOCK_Y, st.dockZ), nx: 1, nz: 0 });
-      spots.push({ stand: V(st.dockX, DOCK_Y, st.dockZ + 0.68), nx: 0, nz: 1 });
+      // both sides of every dock bay, plus the seaward end — a long dock reaches deep water
+      for (let b = 0; b <= this.store.data.docks; b++) {
+        const z = st.dockZ + b * DOCK_SECTION;
+        spots.push({ stand: V(st.dockX - 0.72, DOCK_Y, z), nx: -1, nz: 0 });
+        spots.push({ stand: V(st.dockX + 0.72, DOCK_Y, z), nx: 1, nz: 0 });
+      }
+      spots.push({ stand: V(st.dockX, DOCK_Y, st.dockEnd - 0.4), nx: 0, nz: 1 });
     }
     let best: { path: THREE.Vector3[]; score: number } | null = null;
     for (const { stand, nx, nz } of spots) {
