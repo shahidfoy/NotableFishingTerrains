@@ -132,7 +132,7 @@ export const smokeSeconds = (level: number) => Math.round(300 / (0.6 + 0.4 * lev
 export const smokeMult = (level: number) => 1.5 + 0.12 * level;
 
 export const STRUCTS: Record<StructType, StructDef> = {
-  house: { name: 'Stilt House', blurb: 'Your home. Upgrades stack new floors on top.', size: 2, cost: { coins: 60, wood: 10, rope: 4 }, maxLevel: 6, effect: (l) => `Cooler +${3 * l} slots` },
+  house: { name: 'Stilt House', blurb: 'Your home. Upgrades stack new floors on top.', size: 2, cost: { coins: 60, wood: 10, rope: 4 }, maxLevel: 6, effect: (l) => `Cooler +${3 * l} slots · rent +${(0.3 * l).toFixed(1)}/s` },
   bed: { name: 'Garden Bed', blurb: 'Soil box for growing vegetables.', size: 1, cost: { coins: 15, wood: 3 }, maxLevel: 1, effect: () => 'Plant seeds, water, harvest' },
   collector: { name: 'Rain Collector', blurb: 'Fresh water for your crops.', size: 1, cost: { wood: 2, scrap: 2, rope: 1 }, maxLevel: 5, effect: (l) => `Water tank +${8 * l} · refills faster` },
   net: { name: 'Debris Net', blurb: 'Catches drifting debris for you.', size: 1, cost: { wood: 2, fiber: 6 }, maxLevel: 5, effect: (l) => `Grabs debris within ${2 + l} m` },
@@ -144,7 +144,7 @@ export const STRUCTS: Record<StructType, StructDef> = {
   market: { name: 'Fish Market', blurb: 'Better buyers for everything you land.', size: 2, cost: { coins: 150, wood: 8, rope: 2 }, maxLevel: 8, requires: 'workbench', effect: (l) => `Sell price +${6 * l}% (cap +90%)` },
   bait: { name: 'Bait Shop', blurb: 'Live bait wells. Rarer fish come looking.', size: 2, cost: { coins: 200, wood: 8, scrap: 4 }, maxLevel: 8, requires: 'workbench', effect: (l) => `Luck +${(0.35 * l).toFixed(2)} (cap +4)` },
   tackle: { name: 'Tackle Shop', blurb: 'Buy rods, reels, lures and hooks. Better levels stock better gear.', size: 2, cost: { coins: 320, wood: 12, rope: 4, scrap: 4 }, maxLevel: 6, requires: 'workbench', effect: (l) => `Stocks gear up to tier ${l + 2}` },
-  smoke: { name: 'Smokehouse', blurb: 'Cures your catch into smoked fish worth far more.', size: 2, cost: { coins: 300, wood: 12, metal: 3 }, maxLevel: 6, requires: 'smelter', effect: (l) => `Cure ${smokeBatch(l)} fish → ×${smokeMult(l).toFixed(2)} value · ${smokeSeconds(l)}s` },
+  smoke: { name: 'Smokehouse', blurb: 'Cures your catch into smoked fish worth far more.', size: 2, cost: { coins: 300, wood: 12, metal: 3 }, maxLevel: 6, requires: 'smelter', effect: (l) => `Cure ${smokeBatch(l)} fish → ×${smokeMult(l).toFixed(2)} value · ${smokeSeconds(l)}s · +${(0.4 * l).toFixed(1)}/s` },
   boathouse: { name: 'Boathouse', blurb: 'Berths for boats. They bring back materials.', size: 2, cost: { coins: 250, wood: 16, rope: 6, metal: 4 }, maxLevel: 6, requires: 'smelter', effect: (l) => `+${l} berth · boat haul +${6 * l}%` },
   lighthouse: { name: 'Radio Tower', blurb: 'Guides your boats to richer salvage grounds.', size: 2, cost: { coins: 500, wood: 10, scrap: 10, metal: 8 }, maxLevel: 8, requires: 'smelter', effect: (l) => `Boat haul +${12 * l}% (cap +120%)` },
   aquarium: { name: 'Aquarium', blurb: 'Show off the species in your journal. Fish come to look.', size: 2, cost: { coins: 2800, wood: 20, metal: 14, rope: 8 }, maxLevel: 5, requires: 'market', effect: (l) => `Luck +0.06 per species found, up to +${(0.3 * l).toFixed(1)}` },

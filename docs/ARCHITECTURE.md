@@ -16,7 +16,7 @@ the three.js pier reference: stacked concrete buildings, lanterns, radio masts a
 | Base size | **Tile grid, 2.4 m tiles, capped at 11 × 11** (start 3 × 3). 17 structure types (1×1 and 2×2), up to 8 levels, 6 palettes, 4 rotations, max 6 boats, plus a wooden dock of up to 7 bays | Stays readable on a phone, and every base's layout ends up different. The grid is also a compact format for sharing and cosmetics. |
 | Backend | Spring Boot 3 (Java 21) + PostgreSQL 16 | Matches your stack. Java 21 is already installed. |
 | Authority | Server-authoritative economy from Phase 2 | Required before any store or leaderboard exists. |
-| Economy | **Coins only come from selling what you catch and grow.** Buildings and boats produce materials, preserved fish and reach — never coins per second. Pearls and dragon scales drop only off rare catches | Idle coin taps make every price irrelevant within a day. Tying income to fishing keeps the loop the player enjoys at the centre, and gating the top of each ladder behind drop-only currencies means no amount of grinding shortcuts it. |
+| Economy | **Coins come mostly from selling what you catch and grow, plus a small passive trickle** (Stilt House rent, Smokehouse trade; also earned at half rate offline). Boats produce materials only, never coins, and only sail while the game is open. Pearls and dragon scales drop only off rare catches | Idle coin taps make every price irrelevant within a day. Tying income to fishing keeps the loop the player enjoys at the centre, and gating the top of each ladder behind drop-only currencies means no amount of grinding shortcuts it. |
 
 ## 2. Phase 1: what exists now (`client/`)
 

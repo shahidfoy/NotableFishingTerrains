@@ -23,6 +23,8 @@ import { Input } from './Input';
 
 const SUN_DIR = new THREE.Vector3(-0.6, 1, -0.25).normalize();
 const HORIZON = '#cde6e0';
+/** Store tip bit: the how-to-play sheet has been shown once (2 and 4 are taken). */
+const TIP_HELP = 8;
 
 function skyTexture() {
   const cv = document.createElement('canvas');
@@ -113,7 +115,11 @@ export class Game {
     window.addEventListener('resize', () => this.onResize());
     document.addEventListener('visibilitychange', () => document.hidden && this.persist());
     window.addEventListener('pagehide', () => this.persist());
-    window.addEventListener('keydown', (e) => this.keys.add(e.key.toLowerCase()));
+    window.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      if (k === 'r' && !e.repeat) this.rig.rotate90();
+      this.keys.add(k);
+    });
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
     window.addEventListener('blur', () => this.keys.clear());
 
@@ -121,19 +127,24 @@ export class Game {
     this.setMode('play', true);
     this.renderer.setAnimationLoop(() => this.frame());
     this.hud.hideLoading();
+    if (!this.store.hasTip(TIP_HELP)) {
+      this.store.setTip(TIP_HELP);
+      this.hud.openSheet('help');
+    }
     if (!this.store.hasTip(4)) this.hud.hint('Tap drifting debris to hook wood & rope', 'good');
     this.welcomeBack(offline);
   }
 
   /** Nothing earns coins while you are away — but boats and smokers keep working. */
-  private welcomeBack(offline: { secs: number; loot: Partial<Record<Mat, number>>; smoked: number }) {
+  private welcomeBack(offline: { secs: number; loot: Partial<Record<Mat, number>>; coins: number; smoked: number }) {
     if (offline.secs < 60) return;
     const parts = Object.entries(offline.loot).map(([m, n]) => `${n} ${m}`);
+    if (offline.coins > 0) parts.unshift(`${offline.coins} coins`);
     if (offline.smoked > 0) parts.push('smoked fish');
     if (!parts.length) return;
     const hrs = offline.secs / 3600;
     const ago = hrs >= 1 ? `${hrs.toFixed(1)}h` : `${Math.round(offline.secs / 60)}m`;
-    setTimeout(() => this.hud.toast(`Welcome back! Your fleet landed ${parts.join(', ')} (${ago})`, 'good'), 600);
+    setTimeout(() => this.hud.toast(`Welcome back! You earned ${parts.join(', ')} (${ago})`, 'good'), 600);
   }
 
   private initRenderer() {
@@ -424,6 +435,9 @@ export class Game {
     const { i = 0, j = 0, id = '' } = this.hud.ctx;
     let r;
     switch (a) {
+      case 'camRotate':
+        this.rig.rotate90();
+        return;
       case 'sell':
         r = s.sellAll();
         if (r.ok) {
