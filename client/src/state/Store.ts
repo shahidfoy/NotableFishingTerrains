@@ -86,7 +86,7 @@ const fail = (msg: string): Result => ({ ok: false, msg });
 const OK: Result = { ok: true };
 
 const OFFLINE_CAP_S = 8 * 3600;
-/** Boats and smokers keep working while you are away, at half pace. */
+/** Smelters, smokers and passive rent keep working while you are away, at half pace. Boats do not. */
 const OFFLINE_RATE = 0.5;
 
 let uid = 0;
@@ -145,6 +145,8 @@ export class Store {
   get boatMult() {
     return 1 + Math.min(1.2, 0.12 * this.levels('lighthouse')) + 0.06 * this.levels('boathouse') + dockBoatBonus(this.data.docks);
   }
+  /** Passive coins per second: house rent and smokehouse trade. Boats never earn coins. */
+  get income() { return 0.3 * this.levels('house') + 0.4 * this.levels('smoke'); }
   get waterCap() { return 8 * this.levels('collector') + 2 * this.levels('garden'); }
   /** Seconds per unit of rain water collected, across all collectors. */
   get waterRate() { return this.levels('collector') * (1 / 30); }
@@ -188,13 +190,23 @@ export class Store {
 
   // ---------- time ----------
   private waterFrac = 0;
+  private coinFrac = 0;
   tick(dt: number) {
-    if (this.simulate(dt, 1)) this.emit();
+    let changed = false;
+    this.coinFrac += this.income * dt;
+    if (this.coinFrac >= 1) {
+      const whole = Math.floor(this.coinFrac);
+      this.coinFrac -= whole;
+      this.gain(whole);
+      changed = true;
+    }
+    if (this.simulate(dt, 1)) changed = true;
+    if (changed) this.emit();
   }
 
   /** Advances water, sprinklers, crops, smelters, smokers and boat trips. Shared by live play
-   *  and offline catch-up; `rate` slows the production lines down while the player is away. */
-  private simulate(dt: number, rate: number) {
+   *  and offline catch-up; `rate` slows the production lines down while the player is away, and boats only sail while the game is open. */
+  private simulate(dt: number, rate: number, boats = true) {
     let changed = false;
     const live = rate >= 1;
     if (this.data.water < this.waterCap) {
@@ -240,7 +252,7 @@ export class Store {
         }
       }
     }
-    if (this.runBoats(dt * rate, live)) changed = true;
+    if (boats && this.runBoats(dt * rate, live)) changed = true;
     return changed;
   }
 
@@ -297,19 +309,21 @@ export class Store {
     return Math.floor(c.growth * 4) !== before || c.wet === 0;
   }
 
-  /** Catch-up for time spent away: no coins appear, but the production lines ran. */
+  /** Catch-up for time spent away: rent coins accrue and smelters/smokers ran, but boats stay in port. */
   applyOffline(now = Date.now()) {
     const secs = Math.min(OFFLINE_CAP_S, Math.max(0, (now - this.data.seen) / 1000));
     const before = { ...this.data.mats };
+    const coins = Math.floor(secs * this.income * OFFLINE_RATE);
+    if (coins > 0) this.gain(coins);
     const smokedBefore = this.data.smoked;
     // step in chunks so sprinklers can re-water crops and boats can run several trips
-    for (let left = secs; left > 0; left -= 20) this.simulate(Math.min(20, left), OFFLINE_RATE);
+    for (let left = secs; left > 0; left -= 20) this.simulate(Math.min(20, left), OFFLINE_RATE, false);
     const loot: Partial<Record<Mat, number>> = {};
     for (const m of MATS) {
       const d = this.data.mats[m] - before[m];
       if (d > 0) loot[m] = d;
     }
-    return { secs, loot, smoked: this.data.smoked - smokedBefore };
+    return { secs, loot, coins, smoked: this.data.smoked - smokedBefore };
   }
 
   // ---------- gathering ----------

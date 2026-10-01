@@ -152,9 +152,9 @@ export class Hud {
   refresh() {
     const d = this.store.data;
     this.q('[data-coins]').textContent = fmt(d.coins);
-    // no coins-per-second tap any more: the nudge is what is waiting to be sold
     const pending = this.store.coolerValue + this.store.cropValue + this.store.smokedValue;
-    this.q('[data-income]').textContent = pending >= 1 ? `+${fmt(pending)} to sell` : '';
+    const rate = this.store.income;
+    this.q('[data-income]').textContent = [rate > 0 ? `+${rate.toFixed(1)}/s` : '', pending >= 1 ? `+${fmt(pending)} to sell` : ''].filter(Boolean).join(' · ');
     this.q('[data-wood]').textContent = String(d.mats.wood);
     this.q('[data-fiber]').textContent = String(d.mats.fiber);
     this.q('[data-metal]').textContent = String(d.mats.metal);

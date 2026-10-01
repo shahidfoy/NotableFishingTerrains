@@ -136,14 +136,15 @@ export class Game {
   }
 
   /** Nothing earns coins while you are away — but boats and smokers keep working. */
-  private welcomeBack(offline: { secs: number; loot: Partial<Record<Mat, number>>; smoked: number }) {
+  private welcomeBack(offline: { secs: number; loot: Partial<Record<Mat, number>>; coins: number; smoked: number }) {
     if (offline.secs < 60) return;
     const parts = Object.entries(offline.loot).map(([m, n]) => `${n} ${m}`);
+    if (offline.coins > 0) parts.unshift(`${offline.coins} coins`);
     if (offline.smoked > 0) parts.push('smoked fish');
     if (!parts.length) return;
     const hrs = offline.secs / 3600;
     const ago = hrs >= 1 ? `${hrs.toFixed(1)}h` : `${Math.round(offline.secs / 60)}m`;
-    setTimeout(() => this.hud.toast(`Welcome back! Your fleet landed ${parts.join(', ')} (${ago})`, 'good'), 600);
+    setTimeout(() => this.hud.toast(`Welcome back! You earned ${parts.join(', ')} (${ago})`, 'good'), 600);
   }
 
   private initRenderer() {
