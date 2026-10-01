@@ -11,6 +11,7 @@ import {
   SMELT_COST, SMELT_SECONDS, SPECIES, STRUCTS, StructType, boatCost, boatLootPool, boatTripSeconds, boatUpgradeCost, boatYield,
   scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost, wetSeconds,
 } from '../data/content';
+import { HATS, HAT_BY_ID } from '../data/hats';
 import { BOUND, MAX_DOCKS, dockBoatBonus, dockCost, dockLuck, inBounds, key, parseKey, tileCost } from '../data/grid';
 
 export interface Structure { id: string; type: StructType; i: number; j: number; level: number; rot: number; pal: number; crop?: CropState; smelt?: SmeltState; cure?: CureState }
@@ -40,7 +41,9 @@ export interface SaveData {
   hook: number;
   docks: number; // wooden dock sections built beyond the starting one
   smoked: number; // coins-worth of cured fish waiting to be sold
-  hat: boolean;
+  hat: boolean; // wearing a hat at all
+  hatId: string; // which one
+  hats: string[]; // owned (bought or unlocked)
   cooler: CatchEntry[];
   tiles: string[];
   structs: Structure[];
@@ -70,6 +73,8 @@ export const defaultSave = (): SaveData => ({
   docks: 0,
   smoked: 0,
   hat: true,
+  hatId: 'bamboo',
+  hats: ['bamboo'],
   cooler: [],
   tiles: START_TILES,
   structs: [{ id: 'home', type: 'house', i: -1, j: -1, level: 1, rot: 0, pal: 0 }],
@@ -105,6 +110,9 @@ export class Store {
     data.docks ??= 0;
     data.smoked ??= 0;
     data.hat ??= true;
+    data.hatId ??= 'bamboo';
+    data.hats ??= ['bamboo'];
+    for (const h of HATS) if (h.unlock?.some((id) => data.journal[id]) && !data.hats.includes(h.id)) data.hats.push(h.id);
     this.tileSet = new Set(data.tiles);
   }
 
@@ -132,6 +140,8 @@ export class Store {
   get sellMult() { return 1 + Math.min(0.9, 0.06 * this.levels('market')); }
   /** Garden beds pay off for the farm specifically. */
   get cropMult() { return this.sellMult * (1 + Math.min(0.6, 0.08 * this.levels('garden'))); }
+  /** Id of the hat on the player's head, or null when bare-headed. */
+  get hatWorn() { return this.data.hat ? this.data.hatId : null; }
   get discovered() { return SPECIES.filter((s) => this.data.journal[s.id]).length; }
   get aquariumLuck() { return Math.min(0.3 * this.levels('aquarium'), 0.06 * this.discovered); }
   get luck() {
@@ -370,8 +380,10 @@ export class Store {
     const scales = def?.scales ?? 0;
     this.data.mats.pearl += pearls;
     this.data.mats.scale += scales;
+    const unlocked = HATS.filter((h) => h.unlock?.includes(speciesId) && !this.data.hats.includes(h.id));
+    for (const h of unlocked) this.data.hats.push(h.id);
     this.emit();
-    return { kept, firstTime, record, pearls, scales };
+    return { kept, firstTime, record, pearls, scales, hatUnlocked: unlocked.map((h) => h.name).join(' & ') || undefined };
   }
   sellAll(): Result {
     const amount = Math.round(this.coolerValue + this.cropValue + this.smokedValue);
@@ -655,10 +667,27 @@ export class Store {
     return OK;
   }
 
-  toggleHat(): Result {
-    this.data.hat = !this.data.hat;
+  /** Put on an owned hat, or take it off with null. */
+  wearHat(id: string | null): Result {
+    if (id !== null) {
+      if (!this.data.hats.includes(id)) return fail('You do not own that hat.');
+      this.data.hatId = id;
+    }
+    this.data.hat = id !== null;
     this.emit();
     return OK;
+  }
+
+  buyHat(id: string): Result {
+    const h = HAT_BY_ID[id];
+    if (!h?.cost) return fail('That hat is not for sale.');
+    if (this.data.hats.includes(id)) return fail('You already own it.');
+    if (!this.pay(h.cost)) return fail(this.missing(h.cost));
+    this.data.hats.push(id);
+    this.data.hatId = id;
+    this.data.hat = true;
+    this.emit();
+    return { ok: true, msg: `${h.name} bought — wearing it!` };
   }
 
   setTip(bit: number) { this.data.tips |= bit; }

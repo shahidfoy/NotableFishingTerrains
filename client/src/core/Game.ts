@@ -80,7 +80,7 @@ export class Game {
     this.initRenderer();
     this.buildWorld();
     this.initUi();
-    this.player.setHat(this.store.data.hat);
+    this.player.setHat(this.store.hatWorn);
     loadCustomAvatar().then((a) => {
       if (a?.kind === 'vrm') this.player.useVrm(a.vrm);
       else if (a?.kind === 'glb') this.player.useGlb(a.scene, a.clips);
@@ -101,7 +101,7 @@ export class Game {
     };
     this.store.onChange(() => {
       this.dirty = true;
-      this.player.setHat(this.store.data.hat);
+      this.player.setHat(this.store.hatWorn);
       this.hud.refresh();
       this.base.sync();
       this.boats.sync();
@@ -210,6 +210,7 @@ export class Game {
       caught: (info) => {
         const res = this.store.addCatch(info.species.id, info.size, info.value);
         this.hud.showCatch(info, res);
+        if (res.hatUnlocked) setTimeout(() => this.hud.toast(`New hat unlocked: ${res.hatUnlocked}! (Bag → Hats)`, 'good'), 1200);
         if (!res.kept) haptic.notify('warning');
       },
       haulMove: (pos) => {
@@ -497,7 +498,11 @@ export class Game {
         break;
       case 'rope': r = s.craftRope(Number(arg)); break;
       case 'smelt': r = s.smelt(id, Number(arg)); break;
-      case 'hat': r = s.toggleHat(); break;
+      case 'buyHat':
+        r = s.buyHat(arg!);
+        if (r.ok) this.hud.toast(r.msg!, 'good');
+        break;
+      case 'wearHat': r = s.wearHat(arg || null); break;
       case 'plant':
         r = s.plant(id, arg!);
         if (r.ok) {

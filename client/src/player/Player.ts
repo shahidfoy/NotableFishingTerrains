@@ -9,6 +9,7 @@ import { DECK_Y } from '../data/grid';
 import { clamp, damp } from '../util/math';
 import { Kit } from '../world/Kit';
 import { Limb, buildAvatar, buildHat } from './Avatar';
+import { buildHatModel } from './Hats';
 
 /** Woven bamboo texture with green leaf motifs, like the reference hat. */
 function hatTexture() {
@@ -68,7 +69,9 @@ export class Player {
   private body = new THREE.Group();
   private legs: Limb[] = [];
   private arms: Limb[] = [];
-  private hat: THREE.Group;
+  /** Head-space holder (origin = head centre); the current hat model is its only child. */
+  private hat = new THREE.Group();
+  private hatId = '';
   private avatar: THREE.Group;
   private vrm: VRM | null = null;
   private mixer: THREE.AnimationMixer | null = null;
@@ -96,8 +99,9 @@ export class Player {
     this.legs = av.legs;
     this.arms = av.arms;
     this.body.add(this.avatar);
-    this.hat = buildHat(hatTexture());
+    this.hat.position.set(0, 1.66, 0.005);
     this.body.add(this.hat);
+    this.setHat('bamboo');
 
     // rod (hidden unless fishing)
     const rk = new Kit();
@@ -140,7 +144,7 @@ export class Player {
     if (!head) return;
     this.body.updateMatrixWorld(true);
     const w = head.getWorldPosition(new THREE.Vector3());
-    this.hat.position.set(0, w.y - this.group.position.y + 0.16 - 1.83, 0); // brim just above the head bone
+    this.hat.position.set(0, w.y - this.group.position.y, 0); // head-space origin sits on the head bone
     this.hat.rotation.set(0, 0, 0);
     head.attach(this.hat);
   }
@@ -228,8 +232,22 @@ export class Player {
     limb.joint.rotation.set(-Math.acos(clamp(u.dot(f), -1, 1)), 0, 0);
   }
 
-  setHat(on: boolean) {
-    this.hat.visible = on;
+  /** Wear a hat by id, or none when null. Rebuilds the model only when the hat changes. */
+  setHat(id: string | null) {
+    this.hat.visible = id !== null;
+    if (id === null || id === this.hatId) return;
+    this.hatId = id;
+    for (const c of [...this.hat.children]) {
+      this.hat.remove(c);
+      c.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    }
+    let model = buildHatModel(id);
+    if (!model) {
+      model = buildHat(hatTexture()); // bamboo is authored 1.66 m up in body space
+      model.position.y = -1.66;
+    }
+    model.traverse((o) => ((o as THREE.Mesh).isMesh ? (o.castShadow = true) : 0));
+    this.hat.add(model);
   }
 
   get position() {

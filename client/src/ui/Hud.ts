@@ -8,6 +8,7 @@ import {
   STRUCT_ORDER, Species, boatCost, boatTripSeconds, boatUpgradeCost, scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost,
 } from '../data/content';
 import { MAX_DOCKS } from '../data/grid';
+import { HATS } from '../data/hats';
 import type { CatchInfo, FightView } from '../fishing/Fishing';
 import { Store } from '../state/Store';
 import { backButton } from '../telegram';
@@ -15,7 +16,7 @@ import { speciesArt } from './fishArt';
 import { icon } from './icons';
 
 export type Mode = 'play' | 'build';
-export type SheetKind = 'shop' | 'bag' | 'journal' | 'tile' | 'expand' | 'struct' | 'bed' | 'craft' | 'smelter' | 'tackle' | 'smoke' | 'dock' | 'help';
+export type SheetKind = 'shop' | 'bag' | 'journal' | 'tile' | 'expand' | 'struct' | 'bed' | 'craft' | 'smelter' | 'tackle' | 'smoke' | 'dock' | 'help' | 'hats';
 
 export interface HudHandlers {
   mode(m: Mode): void;
@@ -61,7 +62,7 @@ export class Hud {
   private toastEl: HTMLElement;
   private floatLayer: HTMLElement;
   private open: SheetKind | null = null;
-  private shopTab: 'gear' | 'seeds' | 'boats' | 'dock' = 'gear';
+  private shopTab: 'gear' | 'seeds' | 'boats' | 'dock' | 'hats' = 'gear';
   /** Sheet context: the tapped tile or structure. */
   ctx: { i?: number; j?: number; id?: string } = {};
   mode: Mode = 'play';
@@ -296,12 +297,34 @@ export class Hud {
       smoke: () => ['Smokehouse', this.smokeHtml()],
       dock: () => ['Wooden dock', this.dockHtml()],
       help: () => ['How to play', this.helpHtml()],
+      hats: () => ['Hats', this.hatsHtml()],
     };
     if (!this.open) return;
     const [title, body] = views[this.open]();
     if (!body) return this.closeSheet();
     inner.innerHTML = `<header><h1>${title}</h1><button class="x" data-act="close">${icon.close}</button></header><div class="body">${body}</div>`;
     (inner.querySelector('.body') as HTMLElement).scrollTop = scroll;
+  }
+
+  private hatsHtml() {
+    const d = this.store.data;
+    const bare = `<div class="row"><span class="swatch" style="background:transparent"></span><div class="grow"><b>No hat</b><small>Let the breeze through</small></div>${d.hat ? '<button class="btn" data-act="wearHat" data-arg="">Wear</button>' : '<span class="max">Wearing</span>'}</div>`;
+    const rows = HATS.map((h) => {
+      const owned = d.hats.includes(h.id);
+      const worn = owned && d.hat && d.hatId === h.id;
+      let btn: string;
+      let sub = h.info;
+      if (worn) btn = '<span class="max">Wearing</span>';
+      else if (owned) btn = `<button class="btn" data-act="wearHat" data-arg="${h.id}">Wear</button>`;
+      else if (h.cost) {
+        btn = `<button class="btn buy" data-act="buyHat" data-arg="${h.id}" ${this.store.canAfford(h.cost) ? '' : 'disabled'}>${this.chips(h.cost)}</button>`;
+      } else {
+        btn = '<span class="need">Locked</span>';
+        sub = h.hint ?? h.info;
+      }
+      return `<div class="row"><span class="swatch" style="background:${h.color}"></span><div class="grow"><b>${owned || h.cost ? h.name : '???'}</b><small>${owned || h.cost ? sub : h.hint}</small></div>${btn}</div>`;
+    });
+    return bare + rows.join('') + '<p class="note">Some hats can only be earned by landing the right fish.</p>';
   }
 
   private helpHtml() {
@@ -371,13 +394,14 @@ export class Hud {
   private shopHtml() {
     const d = this.store.data;
     const tab = (id: string, label: string) => `<button data-act="tab" data-arg="${id}" class="${this.shopTab === id ? 'on' : ''}">${label}</button>`;
-    const tabs = `<div class="tabs">${tab('gear', 'Gear')}${tab('seeds', 'Seeds')}${tab('boats', 'Boats')}${tab('dock', 'Dock')}</div>`;
+    const tabs = `<div class="tabs">${tab('gear', 'Gear')}${tab('seeds', 'Seeds')}${tab('boats', 'Boats')}${tab('dock', 'Dock')}${tab('hats', 'Hats')}</div>`;
     if (this.shopTab === 'gear') return tabs + this.gearHtml();
     if (this.shopTab === 'seeds') {
       return tabs + CROPS.map((c) => `<div class="row"><i class="ic big">${icon.crop(c.color)}</i><div class="grow"><b>${c.name} seeds <small>(have ${d.seeds[c.id] ?? 0})</small></b><small>Grows in ${Math.round(c.grow / 60)} min · sells for ${fmt(c.price)}</small></div>
         ${this.costBtn('seed', { coins: c.seed }, '+1', c.id)}${this.costBtn('seed5', { coins: c.seed * 5 }, '+5', c.id)}</div>`).join('');
     }
     if (this.shopTab === 'dock') return tabs + this.dockHtml();
+    if (this.shopTab === 'hats') return tabs + this.hatsHtml();
     return tabs + this.boatsHtml();
   }
 
@@ -444,7 +468,7 @@ export class Hud {
     const seeds = Object.entries(d.seeds).filter(([, n]) => n > 0).map(([id, n]) => `<span class="chip"><i class="ic">${icon.crop(CROP_BY_ID[id]?.color ?? '#999')}</i>${CROP_BY_ID[id]?.name ?? id} ×${n}</span>`).join('');
     return `${rows.join('')}${sell}
       <div class="row"><div class="grow"><b>Materials</b><div class="chips">${this.chips({ ...d.mats })}<span class="chip"><i class="ic">${icon.water}</i>${d.water}/${this.store.waterCap}</span></div></div></div>
-      <div class="row"><i class="ic big">${icon.hat}</i><div class="grow"><b>Bamboo hat</b><small>${d.hat ? 'Wearing it' : 'Hair out'}</small></div><button class="btn" data-act="hat">${d.hat ? 'Take off' : 'Put on'}</button></div>
+      <div class="row"><i class="ic big">${icon.hat}</i><div class="grow"><b>${HATS.find((h) => h.id === d.hatId)?.name ?? 'Hat'}</b><small>${d.hat ? 'Wearing it' : 'Hair out'} · ${d.hats.length}/${HATS.length} collected</small></div><button class="btn" data-act="open" data-arg="hats">Hats</button></div>
       <div class="row"><div class="grow"><b>Seeds</b><div class="chips">${seeds || '<small>None — buy some in the Shop.</small>'}</div></div></div>`;
   }
 
