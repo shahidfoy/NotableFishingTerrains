@@ -5,7 +5,7 @@ import { Base } from '../city/Base';
 import { Birds, Boats } from '../city/Boats';
 import { DebrisField, Drift } from '../city/Debris';
 import { CROP_BY_ID, GearKind, Mat, STRUCTS, StructType } from '../data/content';
-import { DECK_Y, TILE, tileAt } from '../data/grid';
+import { DECK_Y, DOCK_Y, TILE, tileAt } from '../data/grid';
 import { FishSchool } from '../fishing/FishSchool';
 import { DragonSea } from '../fishing/Serpent';
 import { Fishing } from '../fishing/Fishing';
@@ -184,11 +184,11 @@ export class Game {
     if (!this.base.walkable(this.player.position.x, this.player.position.z)) this.player.position.set(TILE / 2, DECK_Y, TILE);
     this.player.position.y = this.base.heightAt(this.player.position.x, this.player.position.z);
     s.add(this.player.group);
-    this.school = new FishSchool();
+    this.school = new FishSchool(48, () => this.base.fishAnchors);
     s.add(this.school.mesh);
     this.debris = new DebrisField(() => this.base.extent);
     s.add(this.debris.group);
-    this.boats = new Boats(this.store, this.particles);
+    this.boats = new Boats(this.store, this.particles, () => this.base.extent);
     s.add(this.boats.group);
     s.add(this.birds.group, this.particles.points, this.ripples.group);
     this.dragons = new DragonSea(s, this.particles, this.ripples, () => this.store.hasShrine);
@@ -224,7 +224,7 @@ export class Game {
         if (!d || d.gone) return;
         this.collect(d);
       },
-    }, this.rig.camera, (x, z) => this.base.isDeck(x, z), this.dragons);
+    }, this.rig.camera, (x, z) => this.base.isSolid(x, z), this.dragons);
 
     new Input(this.renderer.domElement, {
       down: () => this.mode === 'play' && this.fishing.pointerDown(),
@@ -239,16 +239,10 @@ export class Game {
   private unstuckPlayer() {
     const p = this.player.position;
     if (this.base.walkable(p.x, p.z)) return;
-    let best: [number, number] | null = null, bd = Infinity;
-    for (const k of this.store.data.tiles) {
-      const [i, j] = k.split(',').map(Number);
-      if (!this.base.walkableTile(i, j)) continue;
-      const d = Math.hypot(i * TILE - p.x, j * TILE - p.z);
-      if (d < bd) (bd = d), (best = [i, j]);
-    }
-    if (best) {
+    const spot = this.base.nearestFree(p);
+    if (spot) {
       this.player.stop();
-      p.set(best[0] * TILE, DECK_Y, best[1] * TILE);
+      p.copy(spot);
     }
   }
 
@@ -278,7 +272,9 @@ export class Game {
       this.player.stop();
       this.hud.action(null);
       this.rig.pitch = THREE.MathUtils.degToRad(46);
-      this.rig.frame(new THREE.Vector3(0, DECK_Y, 0), this.base.extent + 0.5);
+      const b = this.base.bounds;
+      // aim between the platform and dock heights so a long dock is not cropped off the bottom
+      this.rig.frame(new THREE.Vector3(b.x, DECK_Y * 0.6, b.z), b.r + TILE);
       if (!this.store.hasTip(2)) {
         this.hud.toast('Tap a + to add platform · tap a tile to build');
         this.store.setTip(2);
@@ -393,41 +389,36 @@ export class Game {
 
   private onBuildTap(x: number, y: number) {
     const hit = this.rig.pickObjects(x, y, this.base.pickables);
-    if (hit && this.base.isDockObject(hit.object)) {
-      this.base.select(null);
-      this.hud.openSheet('dock');
-      this.focus(hit.point.x, hit.point.z);
-      return haptic.impact('light');
-    }
     const s = hit && this.base.structFromObject(hit.object);
-    if (s) {
-      this.base.select({ i: s.i, j: s.j, n: STRUCTS[s.type].size });
-      this.hud.openSheet('struct', { id: s.id });
-      const c = this.base.centerOf(s);
-      this.focus(c.x, c.z);
+    if (s) return this.pickStructure(s);
+    // The platform is above the dock, so a tap goes to whatever the ray meets first: the deck
+    // plane, then the water-level plane the dock floats on.
+    for (const dock of [false, true]) {
+      const p = this.rig.pick(x, y, dock ? DOCK_Y : DECK_Y);
+      if (!p) continue;
+      const [i, j] = tileAt(p.x, p.z);
+      const layer = this.store.layerAt(i, j);
+      if (layer === (dock ? 'dock' : 'deck')) {
+        const at = this.store.structAt(i, j);
+        if (at) return this.pickStructure(at);
+        this.base.select({ i, j, n: 1, dock });
+        this.hud.openSheet('tile', { i, j, dock });
+      } else if (dock ? this.store.canExpandDock(i, j) : this.store.canExpand(i, j)) {
+        this.base.select({ i, j, n: 1, dock });
+        this.hud.openSheet('expand', { i, j, dock });
+      } else continue;
+      this.focus(i * TILE, j * TILE);
       return haptic.impact('light');
     }
-    const p = this.rig.pick(x, y, DECK_Y);
-    if (!p) return;
-    const [i, j] = tileAt(p.x, p.z);
-    if (this.store.hasTile(i, j)) {
-      const at = this.store.structAt(i, j);
-      if (at) {
-        this.base.select({ i: at.i, j: at.j, n: STRUCTS[at.type].size });
-        this.hud.openSheet('struct', { id: at.id });
-      } else {
-        this.base.select({ i, j, n: 1 });
-        this.hud.openSheet('tile', { i, j });
-      }
-    } else if (this.store.canExpand(i, j)) {
-      this.base.select({ i, j, n: 1 });
-      this.hud.openSheet('expand', { i, j });
-    } else {
-      this.base.select(null);
-      this.hud.closeSheet();
-      return;
-    }
-    this.focus(i * TILE, j * TILE);
+    this.base.select(null);
+    this.hud.closeSheet();
+  }
+
+  private pickStructure(s: Structure) {
+    this.base.select({ i: s.i, j: s.j, n: STRUCTS[s.type].size, dock: this.store.onDock(s) });
+    this.hud.openSheet('struct', { id: s.id });
+    const c = this.base.centerOf(s);
+    this.focus(c.x, c.z);
     haptic.impact('light');
   }
 
@@ -456,14 +447,17 @@ export class Game {
       case 'buyBoat': r = s.buyBoat(); if (r.ok) this.hud.toast('A new boat joins your fleet!', 'good'); break;
       case 'boatUp': r = s.upgradeBoat(arg!); break;
       case 'boatPaint': r = s.repaintBoat(arg!); break;
-      case 'dock':
-        r = s.addDock();
+      case 'expandDock':
+        r = s.addDockTile(i, j);
         if (r.ok) {
-          this.hud.toast(r.msg ?? 'Dock extended!', 'good');
-          this.particles.splash(this.base.dockPoint.x, this.base.dockPoint.z, 18, 1);
+          this.hud.closeSheet();
+          this.particles.splash(i * TILE, j * TILE, 14, 1);
         }
         break;
-      case 'dockRemove': r = s.removeDock(); break;
+      case 'removeDockTile':
+        r = s.removeDockTile(i, j);
+        if (r.ok) this.hud.closeSheet();
+        break;
       case 'cure':
         r = s.cure(arg!);
         if (r.ok) this.hud.toast(`${r.msg} — come back when it's smoked.`, 'good');

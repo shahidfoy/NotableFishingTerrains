@@ -7,7 +7,7 @@ import { Particles } from '../world/Effects';
 import { Kit, disposeGroup } from '../world/Kit';
 import { buildBoat } from './boatModels';
 
-interface Sailing { id: string; key: string; obj: THREE.Group; length: number; radius: number; speed: number; angle: number; wobble: number; wakeT: number }
+interface Sailing { id: string; key: string; obj: THREE.Group; length: number; radius: number; speed: number; lane: number; angle: number; wobble: number; wakeT: number }
 
 const ROUTES = [26, 32, 38, 44, 50, 56];
 
@@ -15,8 +15,14 @@ export class Boats {
   group = new THREE.Group();
   private list: Sailing[] = [];
 
-  constructor(private store: Store, private particles: Particles) {
+  /** `extent` is how far the base (docks included) reaches, so boats loop outside all of it. */
+  constructor(private store: Store, private particles: Particles, private extent: () => number) {
     this.sync();
+  }
+
+  /** Radius of a boat's loop: its usual lane, or just outside the base when a dock reaches further. */
+  private laneRadius(lane: number) {
+    return Math.max(ROUTES[lane % ROUTES.length], this.extent() + 7 + (lane % ROUTES.length) * 3);
   }
 
   /** Where a boat currently is, so its haul can float above it. */
@@ -46,17 +52,19 @@ export class Boats {
         s.key = key;
         s.length = model.length;
       } else {
-        s = { id: b.id, key, obj: model.group, length: model.length, radius: ROUTES[i % ROUTES.length], speed: 0, angle: Math.PI / 2 + i * 1.7, wobble: Math.random() * 10, wakeT: 0 };
+        s = { id: b.id, key, obj: model.group, length: model.length, radius: this.laneRadius(i), lane: i, speed: 0, angle: Math.PI / 2 + i * 1.7, wobble: Math.random() * 10, wakeT: 0 };
         this.list.push(s);
       }
-      s.speed = (3.2 + b.level * 0.35) / s.radius * (i % 2 ? -1 : 1);
+      s.speed = (3.2 + b.level * 0.35) * (i % 2 ? -1 : 1); // metres per second along the loop
       this.group.add(s.obj);
     });
   }
 
   update(dt: number, t: number) {
     for (const s of this.list) {
-      s.angle += s.speed * dt;
+      // drift toward the lane radius, and slow the turn as the loop widens so the boat's speed stays put
+      s.radius += (this.laneRadius(s.lane) - s.radius) * Math.min(1, dt * 0.6);
+      s.angle += (s.speed / s.radius) * dt;
       const r = s.radius + Math.sin(s.angle * 3 + s.wobble) * 2.5;
       const x = Math.cos(s.angle) * r, z = Math.sin(s.angle) * r;
       // heading = derivative of the path

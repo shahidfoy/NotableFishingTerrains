@@ -13,7 +13,7 @@ the three.js pier reference: stacked concrete buildings, lanterns, radio masts a
 | Renderer | three.js + TypeScript + Vite | Runs in the Telegram WebView. Small bundle (~176 KB gzip today). No engine runtime to download. |
 | Art (Phase 1) | Procedural geometry with vertex colors and custom shaders | Nothing to download and quick to iterate on. Buildings and boats are code, so upgrades and palettes are free. |
 | Art (Phase 3+) | Hand-made glTF (Draco/Meshopt + KTX2) swapped in behind the same generators | This is the only way to reach the hand-authored look of the reference game (see §9). |
-| Base size | **Tile grid, 2.4 m tiles, capped at 11 × 11** (start 3 × 3). 17 structure types (1×1 and 2×2), up to 8 levels, 6 palettes, 4 rotations, max 6 boats, plus a wooden dock of up to 7 bays | Stays readable on a phone, and every base's layout ends up different. The grid is also a compact format for sharing and cosmetics. |
+| Base size | **Tile grid, 2.4 m tiles, capped at 11 × 11** (start 3 × 3). 17 structure types (1×1 and 2×2), up to 8 levels, 6 palettes, 4 rotations, max 6 boats, plus a wooden dock of up to 61 tiles that holds buildings too | Stays readable on a phone, and every base's layout ends up different. The grid is also a compact format for sharing and cosmetics. |
 | Backend | Spring Boot 3 (Java 21) + PostgreSQL 16 | Matches your stack. Java 21 is already installed. |
 | Authority | Server-authoritative economy from Phase 2 | Required before any store or leaderboard exists. |
 | Economy | **Coins come mostly from selling what you catch and grow, plus a small passive trickle** (Stilt House rent, Smokehouse trade; also earned at half rate offline). Boats produce materials only, never coins, and only sail while the game is open. Pearls and dragon scales drop only off rare catches | Idle coin taps make every price irrelevant within a day. Tying income to fishing keeps the loop the player enjoys at the centre, and gating the top of each ladder behind drop-only currencies means no amount of grinding shortcuts it. |
@@ -63,23 +63,28 @@ client/src
    free tile to place structures (1×1: garden bed, rain collector, net, lantern, workbench,
    smelter, sprinkler; 2×2: house, flower garden, market, bait shop, tackle shop, boathouse,
    smokehouse, radio tower, aquarium, dragon shrine). Structures can be upgraded (most to
-   Lv 5–8), recolored, rotated, and removed. Tapping the **wooden dock** in Build mode
-   extends it a bay at a time, out over deeper water — see loop 6.
+   Lv 5–8), recolored, rotated, and removed. The **wooden dock** is a second tile grid at
+   water level built the same way: tap a brown "+" beside it to add a dock tile, tap a dock
+   tile to build on it (everything but the stilt house fits) — see loop 6.
 4. **Farm (Stardew):** plant seeds in a bed. Crops only grow while the soil is wet, and
    one watering lasts about a third of the grow time, so each crop needs about three
    waterings. Water comes from rain collectors. There are 7 crops (radish, 2 min, up to
    sea melon, 90 min). Growth continues offline, and a Flower Garden raises what they sell for.
 5. **Fish:** tap open water to cast from the nearest edge. Wait for the bite, strike,
    then hold to reel and let go when the fish surges. Sell fish and crops from the Bag —
-   **this is the only source of coins in the game.** 40 species across seven groups, each
+   **this is the only source of coins in the game** (fish and crops pay 2× and 2.5× their old base
+   prices through `FISH_REWARD` / `CROP_REWARD` in `content.ts`). 40 species across seven groups, each
    gated by water depth, distance offshore, reef cover, rod tier and lure tier, so the
    journal doubles as a progress ladder. The five legendaries drop **pearls**; the four
    **dragons** need a Dragon Shrine, a Lv 7–8 rod and lure, and deep offshore water, and
    drop pearls and **dragon scales**. Nothing but a rare catch or a sunken chest produces
    either, so the top of every gear ladder is behind fishing rather than behind time.
-6. **Reach:** the wooden dock grows a bay at a time (up to 7). A longer dock walks you out
-   over deeper water without a longer rod, adds a fishing spot on both sides of every bay,
-   and its bait tables and crane add luck and boat haul.
+6. **Reach:** the wooden dock grows a tile at a time (up to 61, each dearer than the last
+   and cheaper than concrete). It hangs off a staircase that leaves one platform tile and
+   lands on the first dock tile, which is the only way up or down, so no building may
+   wall that route off. A bigger dock walks you out over deeper water without a longer rod,
+   adds fishing spots along every open edge, and its bait tables and crane add luck and
+   boat haul. Boathouses, markets, smokehouses and the rest can stand on it.
 7. **Work while away:** boats run salvage trips that land **materials** (wood, fiber, scrap,
    rope, metal — never coins), the smokehouse cures batches of your best fish into smoked
    fish worth roughly 1.6–2.2× as much, smelters run, and crops grow. All of it continues
@@ -149,7 +154,6 @@ create table player (
   lure_level    smallint not null default 1,   -- 'bait' in the client save, kept for compatibility
   reel_level    smallint not null default 1,
   hook_level    smallint not null default 1,
-  docks         smallint not null default 0,   -- extra wooden dock bays
   smoked_value  bigint not null default 0,     -- cured fish waiting to be sold
   last_collected_at timestamptz not null default now(),
   created_at    timestamptz not null default now(),
@@ -160,6 +164,12 @@ create table tile (                          -- owned platform tiles
   i smallint not null check (i between -5 and 5), j smallint not null check (j between -5 and 5),
   primary key (player_id, i, j)
 );
+create table dock_tile (                     -- wooden dock tiles; the first is the landing under the stairs
+  player_id bigint references player(id) on delete cascade,
+  i smallint not null check (i between -14 and 14), j smallint not null check (j between -14 and 14),
+  primary key (player_id, i, j)
+);
+-- player also carries stair_i / stair_j: the platform tile the stairs leave from (they run south)
 create table structure (
   id uuid primary key, player_id bigint references player(id) on delete cascade,
   type text not null,                          -- house|bed|collector|net|lantern|market|bait|smoke|boathouse|lighthouse|garden
@@ -209,7 +219,7 @@ create table owned_cosmetic (player_id bigint, sku text, primary key (player_id,
 | POST | `/api/cast` · `/api/cast/{id}/land` · `/api/cast/{id}/abort` | fishing |
 | POST | `/api/cooler/sell` | sell all |
 | POST | `/api/gear/{rod\|reel\|lure\|hook}` | buys the next tier; the server re-checks the Tackle Shop level that stocks it |
-| POST | `/api/dock` · DELETE `/api/dock` | extend / shorten the wooden dock |
+| POST | `/api/dock-tiles` `{i,j}` · DELETE `/api/dock-tiles/{i},{j}` | grow / shrink the wooden dock |
 | POST | `/api/structures/{id}/cure` | load the smokehouse from the cooler |
 | POST | `/api/tiles` `{i,j}` · DELETE `/api/tiles/{i},{j}` | territory |
 | POST | `/api/structures` `{type,i,j}` · `/{id}/upgrade` · `/paint` · `/rotate` · DELETE | building |
@@ -225,7 +235,7 @@ create table owned_cosmetic (player_id bigint, sku text, primary key (player_id,
 A base is a small, versioned JSON document:
 
 ```json
-{ "v": 2, "tiles": ["-1,-1", "0,-1", "…"], "docks": 3,
+{ "v": 2, "tiles": ["-1,-1", "0,-1", "…"], "dock": ["1,4", "1,5", "…"], "stair": [1, 1],
   "structs": [{ "type": "house", "i": -1, "j": -1, "level": 6, "rot": 0, "pal": 2 }, { "type": "bed", "i": 2, "j": 0, "crop": "tomato" }],
   "boats": [{ "level": 7, "pal": 1 }], "cosmetics": [] }
 ```
@@ -241,7 +251,7 @@ and seeded by plot id. That makes the following cheap:
 
 | Phase | Scope | Exit criteria |
 |---|---|---|
-| **1. Playable prototype** ✅ (this repo) | Sea platform base, tile expansion and an extendable wooden dock, debris hooking and nets, farming (7 crops), fishing (40 species incl. legendaries and dragons), 17 structure types, four gear ladders bought at a Tackle Shop, walkable character, material-gathering boats, offline production, local and CloudStorage saves, Telegram integration | Fun for 20 min on a phone at 60 fps |
+| **1. Playable prototype** ✅ (this repo) | Sea platform base, tile expansion and a buildable wooden dock, debris hooking and nets, farming (7 crops), fishing (40 species incl. legendaries and dragons), 17 structure types, four gear ladders bought at a Tackle Shop, walkable character, material-gathering boats, offline production, local and CloudStorage saves, Telegram integration | Fun for 20 min on a phone at 60 fps |
 | **2. Backend** | Spring Boot and Postgres, initData auth, server-authoritative commands, cast sessions, Flyway, Docker Compose, deployment (for example Fly.io, Railway, or a VPS behind Caddy for HTTPS), bot plus menu button | Two devices share a save and cheating attempts are rejected |
 | **3. Art & feel** | glTF asset pipeline, final character model (see §9), audio (waves, reel, splashes, music), day/night cycle and weather, more species and zones, boat trips or events, tutorial polish, quality tiers | Matches the reference mood and holds 60 fps on mid-range Android |
 | **4. Social** | Visit bases, likes, weekly biggest-fish leaderboards, share cards, referral rewards | A shared link opens the friend's base |

@@ -30,7 +30,15 @@ export interface Species {
   scales?: number; // dragon scales dropped on landing
 }
 
-export const SPECIES: Species[] = [
+/**
+ * Reward tuning. Coins only come from selling what you catch and grow, so these two knobs set how
+ * fast the whole economy moves: the prices below are the "old" values, scaled once at load so
+ * every sale, catch card and smokehouse payout stays consistent.
+ */
+export const FISH_REWARD = 2;
+export const CROP_REWARD = 2.5;
+
+const SPECIES_BASE: Species[] = [
   // ---- inshore commons: the bread and butter
   { id: 'anchovy', name: 'Anchovy', rarity: 'common', kind: 'fish', price: 3, size: [8, 16], weight: 34, minDepth: 0.5, fight: 0.5, color: '#b8c6cc' },
   { id: 'sardine', name: 'Sardine', rarity: 'common', kind: 'fish', price: 4, size: [12, 22], weight: 40, minDepth: 0.5, fight: 0.6, color: '#8fa7b3' },
@@ -84,6 +92,7 @@ export const SPECIES: Species[] = [
   { id: 'tidedragon', name: 'Tide Emperor', rarity: 'mythic', kind: 'dragon', price: 95000, size: [1200, 2400], weight: 0.006, minDepth: 6, fight: 6.8, color: '#f2d27a', minRod: 8, minLure: 8, shrine: true, minOff: 34, pearls: 18, scales: 8 },
 ];
 
+export const SPECIES: Species[] = SPECIES_BASE.map((s) => ({ ...s, price: Math.round(s.price * FISH_REWARD) }));
 export const SPECIES_BY_ID: Record<string, Species> = Object.fromEntries(SPECIES.map((s) => [s.id, s]));
 
 export const RARITY_COLOR: Record<Rarity, string> = {
@@ -121,6 +130,7 @@ export interface StructDef {
   cost: Cost;
   maxLevel: number;
   requires?: StructType; // station or building needed before this can be built
+  deckOnly?: boolean; // too heavy for a floating dock: platforms only
   effect: (level: number) => string;
 }
 
@@ -132,7 +142,7 @@ export const smokeSeconds = (level: number) => Math.round(300 / (0.6 + 0.4 * lev
 export const smokeMult = (level: number) => 1.5 + 0.12 * level;
 
 export const STRUCTS: Record<StructType, StructDef> = {
-  house: { name: 'Stilt House', blurb: 'Your home. Upgrades stack new floors on top.', size: 2, cost: { coins: 60, wood: 10, rope: 4 }, maxLevel: 6, effect: (l) => `Cooler +${3 * l} slots · rent +${(0.3 * l).toFixed(1)}/s` },
+  house: { name: 'Stilt House', blurb: 'Your home. Upgrades stack new floors on top.', size: 2, cost: { coins: 60, wood: 10, rope: 4 }, maxLevel: 6, deckOnly: true, effect: (l) => `Cooler +${3 * l} slots · rent +${(0.3 * l).toFixed(1)}/s` },
   bed: { name: 'Garden Bed', blurb: 'Soil box for growing vegetables.', size: 1, cost: { coins: 15, wood: 3 }, maxLevel: 1, effect: () => 'Plant seeds, water, harvest' },
   collector: { name: 'Rain Collector', blurb: 'Fresh water for your crops.', size: 1, cost: { wood: 2, scrap: 2, rope: 1 }, maxLevel: 5, effect: (l) => `Water tank +${8 * l} · refills faster` },
   net: { name: 'Debris Net', blurb: 'Catches drifting debris for you.', size: 1, cost: { wood: 2, fiber: 6 }, maxLevel: 5, effect: (l) => `Grabs debris within ${2 + l} m` },
@@ -145,7 +155,7 @@ export const STRUCTS: Record<StructType, StructDef> = {
   bait: { name: 'Bait Shop', blurb: 'Live bait wells. Rarer fish come looking.', size: 2, cost: { coins: 200, wood: 8, scrap: 4 }, maxLevel: 8, requires: 'workbench', effect: (l) => `Luck +${(0.35 * l).toFixed(2)} (cap +4)` },
   tackle: { name: 'Tackle Shop', blurb: 'Buy rods, reels, lures and hooks. Better levels stock better gear.', size: 2, cost: { coins: 320, wood: 12, rope: 4, scrap: 4 }, maxLevel: 6, requires: 'workbench', effect: (l) => `Stocks gear up to tier ${l + 2}` },
   smoke: { name: 'Smokehouse', blurb: 'Cures your catch into smoked fish worth far more.', size: 2, cost: { coins: 300, wood: 12, metal: 3 }, maxLevel: 6, requires: 'smelter', effect: (l) => `Cure ${smokeBatch(l)} fish → ×${smokeMult(l).toFixed(2)} value · ${smokeSeconds(l)}s · +${(0.4 * l).toFixed(1)}/s` },
-  boathouse: { name: 'Boathouse', blurb: 'Berths for boats. They bring back materials.', size: 2, cost: { coins: 250, wood: 16, rope: 6, metal: 4 }, maxLevel: 6, requires: 'smelter', effect: (l) => `+${l} berth · boat haul +${6 * l}%` },
+  boathouse: { name: 'Boathouse', blurb: 'Berths for boats. They bring back materials. Happiest on a dock.', size: 2, cost: { coins: 250, wood: 16, rope: 6, metal: 4 }, maxLevel: 6, requires: 'smelter', effect: (l) => `+${l} berth · boat haul +${6 * l}%` },
   lighthouse: { name: 'Radio Tower', blurb: 'Guides your boats to richer salvage grounds.', size: 2, cost: { coins: 500, wood: 10, scrap: 10, metal: 8 }, maxLevel: 8, requires: 'smelter', effect: (l) => `Boat haul +${12 * l}% (cap +120%)` },
   aquarium: { name: 'Aquarium', blurb: 'Show off the species in your journal. Fish come to look.', size: 2, cost: { coins: 2800, wood: 20, metal: 14, rope: 8 }, maxLevel: 5, requires: 'market', effect: (l) => `Luck +0.06 per species found, up to +${(0.3 * l).toFixed(1)}` },
   shrine: { name: 'Dragon Shrine', blurb: 'Old rites for older things. Dragons begin to surface.', size: 2, cost: { coins: 45000, wood: 40, metal: 40, rope: 20, pearl: 12 }, maxLevel: 3, requires: 'aquarium', effect: (l) => `Dragons appear · mythic luck +${(0.5 * l).toFixed(1)}` },
@@ -216,7 +226,7 @@ export const upgradeCost = (t: StructType, level: number) => scaleCost(STRUCTS[t
 
 // ---------- farming
 export interface Crop { id: string; name: string; seed: number; grow: number; price: number; color: string; leaf: string; shape: 'root' | 'round' | 'long' | 'leafy' | 'big' }
-export const CROPS: Crop[] = [
+const CROPS_BASE: Crop[] = [
   { id: 'radish', name: 'Radish', seed: 5, grow: 120, price: 14, color: '#e0506a', leaf: '#6fb34f', shape: 'root' },
   { id: 'carrot', name: 'Carrot', seed: 10, grow: 300, price: 30, color: '#f08a2c', leaf: '#6fb34f', shape: 'root' },
   { id: 'tomato', name: 'Tomato', seed: 20, grow: 600, price: 60, color: '#e2432f', leaf: '#4f9a3f', shape: 'round' },
@@ -225,6 +235,7 @@ export const CROPS: Crop[] = [
   { id: 'pumpkin', name: 'Pumpkin', seed: 80, grow: 3000, price: 260, color: '#f09a2a', leaf: '#5e9f4c', shape: 'big' },
   { id: 'melon', name: 'Sea Melon', seed: 180, grow: 5400, price: 620, color: '#8fd07a', leaf: '#5e9f4c', shape: 'big' },
 ];
+export const CROPS: Crop[] = CROPS_BASE.map((c) => ({ ...c, price: Math.round(c.price * CROP_REWARD) }));
 export const CROP_BY_ID: Record<string, Crop> = Object.fromEntries(CROPS.map((c) => [c.id, c]));
 /** One watering keeps soil wet for a third of the grow time (min 60 s). */
 export const wetSeconds = (c: Crop) => Math.max(60, c.grow / 3);

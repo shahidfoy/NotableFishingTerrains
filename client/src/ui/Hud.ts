@@ -7,7 +7,7 @@ import {
   LURES, PALETTES, RARITY_COLOR, REELS, RODS, ROPE_RECIPE, SMELT_COST, SMELT_SECONDS, SPECIES, SPECIES_BY_ID, STRUCTS,
   STRUCT_ORDER, Species, boatCost, boatTripSeconds, boatUpgradeCost, scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost,
 } from '../data/content';
-import { MAX_DOCKS } from '../data/grid';
+import { MAX_DOCK_TILES, dockBoatBonus as dockBoatOf, dockLuck as dockLuckOf } from '../data/grid';
 import { HATS } from '../data/hats';
 import type { CatchInfo, FightView } from '../fishing/Fishing';
 import { Store } from '../state/Store';
@@ -16,7 +16,7 @@ import { speciesArt } from './fishArt';
 import { icon } from './icons';
 
 export type Mode = 'play' | 'build';
-export type SheetKind = 'shop' | 'bag' | 'journal' | 'tile' | 'expand' | 'struct' | 'bed' | 'craft' | 'smelter' | 'tackle' | 'smoke' | 'dock' | 'help' | 'hats';
+export type SheetKind = 'shop' | 'bag' | 'journal' | 'tile' | 'expand' | 'struct' | 'bed' | 'craft' | 'smelter' | 'tackle' | 'smoke' | 'help' | 'hats';
 
 export interface HudHandlers {
   mode(m: Mode): void;
@@ -64,7 +64,7 @@ export class Hud {
   private open: SheetKind | null = null;
   private shopTab: 'gear' | 'seeds' | 'boats' | 'dock' | 'hats' = 'gear';
   /** Sheet context: the tapped tile or structure. */
-  ctx: { i?: number; j?: number; id?: string } = {};
+  ctx: { i?: number; j?: number; id?: string; dock?: boolean } = {};
   mode: Mode = 'play';
 
   constructor(app: HTMLElement, private store: Store, private hd: HudHandlers) {
@@ -259,7 +259,7 @@ export class Hud {
   }
 
   // ------------------------------------------------------------ sheets
-  openSheet(kind: SheetKind, ctx?: { i?: number; j?: number; id?: string }) {
+  openSheet(kind: SheetKind, ctx?: { i?: number; j?: number; id?: string; dock?: boolean }) {
     if (ctx) this.ctx = ctx;
     this.open = kind;
     this.sheet.classList.remove('hidden');
@@ -287,15 +287,14 @@ export class Hud {
       shop: () => ['Shop', this.shopHtml()],
       bag: () => ['Bag', this.bagHtml()],
       journal: () => ['Journal', this.journalHtml()],
-      tile: () => ['Build here', this.tileHtml()],
-      expand: () => ['New platform', this.expandHtml()],
+      tile: () => [this.ctx.dock ? 'Build on the dock' : 'Build here', this.tileHtml()],
+      expand: () => [this.ctx.dock ? 'New dock tile' : 'New platform', this.expandHtml()],
       struct: () => this.structHtml(),
       bed: () => this.bedHtml(),
       craft: () => ['Craft', this.craftHtml()],
       smelter: () => ['Smelter', this.smelterHtml()],
       tackle: () => [`Tackle Shop${this.store.shopTier ? ` · Lv ${this.store.shopTier}` : ''}`, this.gearHtml()],
       smoke: () => ['Smokehouse', this.smokeHtml()],
-      dock: () => ['Wooden dock', this.dockHtml()],
       help: () => ['How to play', this.helpHtml()],
       hats: () => ['Hats', this.hatsHtml()],
     };
@@ -335,8 +334,8 @@ export class Hud {
       step(icon.wood, 'Collect debris', 'Tap drifting wood and junk to hook it for wood, scrap and rope.'),
       step(icon.plus, 'Walk', 'Tap your deck to walk there, or use WASD / arrow keys.'),
       step(icon.cooler, 'Sell', 'Catches go in your cooler. Open the Bag and sell them for coins.'),
-      step(icon.hammer, 'Build', 'Switch to Build, then tap a + to add platforms or a tile to place structures. Drag to pan the view.'),
-      step(icon.shop, 'Upgrade', 'Spend coins in the Shop on better rods, lures, boats and docks to reach rarer fish and dragons.'),
+      step(icon.hammer, 'Build', 'Switch to Build, then tap a + to add platforms or wooden dock tiles, or tap a tile to place structures on it. Drag to pan the view.'),
+      step(icon.shop, 'Upgrade', 'Spend coins in the Shop on better rods, lures and boats, and grow your dock, to reach rarer fish and dragons.'),
       step(icon.rotate, 'Rotate the view', 'Tap the round arrow button (or press R) to turn the camera 90°. Pinch or scroll to zoom.'),
       `<button class="btn primary wide" data-act="close">Let’s fish!</button>`,
       `<p class="note">You can reopen this any time with the ? button.</p>`,
@@ -425,16 +424,13 @@ export class Hud {
   }
 
   private dockHtml() {
-    const d = this.store.data;
-    const bays = d.docks + 1;
-    const more = d.docks < MAX_DOCKS
-      ? `<div class="row"><i class="ic big">${icon.dock}</i><div class="grow"><b>Extend the dock</b><small>Adds bay ${bays + 1} of ${MAX_DOCKS + 1}, further out over deeper water</small></div>${this.costBtn('dock', this.store.nextDockCost, 'Build')}</div>`
-      : '<p class="note">The dock is as long as the moorings allow.</p>';
-    return `<p class="note">${bays} bay${bays > 1 ? 's' : ''} of planking. A longer dock puts you over deeper water without buying a longer rod, and adds a fishing spot on both sides of every bay.</p>
-      ${more}
-      <div class="row"><div class="grow"><b>What this dock adds</b><small>Luck +${(0.12 * d.docks).toFixed(2)} from its bait tables and rod holders<br/>Boat haul +${Math.round(4 * d.docks)}% from the crane and cleats — your whole fleet is on +${Math.round((this.store.boatMult - 1) * 100)}%</small></div></div>
-      ${d.docks > 0 ? '<button class="btn danger wide" data-act="dockRemove">Take apart the last bay (½ wood back)</button>' : ''}
-      <p class="note">The deep-water species only bite well offshore — check the Journal for how far out each one lives.</p>`;
+    const st = this.store, extra = st.extraDock;
+    const built = st.data.structs.filter((x) => st.onDock(x)).length;
+    return `<p class="note">Your dock has <b>${st.data.dock.length}</b> of ${MAX_DOCK_TILES} tiles. It is built the way platforms are: in Build mode, tap a brown <b>+</b> on the water beside the dock to add a tile, or tap a dock tile to put a building on it. Boathouses, markets, smokehouses and more all stand on planks.</p>
+      <div class="row"><i class="ic big">${icon.dock}</i><div class="grow"><b>Next dock tile</b><small>${extra + 1 >= MAX_DOCK_TILES ? 'The dock is as big as the moorings allow.' : 'Cheaper than concrete, but wood and rope hungry — each tile costs more than the last.'}</small>
+        <div class="chips">${extra + 1 >= MAX_DOCK_TILES ? '' : this.chips(st.nextDockCost)}</div></div><button class="btn" data-mode="build">Build</button></div>
+      <div class="row"><div class="grow"><b>What this dock adds</b><small>Luck +${(dockLuckOf(extra)).toFixed(2)} from its bait tables and rod holders<br/>Boat haul +${Math.round(dockBoatOf(extra) * 100)}% from the crane and cleats — your whole fleet is on +${Math.round((st.boatMult - 1) * 100)}%<br/>${built} building${built === 1 ? '' : 's'} standing on it</small></div></div>
+      <p class="note">A longer dock puts you over deeper water without buying a longer rod, and every open edge is a fishing spot. The deep-water species only bite well offshore — check the Journal for how far out each one lives.</p>`;
   }
 
   private bagHtml() {
@@ -494,19 +490,28 @@ export class Hud {
   }
 
   private tileHtml() {
-    const { i, j } = this.ctx;
-    if (i === undefined || j === undefined || !this.store.hasTile(i, j) || this.store.structAt(i, j)) return '';
+    const { i, j, dock } = this.ctx;
+    if (i === undefined || j === undefined || this.store.layerAt(i, j) !== (dock ? 'dock' : 'deck') || this.store.structAt(i, j)) return '';
     const items = STRUCT_ORDER.map((t) => {
       const d = STRUCTS[t];
-      const fits = this.store.anchorFor(t, i, j) !== null;
+      const at = this.store.anchorFor(t, i, j);
+      const blocks = !!at && !!dock && this.store.wouldBlockDock(t, at);
+      const fits = at !== null && !blocks;
       const locked = d.requires && !this.store.has(d.requires) ? STRUCTS[d.requires].name : '';
-      const right = locked ? `<small class="need">🔒 needs ${locked}</small>` : fits ? this.costBtn('place', d.cost, 'Build', t) : '<small class="need">needs 2×2 space</small>';
+      const heavy = dock && d.deckOnly;
+      const why = this.store.isReserved(i, j) ? 'keep the stairs clear' : heavy ? 'too heavy for a dock' : blocks ? 'would block the dock' : `needs ${d.size}×${d.size} space`;
+      const right = locked ? `<small class="need">🔒 needs ${locked}</small>` : fits ? this.costBtn('place', d.cost, 'Build', t) : `<small class="need">${why}</small>`;
       return `<div class="row ${fits && !locked ? '' : 'dim'}"><div class="grow"><b>${d.name} <small>${d.size}×${d.size} · up to Lv ${d.maxLevel}</small></b><small>${d.blurb}<br/>${d.effect(1)}</small></div>${right}</div>`;
     }).join('');
-    return `${items}<button class="btn danger wide" data-act="removeTile">Remove this platform tile</button>`;
+    return `${items}<button class="btn danger wide" data-act="${dock ? 'removeDockTile' : 'removeTile'}">${dock ? 'Remove this dock tile' : 'Remove this platform tile'}</button>`;
   }
 
   private expandHtml() {
+    if (this.ctx.dock) {
+      const n = this.store.data.dock.length;
+      return `<div class="row"><i class="ic big">${icon.dock}</i><div class="grow"><b>Wooden dock tile</b><small>Floats at water level, joined to your dock. You have ${n} of ${MAX_DOCK_TILES} tiles — each one costs more than the last. Buildings fit on docks too.</small></div>${this.costBtn('expandDock', this.store.nextDockCost, 'Build')}</div>
+        <p class="note">A long dock reaches deeper water without a better rod, and adds fishing spots, luck and boat haul.</p>`;
+    }
     const n = this.store.data.tiles.length;
     return `<div class="row"><i class="ic big">${icon.platform}</i><div class="grow"><b>Concrete platform</b><small>Extends your base by one tile. You have ${n}${n >= 121 ? ' (max)' : ''} of 121 tiles — each one costs more than the last.</small></div>${this.costBtn('expand', this.store.nextTileCost, 'Build')}</div>
       <p class="note">Short on wood and rope? Hook drifting debris, or send a boat out for salvage.</p>`;

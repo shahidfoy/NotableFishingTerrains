@@ -43,8 +43,10 @@ Every push to the selected branch will trigger a new build and deployment. Optio
 - Tap a Tackle Shop to buy rods, reels, lures and hooks; a Smokehouse to cure your best fish.
 
 **Controls (Build mode):** tap a "+" tile to add platform, tap a tile to build, and tap a
-building to upgrade, recolor, or rotate it. Tap the **wooden dock** to extend it another bay
-out over deeper water. Drag to pan, and pinch or scroll to zoom.
+building to upgrade, recolor, or rotate it. The **wooden dock** works the same way: tap a brown
+"+" on the water beside it to add a dock tile, then tap a dock tile to put a boathouse, market,
+smokehouse or most other buildings on it (only the stilt house stays on the platform). Drag to
+pan, and pinch or scroll to zoom.
 
 **Progression at a glance:** 40 species in seven groups, each gated by depth, distance offshore,
 reef cover, rod tier and lure tier — the Journal spells out what every undiscovered one needs.

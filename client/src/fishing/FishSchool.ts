@@ -107,7 +107,8 @@ export class FishSchool {
   private s = new THREE.Vector3();
   private t = 0;
 
-  constructor(count = 42) {
+  /** `anchors` are points in the base (platform and dock tiles) the fish should gather around. */
+  constructor(count = 48, private anchors: () => readonly [number, number][] = () => []) {
     const geo = fishGeometry();
     this.swim = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
     this.swim.setUsage(THREE.DynamicDrawUsage);
@@ -132,11 +133,19 @@ export class FishSchool {
     }
   }
 
-  /** Random point in water deep enough for fish, biased toward the fishing grounds. */
+  /** Random point in water deep enough for fish, biased toward the fishing grounds: most land
+   *  within casting range of some tile of the base, so a long dock has fish off its far end too. */
   private randomSpot(out: THREE.Vector3) {
+    const near = this.anchors();
     for (let i = 0; i < 20; i++) {
-      const a = Math.random() * Math.PI * 2, r = (Math.random() < 0.75 ? 6 : 14) + Math.random() * 18;
-      out.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      const a = Math.random() * Math.PI * 2;
+      if (near.length && Math.random() < 0.8) {
+        const [cx, cz] = near[Math.floor(Math.random() * near.length)], r = 3.5 + Math.random() * 11;
+        out.set(cx + Math.cos(a) * r, 0, cz + Math.sin(a) * r);
+      } else {
+        const r = (Math.random() < 0.75 ? 6 : 14) + Math.random() * 18;
+        out.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      }
       if (groundHeight(out.x, out.z) < -1.0) return out;
     }
     return out.set(0, 0, 14);
