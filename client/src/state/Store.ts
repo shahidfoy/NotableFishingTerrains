@@ -12,7 +12,9 @@ import {
   scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost, wetSeconds,
 } from '../data/content';
 import { HATS, HAT_BY_ID } from '../data/hats';
-import { BOUND, MAX_DOCKS, dockBoatBonus, dockCost, dockLuck, inBounds, key, parseKey, tileCost } from '../data/grid';
+import {
+  BOUND, DEFAULT_STAIR, MAX_DOCK_TILES, dockBoatBonus, dockLuck, dockTileCost, inBounds, inDockBounds, key, landingOf, parseKey, stairCells, tileCost,
+} from '../data/grid';
 
 export interface Structure { id: string; type: StructType; i: number; j: number; level: number; rot: number; pal: number; crop?: CropState; smelt?: SmeltState; cure?: CureState }
 export interface SmeltState { q: number; t: number } // queued ingots, seconds into the current one
@@ -39,7 +41,10 @@ export interface SaveData {
   bait: number; // lure tier (field name kept for save compatibility)
   reel: number;
   hook: number;
-  docks: number; // wooden dock sections built beyond the starting one
+  /** Legacy (before dock tiles): bays beyond the first. Migrated into `dock` on load, then dropped. */
+  docks?: number;
+  dock: string[]; // wooden dock tiles; the first is the landing at the foot of the stairs
+  stair: [number, number]; // platform tile the staircase down to the dock leaves from (it runs south)
   smoked: number; // coins-worth of cured fish waiting to be sold
   hat: boolean; // wearing a hat at all
   hatId: string; // which one
@@ -70,7 +75,8 @@ export const defaultSave = (): SaveData => ({
   bait: 1,
   reel: 1,
   hook: 1,
-  docks: 0,
+  dock: [key(...landingOf(...DEFAULT_STAIR))],
+  stair: [...DEFAULT_STAIR],
   smoked: 0,
   hat: true,
   hatId: 'bamboo',
@@ -100,6 +106,7 @@ const newId = () => Date.now().toString(36) + (uid++).toString(36);
 export class Store {
   private listeners = new Set<() => void>();
   private tileSet: Set<string>;
+  private dockSet: Set<string>;
   /** Side-effect notifications for the view (floating text etc.). */
   onEvent?: (e: StoreEvent) => void;
   constructor(public data: SaveData) {
@@ -107,13 +114,14 @@ export class Store {
     for (const m of MATS) data.mats[m] ??= 0;
     data.hook ??= 1;
     data.reel ??= 1;
-    data.docks ??= 0;
+    migrateDock(data);
     data.smoked ??= 0;
     data.hat ??= true;
     data.hatId ??= 'bamboo';
     data.hats ??= ['bamboo'];
     for (const h of HATS) if (h.unlock?.some((id) => data.journal[id]) && !data.hats.includes(h.id)) data.hats.push(h.id);
     this.tileSet = new Set(data.tiles);
+    this.dockSet = new Set(data.dock);
   }
 
   onChange(fn: () => void) {
@@ -145,7 +153,7 @@ export class Store {
   get discovered() { return SPECIES.filter((s) => this.data.journal[s.id]).length; }
   get aquariumLuck() { return Math.min(0.3 * this.levels('aquarium'), 0.06 * this.discovered); }
   get luck() {
-    return this.lureTier.luck + Math.min(4, 0.35 * this.levels('bait')) + this.aquariumLuck + dockLuck(this.data.docks);
+    return this.lureTier.luck + Math.min(4, 0.35 * this.levels('bait')) + this.aquariumLuck + dockLuck(this.extraDock);
   }
   /** Extra pull the Dragon Shrine gives mythic spawns, on top of normal luck. */
   get mythicLuck() { return 0.5 * this.levels('shrine'); }
@@ -153,7 +161,7 @@ export class Store {
   get boatSlots() { return Math.min(MAX_BOATS, this.levels('boathouse')); }
   /** Boats bring back materials; towers, boathouses and a long dock make each trip richer. */
   get boatMult() {
-    return 1 + Math.min(1.2, 0.12 * this.levels('lighthouse')) + 0.06 * this.levels('boathouse') + dockBoatBonus(this.data.docks);
+    return 1 + Math.min(1.2, 0.12 * this.levels('lighthouse')) + 0.06 * this.levels('boathouse') + dockBoatBonus(this.extraDock);
   }
   /** Passive coins per second: house rent and smokehouse trade. Boats never earn coins. */
   get income() { return 0.3 * this.levels('house') + 0.4 * this.levels('smoke'); }
@@ -167,7 +175,17 @@ export class Store {
   get cropValue() { return Object.entries(this.data.crops).reduce((s, [id, n]) => s + CROP_BY_ID[id].price * n, 0) * this.cropMult; }
   get extraTiles() { return this.data.tiles.length - 9; }
   get nextTileCost(): Cost { return tileCost(this.extraTiles); }
-  get nextDockCost(): Cost { return dockCost(this.data.docks); }
+  /** Dock tiles beyond the landing, which is free. */
+  get extraDock() { return this.data.dock.length - 1; }
+  get nextDockCost(): Cost { return dockTileCost(this.extraDock); }
+  /** The stairs' top tile, the water they cross and the dock tile at their foot stay clear so the dock is always reachable. */
+  isReserved(i: number, j: number) {
+    const [si, sj] = this.data.stair, [li, lj] = landingOf(si, sj);
+    return (i === si && j === sj) || (i === li && j === lj) || this.isStairCell(i, j);
+  }
+  private isStairCell(i: number, j: number) {
+    return stairCells(...this.data.stair).some(([a, b]) => a === i && b === j);
+  }
 
   // ---------- costs ----------
   canAfford(c: Cost) {
@@ -487,12 +505,41 @@ export class Store {
   hasTile(i: number, j: number) {
     return this.tileSet.has(key(i, j));
   }
+  hasDock(i: number, j: number) {
+    return this.dockSet.has(key(i, j));
+  }
+  /** Which surface a cell is: a concrete platform tile, a wooden dock tile, or open water. */
+  layerAt(i: number, j: number): 'deck' | 'dock' | null {
+    return this.hasTile(i, j) ? 'deck' : this.hasDock(i, j) ? 'dock' : null;
+  }
+  private touches(i: number, j: number, has: (i: number, j: number) => boolean) {
+    return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => has(i + a, j + b));
+  }
+  /** Open water next to the platform where a new tile could go (never under the stairs). */
   canExpand(i: number, j: number) {
-    return inBounds(i, j) && !this.hasTile(i, j) && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([a, b]) => this.hasTile(i + a, j + b));
+    return inBounds(i, j) && !this.layerAt(i, j) && !this.isStairCell(i, j) && this.touches(i, j, (a, b) => this.hasTile(a, b));
+  }
+  /** Open water next to the dock where a new dock tile could go. */
+  canExpandDock(i: number, j: number) {
+    return inDockBounds(i, j) && this.data.dock.length < MAX_DOCK_TILES && !this.layerAt(i, j) && !this.isStairCell(i, j) && this.touches(i, j, (a, b) => this.hasDock(a, b));
   }
   expansionSpots(): [number, number][] {
     const out: [number, number][] = [];
     for (let i = -BOUND; i <= BOUND; i++) for (let j = -BOUND; j <= BOUND; j++) if (this.canExpand(i, j)) out.push([i, j]);
+    return out;
+  }
+  dockSpots(): [number, number][] {
+    const seen = new Set<string>();
+    const out: [number, number][] = [];
+    for (const k of this.data.dock) {
+      const [i, j] = parseKey(k);
+      for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const spot = key(i + a, j + b);
+        if (seen.has(spot) || !this.canExpandDock(i + a, j + b)) continue;
+        seen.add(spot);
+        out.push([i + a, j + b]);
+      }
+    }
     return out;
   }
   addTile(i: number, j: number): Result {
@@ -507,6 +554,7 @@ export class Store {
   removeTile(i: number, j: number): Result {
     if (!this.hasTile(i, j)) return fail('No platform here.');
     if (this.structAt(i, j)) return fail('Clear this tile first.');
+    if (i === this.data.stair[0] && j === this.data.stair[1]) return fail('The stairs down to the dock start here.');
     if (this.data.tiles.length <= 9) return fail('Your starting platform must stay.');
     const rest = this.data.tiles.filter((k) => k !== key(i, j));
     if (!connected(rest)) return fail('That would cut your base in two.');
@@ -519,19 +567,26 @@ export class Store {
   }
 
   // ---------- the wooden dock ----------
-  addDock(): Result {
-    if (this.data.docks >= MAX_DOCKS) return fail('The dock is as long as the moorings allow.');
+  addDockTile(i: number, j: number): Result {
+    if (this.data.dock.length >= MAX_DOCK_TILES) return fail('The dock is as big as the moorings allow.');
+    if (!this.canExpandDock(i, j)) return fail('Dock tiles must connect to your dock.');
     const cost = this.nextDockCost;
     if (!this.pay(cost)) return fail(this.missing(cost));
-    this.data.docks++;
+    this.data.dock.push(key(i, j));
+    this.dockSet.add(key(i, j));
     this.emit();
-    return { ok: true, msg: `Dock extended to ${this.data.docks + 1} bays` };
+    return { ok: true, msg: `Dock grown to ${this.data.dock.length} tiles` };
   }
-  removeDock(): Result {
-    if (this.data.docks <= 0) return fail('Nothing left to take apart.');
-    this.data.docks--;
-    const cost = dockCost(this.data.docks);
-    this.data.mats.wood += Math.floor((cost.wood ?? 0) / 2);
+  removeDockTile(i: number, j: number): Result {
+    if (!this.hasDock(i, j)) return fail('No dock here.');
+    const [li, lj] = landingOf(...this.data.stair);
+    if (i === li && j === lj) return fail('The stairs land here.');
+    if (this.structAt(i, j)) return fail('Clear this tile first.');
+    const rest = this.data.dock.filter((k) => k !== key(i, j));
+    if (!connectedTo(rest, key(li, lj))) return fail('That would cut part of the dock adrift.');
+    this.data.dock = rest;
+    this.dockSet.delete(key(i, j));
+    this.data.mats.wood += Math.floor((dockTileCost(this.extraDock).wood ?? 0) / 2);
     this.emit();
     return OK;
   }
@@ -546,11 +601,48 @@ export class Store {
   structById(id: string) {
     return this.data.structs.find((s) => s.id === id);
   }
-  /** Can a structure of `type` be anchored with its min corner at (i, j)? */
+  /** Can a structure of `type` be anchored with its min corner at (i, j)? The whole footprint has
+   *  to sit on one surface (all platform or all dock), clear of other buildings and the stairs. */
   fits(type: StructType, i: number, j: number) {
     const n = STRUCTS[type].size;
-    for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) if (!this.hasTile(i + a, j + b) || this.structAt(i + a, j + b)) return false;
+    const layer = this.layerAt(i, j);
+    if (!layer || (layer === 'dock' && STRUCTS[type].deckOnly)) return false;
+    for (let a = 0; a < n; a++) {
+      for (let b = 0; b < n; b++) if (this.layerAt(i + a, j + b) !== layer || this.structAt(i + a, j + b) || this.isReserved(i + a, j + b)) return false;
+    }
     return true;
+  }
+  /** Free dock tiles you can walk to from the stairs' landing, optionally with a footprint built over. */
+  private reachableDock(blocked?: (i: number, j: number) => boolean) {
+    const [li, lj] = landingOf(...this.data.stair);
+    const seen = new Set([key(li, lj)]);
+    const stack: [number, number][] = [[li, lj]];
+    while (stack.length) {
+      const [i, j] = stack.pop()!;
+      for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const k = key(i + a, j + b);
+        if (seen.has(k) || !this.hasDock(i + a, j + b) || this.structAt(i + a, j + b) || blocked?.(i + a, j + b)) continue;
+        seen.add(k);
+        stack.push([i + a, j + b]);
+      }
+    }
+    return seen;
+  }
+  /** Would a structure over this footprint cut part of the dock off from the stairs? The dock has
+   *  one way in, so a building must never wall in the landing or a stretch of planking. */
+  wouldBlockDock(type: StructType, at: [number, number]) {
+    const n = STRUCTS[type].size;
+    const covers = (i: number, j: number) => i >= at[0] && i < at[0] + n && j >= at[1] && j < at[1] + n;
+    const after = this.reachableDock(covers);
+    for (const k of this.reachableDock()) {
+      const [i, j] = parseKey(k);
+      if (!covers(i, j) && !after.has(k)) return true;
+    }
+    return false;
+  }
+  /** True when the structure stands on a wooden dock rather than a concrete platform. */
+  onDock(s: Structure) {
+    return this.hasDock(s.i, s.j);
   }
   /** Anchor for a structure that should cover the tapped tile, or null. */
   anchorFor(type: StructType, i: number, j: number): [number, number] | null {
@@ -561,8 +653,10 @@ export class Store {
   place(type: StructType, i: number, j: number): Result {
     const need = STRUCTS[type].requires;
     if (need && !this.has(need)) return fail(`Requires a ${STRUCTS[need].name}.`);
+    if (STRUCTS[type].deckOnly && this.hasDock(i, j)) return fail(`A ${STRUCTS[type].name} is too heavy for a dock. Build it on a platform.`);
     const at = this.anchorFor(type, i, j);
-    if (!at) return fail(STRUCTS[type].size > 1 ? 'Needs a free 2×2 area of platform.' : 'This tile is taken.');
+    if (!at) return fail(this.isReserved(i, j) ? 'Keep the stairs clear.' : STRUCTS[type].size > 1 ? 'Needs a free 2×2 area of platform or dock.' : 'This tile is taken.');
+    if (this.hasDock(at[0], at[1]) && this.wouldBlockDock(type, at)) return fail('That would block the way along your dock.');
     if (!this.pay(STRUCTS[type].cost)) return fail(this.missing(STRUCTS[type].cost));
     this.data.structs.push({ id: newId(), type, i: at[0], j: at[1], level: 1, rot: 0, pal: Math.floor(Math.random() * PALETTES.length) });
     this.emit();
@@ -694,11 +788,50 @@ export class Store {
   hasTip(bit: number) { return (this.data.tips & bit) !== 0; }
 }
 
+/** Fills in the dock tile grid for saves from before docks were tiles. The old bays marched south
+ *  from the stairs, which sat on the south-east-most open edge of the platform. */
+function migrateDock(data: SaveData) {
+  if (!data.stair) {
+    const tiles = new Set(data.tiles);
+    const covered = (i: number, j: number) => data.structs.some((s) => i >= s.i && i < s.i + STRUCTS[s.type].size && j >= s.j && j < s.j + STRUCTS[s.type].size);
+    // the stairs need open water for their run plus the landing: three free cells to the south
+    const clear = (i: number, j: number) => [1, 2, 3].every((n) => !tiles.has(key(i, j + n)));
+    let best: [number, number] | null = null;
+    for (const pass of [true, false]) {
+      for (const k of data.tiles) {
+        const [i, j] = parseKey(k);
+        if (!clear(i, j) || (pass && covered(i, j))) continue;
+        if (!best || j * 10 + i > best[1] * 10 + best[0]) best = [i, j];
+      }
+      if (best) break;
+    }
+    data.stair = best ?? [...DEFAULT_STAIR];
+  }
+  if (!data.dock) {
+    const [li, lj] = landingOf(...data.stair);
+    const bays = Math.min(MAX_DOCK_TILES, (data.docks ?? 0) + 1);
+    data.dock = [];
+    for (let n = 0; n < bays && !data.tiles.includes(key(li, lj + n)); n++) data.dock.push(key(li, lj + n));
+    // A bay used to be worth 0.12 luck; a tile is worth 0.06, so old docks get a second lane
+    // alongside to keep the same bonuses (and room to build).
+    const lane = data.dock.length;
+    for (let n = 1; n < lane && data.dock.length < MAX_DOCK_TILES; n++) {
+      if (!data.tiles.includes(key(li + 1, lj + n))) data.dock.push(key(li + 1, lj + n));
+    }
+  }
+  delete data.docks;
+}
+
 function connected(tiles: string[]) {
+  return connectedTo(tiles, tiles[0]);
+}
+
+/** Is every tile reachable from `start` through orthogonal neighbours? */
+function connectedTo(tiles: string[], start: string) {
   if (!tiles.length) return true;
   const set = new Set(tiles);
-  const seen = new Set([tiles[0]]);
-  const stack = [tiles[0]];
+  const seen = new Set([start]);
+  const stack = [start];
   while (stack.length) {
     const [i, j] = parseKey(stack.pop()!);
     for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {

@@ -15,7 +15,7 @@ export class CameraRig {
   goalYaw = this.yaw;
   minDist = 12;
   maxDist = 70;
-  bound = 42; // far enough to pan out along a fully extended dock
+  bound = 62; // far enough to pan out along the longest dock
   private w = 1;
   private h = 1;
   private ray = new THREE.Raycaster();
