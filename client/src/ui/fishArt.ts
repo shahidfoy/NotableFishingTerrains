@@ -235,6 +235,8 @@ const FISH: Record<string, FishP> = {
   koi: { base: '#f2b43c', belly: '#fff0c0', back: '#d98f1c', accent: '#e2551f', hh: 10, hb: 9, pw: 3.4, xm: 54, drop: 1, tail: 'fan', tw: 13, dorsal: [D(34, 62, 9, 0.4)], pat: ['koi'], barbels: true, fin: '#ffe2a0' },
   swordfish: { base: '#5a7d9c', belly: '#dfe7ec', back: '#2c4560', accent: '#22354a', hh: 10, hb: 8, pw: 2.4, xm: 44, nose: 66, drop: 0, bill: 28, tail: 'lunate', tw: 15, dorsal: [D(34, 52, 12, 0.25)], fin: '#48688a' },
   marlin: { base: '#2f5f9e', belly: '#e6f0f5', back: '#173a6d', accent: '#9fd0ff', hh: 9.5, hb: 8, pw: 2.4, xm: 44, nose: 68, drop: 0, bill: 26, tail: 'lunate', tw: 14, dorsal: [D(24, 62, 14, 0.55, -1, '#2a5590')], pat: ['marlinbars'], fin: '#2a5590' },
+  sunkoi: { base: '#ff7a2a', belly: '#ffe6a0', back: '#d9401c', accent: '#ffd23a', hh: 10.5, hb: 9.5, pw: 3.4, xm: 54, drop: 1, tail: 'fan', tw: 14, dorsal: [D(32, 64, 10, 0.4, -1, '#ffb347')], pat: ['patches'], patColors: ['#ffe14a', '#ff3d1f', '#fff4c0'], barbels: true, fin: '#ffb347', eyeColor: '#fff07a' },
+  ghostmarlin: { base: '#bfe6f2', belly: '#f6fcff', back: '#7fb3c9', accent: '#ffffff', hh: 9.5, hb: 8, pw: 2.4, xm: 44, nose: 68, drop: 0, bill: 26, tail: 'lunate', tw: 14, dorsal: [D(24, 62, 14, 0.55, -1, '#9fd3e6')], pat: ['marlinbars', 'whitespeckle'], fin: '#9fd3e6', eyeColor: '#7ff0ff' },
   coelacanth: { base: '#4f6a8a', belly: '#9fb4c6', back: '#2f4560', accent: '#ffffff', hh: 11, hb: 10, pw: 4, xm: 52, drop: 2, tail: 'round', tw: 10, dorsal: [D(50, 62, 7, 0.4), D(30, 42, 6)], pat: ['whitespeckle'], lobed: true, fin: '#3d5878' },
 };
 
@@ -663,6 +665,44 @@ function oarfish(id: string, c: { base: string; crest: string }): string {
     eye(83, 23, 3, '#e8d848') + `</g>`);
 }
 
+// ================================================================== ocean legends
+function whale(id: string, c: { base: string; belly: string; tusk?: boolean; scars?: boolean; spots?: boolean; spout?: boolean }): string {
+  const rng = mulberry32(hashString(id));
+  const body = 'M84,24 C86,14 76,9 60,10 C44,11 32,16 20,22 C16,24 13,25 11,25 L11,28 C16,29 22,30 30,32 C44,37 62,38 74,36 C82,34 84,30 84,24 Z';
+  const defs = vgrad(`b-${id}`, [[0, dk(c.base, 0.15)], [0.55, c.base], [0.64, c.belly], [1, lt(c.belly, 0.2)]]) + `<clipPath id="c-${id}"><path d="${body}"/></clipPath>`;
+  let marks = '';
+  if (c.scars) for (let i = 0; i < 9; i++) marks += `<path d="M${r1(30 + rng() * 46)},${r1(14 + rng() * 14)} l${r1(2 + rng() * 6)},${r1(-1 + rng() * 2.4)}" stroke="${dk(c.base, 0.25)}" stroke-width=".9" opacity=".55" stroke-linecap="round"/>`;
+  if (c.spots) for (let i = 0; i < 30; i++) marks += `<ellipse cx="${r1(20 + rng() * 60)}" cy="${r1(11 + rng() * 15)}" rx="${r1(0.8 + rng() * 1.6)}" ry="${r1(0.6 + rng() * 1)}" fill="${dk(c.base, 0.45)}" opacity=".55"/>`;
+  const tusk = c.tusk
+    ? `<path d="M82,21 L106,7" stroke="${INK}" stroke-width="3.4" stroke-linecap="round"/><path d="M82,21 L106,7" stroke="#f4efe0" stroke-width="2" stroke-linecap="round"/><path d="M82,21 L106,7" stroke="#b8ac88" stroke-width="2" stroke-dasharray="0.8 1.6"/>`
+    : '';
+  const spout = c.spout ? `<path d="M62,9 q-3,-4 -8,-6 M62,9 q0,-5 1,-8 M62,9 q3,-4 8,-5" fill="none" stroke="#7fc8ef" stroke-width="1.4" stroke-linecap="round"/>` : '';
+  return svg(defs, `<g transform="${c.tusk ? 'translate(2,6) scale(0.86)' : 'translate(0,2)'}">` + spout + tusk +
+    `<path d="M13,26 C9,22 6,15 1,12 C3,19 5,23 7,26 C5,29 3,34 1,40 C6,37 9,31 13,27 Z" fill="${dk(c.base, 0.1)}" ${ink(1.2)}/>` +
+    `<path d="${body}" fill="url(#b-${id})" ${ink(1.5)}/><g clip-path="url(#c-${id})">${marks}<path d="M24,22 Q50,12 78,16" fill="none" stroke="#fff" stroke-width="1.8" opacity=".2"/></g>` +
+    (c.tusk ? '' : `<path d="M36,17.6 q4,-4.4 9,-3.6 q-2.4,1.8 -2,3.8 Z" fill="${dk(c.base, 0.08)}" ${ink(1)}/>`) +
+    `<path d="M54,33 C52,39 46,44 40,45 C43,40 47,36 50,32 Z" fill="${dk(c.base, 0.08)}" ${ink(1.1)}/>` +
+    `<path d="M83,29 C77,31 69,31 62,30" fill="none" ${ink(1.1)}/>` +
+    eye(70, 26, 2, '#3a3024') + `</g>`);
+}
+
+function turtle(id: string, c: { shell: string; skin: string }): string {
+  const defs = vgrad(`b-${id}`, [[0, lt(c.shell, 0.15)], [1, dk(c.shell, 0.25)]]) + `<clipPath id="c-${id}"><path d="M20,30 C20,15 34,8 48,8 C62,8 76,15 76,30 Z"/></clipPath>`;
+  const leaf = (d: string) => `<path d="${d}" fill="#5e9f4c" ${ink(0.8)}/>`;
+  return svg(defs, `<g transform="translate(2,9) scale(0.85)">` +
+    `<path d="M30,31 C25,37 18,41 12,41 C17,37 22,34 26,30 Z" fill="${c.skin}" ${ink(1.1)}/>` +
+    `<path d="M70,27 C76,25 80,24 84,25 L84,29 C80,29 76,30 70,31 Z" fill="${c.skin}" ${ink(1.1)}/>` +
+    `<ellipse cx="88" cy="26" rx="7" ry="5" fill="${c.skin}" ${ink(1.3)}/><path d="M95,27.6 q-3,1.6 -6,0.8" fill="none" ${ink(0.9)}/>` +
+    `<path d="M20,30 C30,35 64,35 76,30 C68,37 30,37 20,30 Z" fill="${lt(c.skin, 0.4)}" ${ink(1.1)}/>` +
+    `<path d="M20,30 C20,15 34,8 48,8 C62,8 76,15 76,30 Z" fill="url(#b-${id})" ${ink(1.5)}/>` +
+    `<g clip-path="url(#c-${id})"><path d="M34,30 C33,22 36,14 42,10 M62,30 C63,22 60,14 54,10 M26,22 C40,19 56,19 70,22 M48,20 L48,30" fill="none" stroke="${dk(c.shell, 0.4)}" stroke-width="1.1" opacity=".75"/></g>` +
+    `<path d="M62,31 C68,38 76,44 84,44 C78,39 72,35 66,30 Z" fill="${c.skin}" ${ink(1.1)}/>` +
+    `<path d="M34,11 C38,3 58,2 64,10 Z" fill="#ecd9a5" ${ink(1.1)}/>` +
+    `<path d="M50,6 C51,0 53,-4 56,-8" fill="none" stroke="${INK}" stroke-width="3"/><path d="M50,6 C51,0 53,-4 56,-8" fill="none" stroke="#9c7a55" stroke-width="1.8"/>` +
+    leaf('M56,-8 C50,-12 44,-10 42,-6 C47,-8 52,-8 56,-8 Z') + leaf('M56,-8 C62,-12 68,-9 70,-4 C65,-7 60,-8 56,-8 Z') + leaf('M56,-8 C54,-4 52,0 48,1 C51,-3 53,-6 56,-8 Z') + leaf('M56,-8 C60,-5 63,-1 63,3 C60,-1 58,-5 56,-8 Z') +
+    `<circle cx="90" cy="24.4" r="1.4" fill="${INK}"/><circle cx="89.6" cy="24" r=".4" fill="#fff"/>` + `</g>`);
+}
+
 // ================================================================== dragons
 function dragon(id: string, L: DragonLook): string {
   const pts: Pt[] = [[2, 42], [10, 38], [17, 26], [23, 12], [32, 6], [40, 13], [44, 26], [50, 38], [59, 42], [67, 38], [72, 30], [78, 26]];
@@ -765,6 +805,11 @@ export function speciesArt(s: Species): string {
     case 'angler': out = angler(id, { base: '#52456b', light: '#a89ac8' }); break;
     case 'sunfish': out = sunfish(id, { base: '#9aa7ad', light: '#dfe6e6' }); break;
     case 'oarfish': out = oarfish(id, { base: '#b8c2cf', crest: '#e04b4b' }); break;
+    case 'sirenray': out = manta(id, { base: '#2f6f8f', light: '#9ff5ff' }); break;
+    case 'narwhal': out = whale(id, { base: '#8a9aa6', belly: '#e6ecee', tusk: true, spots: true }); break;
+    case 'whitewhale': out = whale(id, { base: '#e8ece6', belly: '#fbfbf6', scars: true, spout: true }); break;
+    case 'seakraken': out = octopus(id, { base: '#9a2f45', back: '#4a1424', spot: '#ffb0a0' }); break;
+    case 'islandturtle': out = turtle(id, { shell: '#5f7a4a', skin: '#8fae6a' }); break;
     default: out = fishSvg(id, { base: s.color, belly: lt(s.color, 0.6), hh: 9, hb: 8, pw: 3, tw: 10 });
   }
   CACHE.set(id, out);

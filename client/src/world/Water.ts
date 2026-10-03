@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { WORLD } from './Terrain';
+import type { IslandDef } from './islandField';
 
 const vertex = /* glsl */ `
 #include <common>
@@ -26,6 +27,9 @@ uniform vec3 uShallow;
 uniform vec3 uMid;
 uniform vec3 uDeep;
 uniform vec3 uSunDir;
+// nearest islands out at sea: (x, z, radius, shelf width) and their coastline phases
+uniform vec4 uIsl[ISLES];
+uniform vec4 uIslP[ISLES];
 varying vec3 vWorld;
 
 vec2 h2(vec2 p) {
@@ -60,6 +64,21 @@ vec2 voronoi(vec2 x, float t) {
 void main() {
   vec2 p = vWorld.xz;
   float depth = texture2D(uDepth, p / uWorld + 0.5).r * 6.0;
+  // beyond the detailed home seabed it is open ocean
+  vec2 edge2 = abs(p) - (uWorld * 0.5 - 6.0);
+  depth = mix(depth, 6.0, clamp(max(edge2.x, edge2.y) / 6.0, 0.0, 1.0));
+  // island shelves: the same coastline and slope as islandField.ts, so foam hugs the beach
+  for (int i = 0; i < ISLES; i++) {
+    vec4 is = uIsl[i];
+    if (is.z <= 0.0) continue;
+    vec2 d = p - is.xy;
+    float dist = length(d);
+    if (dist > is.z * 1.3 + is.w) continue;
+    float th = atan(d.y, d.x);
+    vec4 ph = uIslP[i];
+    float R = is.z * (1.0 + 0.12 * sin(th + ph.x) + 0.1 * sin(2.0 * th + ph.y) + 0.06 * sin(3.0 * th + ph.z));
+    depth = min(depth, 6.0 * pow(clamp((dist - R) / is.w, 0.0, 1.0), 0.8));
+  }
   float dn = clamp(depth / 5.0, 0.0, 1.0);
   vec2 wob = vec2(fbm(p * 0.12 + uTime * 0.05), fbm(p * 0.12 - uTime * 0.04 + 7.3)) - 0.5;
 
@@ -116,9 +135,13 @@ void main() {
   #include <fog_fragment>
 }`;
 
+const ISLES = 8;
+
 export class Water {
   mesh: THREE.Mesh;
   private uniforms: Record<string, THREE.IUniform>;
+  private isl = Array.from({ length: ISLES }, () => new THREE.Vector4(0, 0, 0, 1));
+  private islP = Array.from({ length: ISLES }, () => new THREE.Vector4());
 
   constructor(depthTex: THREE.Texture, sunDir: THREE.Vector3) {
     this.uniforms = THREE.UniformsUtils.merge([
@@ -135,7 +158,10 @@ export class Water {
     ]);
     this.uniforms.uDepth.value = depthTex;
     this.uniforms.uSunDir.value = sunDir.clone();
+    this.uniforms.uIsl = { value: this.isl };
+    this.uniforms.uIslP = { value: this.islP };
     const mat = new THREE.ShaderMaterial({
+      defines: { ISLES: ISLES },
       vertexShader: vertex,
       fragmentShader: fragment,
       uniforms: this.uniforms,
@@ -149,7 +175,17 @@ export class Water {
     this.mesh.renderOrder = -1; // first among transparents; ripples/particles draw on top
   }
 
-  update(t: number) {
+  /** The plane follows the camera (the shader works in world space, so it stays seamless) and
+   *  picks up the nearest islands for their lagoons and surf. */
+  update(t: number, center?: THREE.Vector3, islands: readonly IslandDef[] = []) {
     this.uniforms.uTime.value = t;
+    if (center) this.mesh.position.set(Math.round(center.x), 0, Math.round(center.z));
+    for (let i = 0; i < ISLES; i++) {
+      const isl = islands[i];
+      if (isl) {
+        this.isl[i].set(isl.x, isl.z, isl.r, isl.skirt);
+        this.islP[i].set(isl.ph[0], isl.ph[1], isl.ph[2], 0);
+      } else this.isl[i].set(0, 0, 0, 1);
+    }
   }
 }

@@ -27,6 +27,9 @@ export class Serpent {
   speed = 3.4;
   orbitR = 34;
   orbitDir = 1;
+  /** Centre it circles: the base, or a sighting far out at sea. */
+  cx = 0;
+  cz = 0;
   life = 70;
   age = 0;
   sinkRate = 0;
@@ -247,16 +250,16 @@ export class Serpent {
     const x = this.px[0], z = this.pz[0];
     const leaving = this.mode === 'leave' || this.age > this.life;
     const R = leaving ? 140 : this.orbitR + 5 * Math.sin(this.age * 0.11);
-    const ang = Math.atan2(z, x);
-    // aim at a point a little further along the orbit: that keeps it circling the base
+    const ang = Math.atan2(z - this.cz, x - this.cx);
+    // aim at a point a little further along the orbit: that keeps it circling its centre
     const la = ang + this.orbitDir * 0.55;
-    const want = Math.atan2(Math.cos(la) * R - x, Math.sin(la) * R - z);
+    const want = Math.atan2(this.cx + Math.cos(la) * R - x, this.cz + Math.sin(la) * R - z);
     const turn = clamp(wrap(want - this.heading) * 1.1, -0.7, 0.7);
     // the weave is what makes it read as a snake: the head swings, the body traces the S
     this.heading += (turn + Math.sin(this.t * 1.7) * 0.5) * dt;
     this.px[0] = x + Math.sin(this.heading) * this.speed * dt;
     this.pz[0] = z + Math.cos(this.heading) * this.speed * dt;
-    if (leaving && this.mode === 'swim' && Math.hypot(this.px[0], this.pz[0]) > 100) this.group.visible = false;
+    if (leaving && this.mode === 'swim' && Math.hypot(this.px[0] - this.cx, this.pz[0] - this.cz) > 100) this.group.visible = false;
   }
 
   /** Every ring keeps a fixed distance from the ring ahead of it. */
@@ -415,6 +418,7 @@ export class DragonSea {
     const a = Math.random() * Math.PI * 2;
     const x = at?.x ?? Math.cos(a) * 88, z = at?.z ?? Math.sin(a) * 88;
     s.mode = 'swim';
+    s.cx = s.cz = 0;
     s.orbitR = 30 + Math.random() * 14;
     s.orbitDir = Math.random() < 0.5 ? 1 : -1;
     s.life = 55 + Math.random() * 35;
@@ -456,7 +460,7 @@ export class DragonSea {
     if (this.enabled() && !this.present) {
       this.timer -= dt;
       if (this.timer <= 0) {
-        const looks = Object.values(DRAGON_LOOKS);
+        const looks = Object.values(DRAGON_LOOKS).filter((l) => l.weight > 0);
         let r = Math.random() * looks.reduce((a, l) => a + l.weight, 0);
         const pick = looks.find((l) => (r -= l.weight) <= 0) ?? looks[0];
         this.spawn(pick.id);

@@ -107,8 +107,10 @@ export class FishSchool {
   private s = new THREE.Vector3();
   private t = 0;
 
-  /** `anchors` are points in the base (platform and dock tiles) the fish should gather around. */
-  constructor(count = 48, private anchors: () => readonly [number, number][] = () => []) {
+  /** `anchors` are points in the base (platform and dock tiles) the fish should gather around.
+   *  With a `leash`, fish that fall that far behind every anchor pop back near one (the school
+   *  that follows your boat out at sea). */
+  constructor(count = 48, private anchors: () => readonly [number, number][] = () => [], private leash = 0) {
     const geo = fishGeometry();
     this.swim = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
     this.swim.setUsage(THREE.DynamicDrawUsage);
@@ -139,7 +141,7 @@ export class FishSchool {
     const near = this.anchors();
     for (let i = 0; i < 20; i++) {
       const a = Math.random() * Math.PI * 2;
-      if (near.length && Math.random() < 0.8) {
+      if (near.length && (this.leash || Math.random() < 0.8)) {
         const [cx, cz] = near[Math.floor(Math.random() * near.length)], r = 3.5 + Math.random() * 11;
         out.set(cx + Math.cos(a) * r, 0, cz + Math.sin(a) * r);
       } else {
@@ -203,6 +205,7 @@ export class FishSchool {
         this.mesh.setMatrixAt(i, this.m);
         return;
       }
+      if (this.leash && f.mode === 'wander' && !this.anchors().some(([ax, az]) => Math.hypot(f.pos.x - ax, f.pos.z - az) < this.leash)) this.respawn(i);
       const dx = f.target.x - f.pos.x, dz = f.target.z - f.pos.z;
       const dist = Math.hypot(dx, dz);
 
