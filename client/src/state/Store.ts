@@ -7,11 +7,12 @@
 // by fishing skill and luck rather than by how long you left the game open.
 
 import {
-  CROP_BY_ID, Cost, DEBRIS, GEAR, GearKind, HOOKS, LURES, MATS, MAT_NAME, MAX_BOATS, Mat, PALETTES, REELS, RODS, ROPE_RECIPE,
+  CROP_BY_ID, Cost, DEBRIS, FIND_BY_ID, FIND_RESPAWN_MS, GEAR, GearKind, HOOKS, LURES, MATS, MAT_NAME, MAX_BOATS, Mat, PALETTES, REELS, RODS, ROPE_RECIPE,
   SMELT_COST, SMELT_SECONDS, SPECIES, STRUCTS, StructType, boatCost, boatLootPool, boatTripSeconds, boatUpgradeCost, boatYield,
   scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost, wetSeconds,
 } from '../data/content';
 import { HATS, HAT_BY_ID } from '../data/hats';
+import { HULLS, MODULES, SHIP_STYLES, STYLE_BY_ID, ShipPart, StyleSlot, holdSlots, isFreeStyle, shipSpeed } from '../data/ships';
 import {
   BOUND, DEFAULT_STAIR, MAX_DOCK_TILES, dockBoatBonus, dockLuck, dockTileCost, inBounds, inDockBounds, key, landingOf, parseKey, stairCells, tileCost,
 } from '../data/grid';
@@ -26,6 +27,15 @@ export type StoreEvent =
   | { kind: 'haul'; id: string; text: string };
 export interface CropState { id: string; growth: number; wet: number } // growth 0..1, wet = seconds of moisture left
 export interface BoatState { id: string; level: number; pal: number; t?: number } // t = seconds into the current trip
+/** looted: island key -> [bitmask of emptied item spots, when the first was taken (ms)]. */
+export interface SeaState { seed: number; charted: string[]; looted: Record<string, [number, number]> }
+/** Your own ship: hull tier (1-based), module levels, the look, and the finery you own. */
+export interface ShipState {
+  hull: number; engine: number; sonar: number; hold: number;
+  paint: string; trim: string; sail: string; flag: string; figure: string;
+  owned: string[];
+}
+const newShip = (): ShipState => ({ hull: 1, engine: 0, sonar: 0, hold: 0, paint: 'paint:harbor', trim: 'trim:white', sail: 'sail:canvas', flag: 'flag:pennant', figure: 'figure:none', owned: [] });
 /** [speciesId, sizeCm, rawValue] — tuple keeps saves small (Telegram CloudStorage is 4 KB/key). */
 export type CatchEntry = [string, number, number];
 
@@ -55,10 +65,18 @@ export interface SaveData {
   boats: BoatState[];
   journal: Record<string, { n: number; best: number }>;
   harvests: Record<string, number>;
+  /** The open ocean: this save's island seed, islands charted, and beach spots already picked clean. */
+  sea: SeaState;
+  ship: ShipState;
+  /** Island treasures waiting to be sold, and how many of each you have ever found. */
+  finds: Record<string, number>;
+  foundLog: Record<string, number>;
   player: { x: number; z: number };
   seen: number;
   tips: number;
 }
+
+const newSea = (): SeaState => ({ seed: Math.floor(Math.random() * 1e9), charted: [], looted: {} });
 
 const START_TILES: string[] = [];
 for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) START_TILES.push(key(i, j));
@@ -87,6 +105,10 @@ export const defaultSave = (): SaveData => ({
   boats: [],
   journal: {},
   harvests: {},
+  sea: newSea(),
+  ship: newShip(),
+  finds: {},
+  foundLog: {},
   player: { x: 1.2, z: 2.4 },
   seen: Date.now(),
   tips: 0,
@@ -119,6 +141,11 @@ export class Store {
     data.hat ??= true;
     data.hatId ??= 'bamboo';
     data.hats ??= ['bamboo'];
+    data.sea ??= newSea();
+    data.ship ??= newShip();
+    for (const st of SHIP_STYLES) if (st.unlock?.some((id) => data.journal[id]) && !data.ship.owned.includes(st.id)) data.ship.owned.push(st.id);
+    data.finds ??= {};
+    data.foundLog ??= {};
     for (const h of HATS) if (h.unlock?.some((id) => data.journal[id]) && !data.hats.includes(h.id)) data.hats.push(h.id);
     this.tileSet = new Set(data.tiles);
     this.dockSet = new Set(data.dock);
@@ -144,7 +171,7 @@ export class Store {
   get reelTier() { return REELS[Math.min(this.data.reel, REELS.length) - 1]; }
   get lureTier() { return LURES[Math.min(this.data.bait, LURES.length) - 1]; }
   get hookTier() { return HOOKS[Math.min(this.data.hook, HOOKS.length) - 1]; }
-  get coolerCap() { return Math.min(64, 12 + 3 * this.levels('house') + 2 * this.levels('aquarium')); }
+  get coolerCap() { return Math.min(64, 12 + 3 * this.levels('house') + 2 * this.levels('aquarium')) + holdSlots(this.data.ship.hold); }
   get sellMult() { return 1 + Math.min(0.9, 0.06 * this.levels('market')); }
   /** Garden beds pay off for the farm specifically. */
   get cropMult() { return this.sellMult * (1 + Math.min(0.6, 0.08 * this.levels('garden'))); }
@@ -172,6 +199,12 @@ export class Store {
   boatRate(level: number) { return boatYield(level) * this.boatMult; }
   get coolerValue() { return this.data.cooler.reduce((s, c) => s + c[2], 0) * this.sellMult; }
   get smokedValue() { return this.data.smoked * this.sellMult; }
+  /** Island treasures sell through the market like fish do. */
+  get findValue() { return Object.entries(this.data.finds).reduce((s, [id, n]) => s + (FIND_BY_ID[id]?.value ?? 0) * n, 0) * this.sellMult; }
+  /** Everything waiting in the Bag to be sold. */
+  get pendingValue() { return this.coolerValue + this.cropValue + this.smokedValue + this.findValue; }
+  /** Top speed of your ship, m/s. */
+  get shipSpeed() { return shipSpeed(this.data.ship.hull, this.data.ship.engine); }
   get cropValue() { return Object.entries(this.data.crops).reduce((s, [id, n]) => s + CROP_BY_ID[id].price * n, 0) * this.cropMult; }
   get extraTiles() { return this.data.tiles.length - 9; }
   get nextTileCost(): Cost { return tileCost(this.extraTiles); }
@@ -400,15 +433,22 @@ export class Store {
     this.data.mats.scale += scales;
     const unlocked = HATS.filter((h) => h.unlock?.includes(speciesId) && !this.data.hats.includes(h.id));
     for (const h of unlocked) this.data.hats.push(h.id);
+    const styles = SHIP_STYLES.filter((st) => st.unlock?.includes(speciesId) && !this.data.ship.owned.includes(st.id));
+    for (const st of styles) this.data.ship.owned.push(st.id);
     this.emit();
-    return { kept, firstTime, record, pearls, scales, hatUnlocked: unlocked.map((h) => h.name).join(' & ') || undefined };
+    return {
+      kept, firstTime, record, pearls, scales,
+      hatUnlocked: unlocked.map((h) => h.name).join(' & ') || undefined,
+      shipUnlocked: styles.map((st) => `${st.name} ${st.slot === 'figure' ? 'figurehead' : st.slot}`).join(' & ') || undefined,
+    };
   }
   sellAll(): Result {
-    const amount = Math.round(this.coolerValue + this.cropValue + this.smokedValue);
+    const amount = Math.round(this.pendingValue);
     if (amount <= 0) return fail('Nothing to sell yet.');
     this.data.cooler = [];
     this.data.crops = {};
     this.data.smoked = 0;
+    this.data.finds = {};
     this.gain(amount);
     this.emit();
     return { ok: true, amount };
@@ -759,6 +799,104 @@ export class Store {
     b.pal = (b.pal + 1) % 6;
     this.emit();
     return OK;
+  }
+
+  // ---------- your ship ----------
+  /** The next step up for a hull or module, or null when it is maxed. */
+  shipNext(part: ShipPart) {
+    const sh = this.data.ship;
+    if (part === 'hull') {
+      const def = HULLS[sh.hull];
+      return def ? { name: def.name, info: def.info, cost: def.cost ?? {}, level: sh.hull + 1 } : null;
+    }
+    const def = MODULES[part][sh[part] + 1];
+    return def ? { name: def.name, info: def.info, cost: def.cost ?? {}, level: sh[part] + 1 } : null;
+  }
+  /** Why the next step can't be bought yet, or ''. */
+  shipBlocked(part: ShipPart): string {
+    const next = this.shipNext(part);
+    if (!next) return 'Maxed out.';
+    if (!this.has('boathouse')) return 'Build a Boathouse first.';
+    if (part === 'hull') {
+      const need = HULLS[next.level - 1].boathouse;
+      return this.levels('boathouse') >= need ? '' : `Needs Boathouse levels totalling ${need} (a bigger slipway).`;
+    }
+    // a small hull only has room for small machinery
+    return next.level > this.data.ship.hull ? `Needs a bigger hull (${HULLS[next.level - 1]?.name ?? 'the next one'}).` : '';
+  }
+  upgradeShip(part: ShipPart): Result {
+    const next = this.shipNext(part);
+    if (!next) return fail('Already the best there is.');
+    const why = this.shipBlocked(part);
+    if (why) return fail(why);
+    if (!this.pay(next.cost)) return fail(this.missing(next.cost));
+    this.data.ship[part]++;
+    this.emit();
+    return { ok: true, msg: next.name };
+  }
+  ownsStyle(id: string) {
+    const st = STYLE_BY_ID[id];
+    return !!st && (isFreeStyle(st) || this.data.ship.owned.includes(id));
+  }
+  /** Put a look on the ship, buying it first if it is for sale. */
+  setStyle(id: string): Result {
+    const st = STYLE_BY_ID[id];
+    if (!st) return fail('Unknown style.');
+    if (!this.ownsStyle(id)) {
+      if (!st.cost) return fail(st.hint ? `${st.hint} to unlock this.` : 'Locked.');
+      if (!this.pay(st.cost)) return fail(this.missing(st.cost));
+      this.data.ship.owned.push(id);
+    }
+    this.data.ship[st.slot as StyleSlot] = id;
+    this.emit();
+    return { ok: true, msg: st.name };
+  }
+
+  // ---------- the open ocean ----------
+  /** Mark an island as charted; true the first time. */
+  chart(key: string) {
+    if (this.data.sea.charted.includes(key)) return false;
+    this.data.sea.charted.push(key);
+    this.emit();
+    return true;
+  }
+  /** Has this beach spot been picked clean (and not yet washed up again)? */
+  isLooted(island: string, idx: number, now = Date.now()) {
+    const e = this.data.sea.looted[island];
+    if (!e) return false;
+    if (now - e[1] > FIND_RESPAWN_MS) {
+      delete this.data.sea.looted[island];
+      return false;
+    }
+    return (e[0] & (1 << idx)) !== 0;
+  }
+  /** Pick up a find from an island beach. Materials land at once; treasures wait in the Bag. */
+  collectFind(island: string, idx: number, findId: string): { text: string; pearl: boolean; treasure: boolean } | null {
+    const f = FIND_BY_ID[findId];
+    if (!f || this.isLooted(island, idx)) return null;
+    const e = (this.data.sea.looted[island] ??= [0, Date.now()]);
+    e[0] |= 1 << idx;
+    const parts: string[] = [];
+    for (const m of MATS) {
+      const n = f.loot?.[m] ?? 0;
+      if (n) {
+        this.data.mats[m] += n;
+        parts.push(`+${n} ${m}`);
+      }
+    }
+    let pearl = false;
+    if (f.pearlChance && Math.random() < f.pearlChance) {
+      this.data.mats.pearl++;
+      pearl = true;
+      parts.push('+1 pearl');
+    }
+    if (f.value) {
+      this.data.finds[f.id] = (this.data.finds[f.id] ?? 0) + 1;
+      parts.unshift(`+1 ${f.name}`);
+    }
+    this.data.foundLog[f.id] = (this.data.foundLog[f.id] ?? 0) + 1;
+    this.emit();
+    return { text: parts.join(' '), pearl, treasure: !!f.value };
   }
 
   /** Put on an owned hat, or take it off with null. */

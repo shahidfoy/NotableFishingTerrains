@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { Base } from '../city/Base';
 import { Birds, Boats } from '../city/Boats';
 import { DebrisField, Drift } from '../city/Debris';
-import { CROP_BY_ID, GearKind, Mat, STRUCTS, StructType } from '../data/content';
+import { CROP_BY_ID, GearKind, Mat, SEA_BOUND, STRUCTS, StructType, seaZone } from '../data/content';
 import { DECK_Y, DOCK_Y, TILE, tileAt } from '../data/grid';
 import { FishSchool } from '../fishing/FishSchool';
 import { DragonSea } from '../fishing/Serpent';
@@ -14,9 +14,16 @@ import { loadCustomAvatar } from '../player/Vrm';
 import { createSaveService } from '../state/SaveService';
 import { Store, Structure, defaultSave } from '../state/Store';
 import { haptic } from '../telegram';
-import { Hud, Mode, SheetKind } from '../ui/Hud';
+import { Hud, Mode, Pin, SheetKind } from '../ui/Hud';
+import { icon } from '../ui/icons';
 import { Particles, Ripples } from '../world/Effects';
-import { createDepthTexture, createRocks, createTerrain } from '../world/Terrain';
+import { IslandItem, Islands } from '../world/Islands';
+import { ISLANDS, generateIslands, islandAt, islandGround, isLand, reach } from '../world/islandField';
+import { SeaLife, Sighting } from '../world/SeaLife';
+import { createDepthTexture, createRocks, createTerrain, groundHeight } from '../world/Terrain';
+import { Voyage } from '../world/Voyage';
+import { DECK, hullHalf } from '../city/shipModels';
+import { sonarRange } from '../data/ships';
 import { Water } from '../world/Water';
 import { CameraRig } from './CameraRig';
 import { Input } from './Input';
@@ -69,6 +76,17 @@ export class Game {
   private hauled: Drift | null = null;
   private keys = new Set<string>();
   private sheetT = 0;
+  // ---- the open sea
+  private islands!: Islands;
+  private seaLife!: SeaLife;
+  private voyage!: Voyage;
+  /** A few fish that follow your boat around, so there is always something under the bobber. */
+  private seaSchool!: FishSchool;
+  /** Where the player stood on the base before setting sail (saved instead of a spot at sea). */
+  private homeSpot = new THREE.Vector3();
+  private seaT = 0;
+  private canAshore = false;
+  private wallT = 0;
 
   constructor(private app: HTMLElement) {}
 
@@ -76,6 +94,7 @@ export class Game {
     const data = (await this.save.load()) ?? defaultSave();
     this.store = new Store(data);
     const offline = this.store.applyOffline();
+    generateIslands(this.store.data.sea.seed);
 
     this.initRenderer();
     this.buildWorld();
@@ -105,7 +124,16 @@ export class Game {
       this.hud.refresh();
       this.base.sync();
       this.boats.sync();
-      this.unstuckPlayer();
+      if (this.mode !== 'sail') this.unstuckPlayer();
+      // a new hull, module or coat of paint: rebuild the ship (keeping whoever is on deck aboard)
+      const onShip = this.onShip;
+      const at = this.player.position.clone();
+      if (this.voyage.setLook(this.store.data.ship) && onShip) {
+        const ok = this.voyage.walkable(at.x, at.z);
+        const h = this.voyage.layout.helm;
+        this.aboard(ok ? at.x : h.x, ok ? at.z : h.z, this.player.facing);
+      }
+      if (this.mode !== 'sail') this.moorShip();
     });
 
     this.onResize();
@@ -188,11 +216,24 @@ export class Game {
     s.add(this.school.mesh);
     this.debris = new DebrisField(() => this.base.extent);
     s.add(this.debris.group);
-    this.boats = new Boats(this.store, this.particles, () => this.base.extent);
+    // the fleet loops further out, clear of your own ship moored alongside
+    this.boats = new Boats(this.store, this.particles, () => this.base.extent + 8);
     s.add(this.boats.group);
     s.add(this.birds.group, this.particles.points, this.ripples.group);
     this.dragons = new DragonSea(s, this.particles, this.ripples, () => this.store.hasShrine);
-    this.dragons.onAppear = (_id, name) => this.hud.toast(`A ${name} is circling far offshore…`, 'info');
+    this.dragons.onAppear = (_id, name) => this.mode !== 'sail' && this.hud.toast(`A ${name} is circling far offshore…`, 'info');
+
+    this.islands = new Islands(this.store, this.particles);
+    this.seaLife = new SeaLife(this.particles, this.ripples);
+    this.seaLife.onSight = (sg) => this.onSighting(sg);
+    this.voyage = new Voyage(this.particles, this.ripples, () => this.base.extent + 1);
+    this.voyage.onArrive = () => this.onCourseDone();
+    this.voyage.onHome = () => this.dock();
+    this.seaSchool = new FishSchool(16, () => (this.voyage.active ? [[this.voyage.pos.x, this.voyage.pos.z]] : []), 45);
+    this.seaSchool.mesh.visible = false;
+    s.add(this.islands.group, this.seaLife.group, this.voyage.group, this.seaSchool.mesh);
+    this.voyage.setLook(this.store.data.ship);
+    this.moorShip();
   }
 
   private initUi() {
@@ -209,8 +250,10 @@ export class Game {
       fight: (v) => this.hud.fight(v),
       caught: (info) => {
         const res = this.store.addCatch(info.species.id, info.size, info.value);
+        if (info.species.sea) this.seaLife.end(info.species.id);
         this.hud.showCatch(info, res);
         if (res.hatUnlocked) setTimeout(() => this.hud.toast(`New hat unlocked: ${res.hatUnlocked}! (Bag → Hats)`, 'good'), 1200);
+        if (res.shipUnlocked) setTimeout(() => this.hud.toast(`Ship finery unlocked: ${res.shipUnlocked}! (Boathouse → Style)`, 'good'), res.hatUnlocked ? 3800 : 1200);
         if (!res.kept) haptic.notify('warning');
       },
       haulMove: (pos) => {
@@ -224,10 +267,15 @@ export class Game {
         if (!d || d.gone) return;
         this.collect(d);
       },
-    }, this.rig.camera, (x, z) => this.base.isSolid(x, z), this.dragons);
+    }, this.rig.camera, (x, z) => this.base.isSolid(x, z) || this.voyage.onDeck(x, z), this.dragons);
+    this.fishing.sea = {
+      atSea: () => this.mode === 'sail',
+      nearIsland: (x, z) => !!islandAt(x, z),
+      hotspot: (x, z) => this.seaLife.hotspotAt(x, z),
+    };
 
     new Input(this.renderer.domElement, {
-      down: () => this.mode === 'play' && this.fishing.pointerDown(),
+      down: () => this.mode !== 'build' && this.fishing.pointerDown(),
       up: () => this.fishing.pointerUp(),
       tap: (x, y) => this.onTap(x, y),
       pan: (dx, dy) => this.mode === 'build' && this.rig.pan(dx, dy),
@@ -258,10 +306,15 @@ export class Game {
 
   private setMode(m: Mode, snap = false) {
     if (m === this.mode && !snap) return;
+    if (this.mode === 'sail' && m !== 'sail') {
+      this.hud.toast('You are out at sea — use Autopilot or Dock to head home.');
+      return;
+    }
     if (this.fishing.busy && m !== 'play') {
       this.hud.toast('Finish reeling first!');
       return;
     }
+    if (m === 'sail') return this.setSail();
     this.mode = m;
     this.hud.setMode(m);
     this.hud.closeSheet();
@@ -289,8 +342,10 @@ export class Game {
   // ------------------------------------------------------------------ taps
   private onTap(x: number, y: number) {
     if (this.mode === 'build') return this.onBuildTap(x, y);
+    if (this.mode === 'sail') return this.onSeaTap(x, y);
     if (!['idle', 'waiting', 'nibble'].includes(this.fishing.phase)) return;
-    const hit = this.rig.pickObjects(x, y, [...this.base.pickables, this.base.group]);
+    const hit = this.rig.pickObjects(x, y, [...this.base.pickables, this.base.group, this.voyage.group]);
+    for (let o: THREE.Object3D | null = hit?.object ?? null; o; o = o.parent) if (o === this.voyage.group) return this.hud.openSheet('boathouse');
     const s = hit && this.base.structFromObject(hit.object);
     if (s) return this.interact(s);
     if (hit && this.base.zoneAt(hit.point.x, hit.point.z) && Math.abs(hit.point.y - this.base.heightAt(hit.point.x, hit.point.z)) < 0.6) return this.walkTo(hit.point);
@@ -366,7 +421,7 @@ export class Game {
       case 'shrine':
         return this.hud.toast('The shrine stirs the deep. Dragons want a Lv 7+ rod and lure, in deep water far offshore.');
       case 'boathouse':
-        return this.hud.openSheet('shop');
+        return this.hud.openSheet('boathouse');
       case 'sprinkler':
         return this.hud.toast(`Sprinkler waters ${this.store.bedsNear(s).length} planted bed(s) nearby.`);
       case 'collector':
@@ -430,6 +485,11 @@ export class Game {
       case 'camRotate':
         this.rig.rotate90();
         return;
+      case 'anchor': return this.toggleAnchor();
+      case 'autopilot': return this.toggleAutopilot();
+      case 'ashore': return this.goAshore();
+      case 'board': return this.board();
+      case 'dock': return this.dock();
       case 'sell':
         r = s.sellAll();
         if (r.ok) {
@@ -447,6 +507,11 @@ export class Game {
       case 'buyBoat': r = s.buyBoat(); if (r.ok) this.hud.toast('A new boat joins your fleet!', 'good'); break;
       case 'boatUp': r = s.upgradeBoat(arg!); break;
       case 'boatPaint': r = s.repaintBoat(arg!); break;
+      case 'shipUp':
+        r = s.upgradeShip(arg as 'hull' | 'engine' | 'sonar' | 'hold');
+        if (r.ok) this.hud.toast(`${r.msg} fitted!`, 'good');
+        break;
+      case 'shipStyle': r = s.setStyle(arg!); break;
       case 'expandDock':
         r = s.addDockTile(i, j);
         if (r.ok) {
@@ -524,10 +589,484 @@ export class Game {
 
   private persist() {
     this.store.data.seen = Date.now();
-    this.store.data.player = { x: this.player.position.x, z: this.player.position.z };
+    // out at sea, the save keeps you on the base: a reload always starts you at home
+    const at = this.mode === 'sail' ? this.homeSpot : this.player.position;
+    this.store.data.player = { x: at.x, z: at.z };
     this.save.save(this.store.data);
     this.dirty = false;
     this.saveTimer = 0;
+  }
+
+  // ------------------------------------------------------------------ the open sea
+  /** Tie the ship up alongside the base, off the boathouse (hidden until there is one). */
+  private moorShip() {
+    const hb = this.store.data.structs.find((x) => x.type === 'boathouse');
+    this.voyage.group.visible = !!hb;
+    if (!hb) return;
+    const { L, W } = this.voyage.layout;
+    const c = this.base.centerOf(hb);
+    const ang0 = Math.hypot(c.x, c.z) > 1 ? Math.atan2(c.x, c.z) : 0;
+    const R = this.base.extent + W / 2 + 2.5;
+    const free = (x: number, z: number) => groundHeight(x, z) < -1.4;
+    for (let k = 0; k < 24; k++) {
+      const a = ang0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.22;
+      const x = Math.sin(a) * R, z = Math.cos(a) * R;
+      const h = a + Math.PI / 2; // lying alongside the base, not poking into it
+      const fx = Math.sin(h) * L * 0.5, fz = Math.cos(h) * L * 0.5;
+      if (free(x, z) && free(x + fx, z + fz) && free(x - fx, z - fz) || k === 23) {
+        this.voyage.moor(new THREE.Vector3(x, 0, z), h);
+        return;
+      }
+    }
+  }
+
+  /** Put the player on the ship's deck at a deck point, facing `yaw` (ship-local). */
+  private aboard(x: number, z: number, yaw = Math.PI / 2) {
+    this.voyage.deck.add(this.player.group);
+    this.player.stop();
+    this.player.fishing = false;
+    this.player.position.set(x, DECK, z);
+    this.player.group.rotation.set(0, yaw, 0);
+    this.player.face(yaw, true);
+  }
+
+  /** Step off the ship onto solid ground (an island, or home). */
+  private offDeck(p: THREE.Vector3) {
+    const yaw = this.player.worldYaw();
+    this.scene.add(this.player.group);
+    this.player.stop();
+    this.player.position.copy(p);
+    this.player.group.rotation.set(0, yaw, 0);
+    this.player.face(yaw, true);
+  }
+
+  private get onShip() {
+    return this.player.group.parent === this.voyage.deck;
+  }
+
+  /** Climb aboard your ship and head out. */
+  private setSail() {
+    if (!this.store.has('boathouse')) return this.hud.toast('Build a Boathouse first — that is where your ship lives.', 'bad');
+    this.fishing.reelIn();
+    this.player.stop();
+    this.hud.closeSheet();
+    this.hud.action(null);
+    this.hud.curtain(() => {
+      this.homeSpot.copy(this.player.position);
+      this.moorShip();
+      this.voyage.sail();
+      const h = this.voyage.layout.helm;
+      this.aboard(h.x, h.z);
+      this.mode = 'sail';
+      this.hud.setMode('sail');
+      this.fishing.enabled = true;
+      this.base.setBuildMode(false);
+      this.fishing.school = this.seaSchool;
+      this.seaSchool.mesh.visible = true;
+      this.fishing.idleText = () => this.seaIdleText();
+      this.rig.pitch = THREE.MathUtils.degToRad(36);
+      this.rig.frame(this.voyage.pos, 10 + this.voyage.layout.L * 0.5, true);
+      this.rig.goalDist = Math.max(this.rig.goalDist, 26 + this.voyage.layout.L);
+      this.hud.hint(this.seaIdleText());
+      if (!this.store.hasTip(16)) {
+        this.store.setTip(16);
+        setTimeout(() => this.hud.toast('Tap the water to sail · tap the deck to walk · Drop anchor to fish', 'good'), 500);
+      }
+    });
+  }
+
+  /** Back to the boathouse: tie up, and step ashore on the base. */
+  private dock() {
+    if (this.mode !== 'sail') return;
+    if (this.fishing.busy) return this.hud.toast('Finish reeling first!');
+    this.fishing.reelIn();
+    this.hud.curtain(() => {
+      this.seaLife.end();
+      this.fishing.school = this.school;
+      this.seaSchool.mesh.visible = false;
+      this.fishing.idleText = () => 'Tap the water to cast';
+      const hb = this.store.data.structs.find((x) => x.type === 'boathouse');
+      let spot = hb ? this.base.nearestFree(this.base.centerOf(hb)) : null;
+      if (!spot && this.base.walkable(this.homeSpot.x, this.homeSpot.z)) spot = this.homeSpot.clone();
+      this.offDeck(spot ?? new THREE.Vector3(TILE / 2, DECK_Y, TILE));
+      this.player.position.y = this.base.heightAt(this.player.position.x, this.player.position.z);
+      this.moorShip();
+      this.mode = 'play';
+      this.setMode('play', true);
+      this.hud.hint('Tap water to fish · tap debris to hook it');
+      this.hud.toast('Home again! Sell your finds from the Bag.', 'good');
+    });
+  }
+
+  private seaIdleText() {
+    const st = this.voyage.state;
+    if (st === 'ashore') return 'Tap the sand to walk · grab anything that sparkles';
+    if (st === 'anchored') return 'Tap the water to cast · tap the deck to walk';
+    return this.voyage.autopilot ? 'Autopilot: heading home…' : 'Tap the water to sail · Drop anchor to fish';
+  }
+
+  private seaHint() {
+    if (this.fishing.phase === 'idle') this.hud.hint(this.seaIdleText());
+  }
+
+  /** A walkable deck point near `p` (ship-local), or null when the tap missed the deck. */
+  private deckSpot(p: THREE.Vector3) {
+    const v = this.voyage;
+    if (Math.abs(p.z) > hullHalf(v.layout.L, v.layout.W, p.x) + 0.3) return null;
+    if (v.walkable(p.x, p.z)) return p;
+    for (let r = 0.3; r < 2.5; r += 0.3) {
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2;
+        const x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
+        if (v.walkable(x, z)) return new THREE.Vector3(x, DECK, z);
+      }
+    }
+    return null;
+  }
+
+  /** A route across the deck round the cabins, masts and hatches: a breadth-first search over a
+   *  quarter-metre grid of the deck, then pulled taut so the walk doesn't zigzag. */
+  private deckPath(to: THREE.Vector3): THREE.Vector3[] {
+    const v = this.voyage;
+    const from = this.player.position;
+    const end = new THREE.Vector3(to.x, DECK, to.z);
+    const clear = (a: THREE.Vector3, b: THREE.Vector3) => {
+      const n = Math.ceil(a.distanceTo(b) / 0.15);
+      for (let i = 1; i <= n; i++) {
+        const t = i / n;
+        if (!v.walkable(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t)) return false;
+      }
+      return true;
+    };
+    if (clear(from, end)) return [end];
+    const S = 0.25, { L, W } = v.layout;
+    const nx = Math.ceil(L / S) + 1, nz = Math.ceil(W / S) + 1;
+    const cx = (i: number) => -L / 2 + i * S, cz = (j: number) => -W / 2 + j * S;
+    const cell = (x: number, z: number) => [Math.round((x + L / 2) / S), Math.round((z + W / 2) / S)];
+    const [si, sj] = cell(from.x, from.z), [gi, gj] = cell(end.x, end.z);
+    const prev = new Int32Array(nx * nz).fill(-2);
+    const q = [si * nz + sj];
+    prev[q[0]] = -1;
+    let found = false;
+    for (let h = 0; h < q.length; h++) {
+      const c = q[h], i = Math.floor(c / nz), j = c % nz;
+      if (i === gi && j === gj) { found = true; break; }
+      for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const ni = i + a, nj = j + b;
+        if (ni < 0 || nj < 0 || ni >= nx || nj >= nz) continue;
+        const n = ni * nz + nj;
+        if (prev[n] !== -2 || (!v.walkable(cx(ni), cz(nj)) && !(ni === gi && nj === gj))) continue;
+        prev[n] = c;
+        q.push(n);
+      }
+    }
+    if (!found) return [end];
+    const pts: THREE.Vector3[] = [];
+    for (let c = gi * nz + gj; c >= 0; c = prev[c]) pts.unshift(new THREE.Vector3(cx(Math.floor(c / nz)), DECK, cz(c % nz)));
+    pts[pts.length - 1] = end;
+    // string-pull: skip every waypoint you can see past
+    const out: THREE.Vector3[] = [];
+    let at = from.clone();
+    for (let i = 0; i < pts.length; ) {
+      let j = pts.length - 1;
+      while (j > i && !clear(at, pts[j])) j--;
+      out.push(pts[j]);
+      at = pts[j];
+      i = j + 1;
+    }
+    return out;
+  }
+
+  /** Walk the deck to the wheel and face the bow. */
+  private takeHelm() {
+    const h = this.voyage.layout.helm;
+    if (Math.hypot(this.player.position.x - h.x, this.player.position.z - h.z) < 0.3) return this.player.face(Math.PI / 2);
+    this.player.walk(this.deckPath(new THREE.Vector3(h.x, DECK, h.z)), () => this.player.face(Math.PI / 2));
+  }
+
+  private onSeaTap(x: number, y: number) {
+    if (!['idle', 'waiting', 'nibble'].includes(this.fishing.phase)) return;
+    const v = this.voyage;
+    const hit = this.rig.pickObjects(x, y, [...this.islands.pickables, v.group]);
+    const item = hit ? this.islands.itemFromObject(hit.object) : undefined;
+    const isl = hit ? this.islands.islandFromObject(hit.object) : undefined;
+    let onBoat = false;
+    for (let o: THREE.Object3D | null = hit?.object ?? null; o; o = o.parent) if (o === v.group) onBoat = true;
+    const water = this.rig.pick(x, y, 0);
+
+    if (v.state === 'ashore') {
+      if (item) return this.walkIsland(item.pos, () => this.pickUp(item));
+      if (onBoat) return this.board();
+      if (hit && isl && isLand(hit.point.x, hit.point.z, 0.15)) return this.walkIsland(hit.point);
+      if (!water) return;
+      if (v.onDeck(water.x, water.z)) return this.board();
+      return this.castAt(water);
+    }
+    // on the ship: a tap on the deck walks there
+    const deckHit = this.rig.pick(x, y, v.deckY);
+    const spot = deckHit && this.deckSpot(v.toLocal(deckHit));
+    if (spot) {
+      if (this.fishing.phase !== 'idle') this.fishing.reelIn();
+      this.player.walk(this.deckPath(spot));
+      return;
+    }
+    if (v.state === 'anchored') {
+      if (isl && !item && hit && hit.point.y > 0.1) return this.hud.hint('Raise anchor to sail over there', 'info');
+      if (water) this.castAt(water);
+      return;
+    }
+    // at the helm: tap somewhere to sail there
+    if (this.fishing.phase !== 'idle') this.fishing.reelIn();
+    if (isl && hit) this.sailToIsland(isl.name, hit.point);
+    else if (water) {
+      v.setCourse(water);
+      this.ripples.spawn(water.x, water.z, 1.8, 1, 0.8);
+      this.seaHint();
+    } else return;
+    this.takeHelm();
+  }
+
+  /** Steer for the beach nearest the tapped spot: the last stretch of water deep enough to float in. */
+  private sailToIsland(name: string, point: THREE.Vector3) {
+    const v = this.voyage;
+    const p = point.clone().setY(0);
+    const dx = v.pos.x - p.x, dz = v.pos.z - p.z, d = Math.hypot(dx, dz) || 1;
+    for (let i = 0; i < 80 && groundHeight(p.x, p.z) > -1.6; i++) (p.x += (dx / d) * 0.75), (p.z += (dz / d) * 0.75);
+    v.setCourse(p);
+    this.hud.hint(`Sailing for ${name}…`, 'info');
+  }
+
+  private onCourseDone() {
+    if (this.voyage.nearLand()) this.hud.hint('Beached! Go ashore to explore the island.', 'good');
+    else this.seaHint();
+  }
+
+  /** Cast at a water point: from the deck, walk to the nearest rail on that side first. */
+  private castAt(w: THREE.Vector3) {
+    if (this.fishing.phase !== 'idle') return this.hud.hint('Reel in first to cast somewhere else', 'info');
+    const cast = () => {
+      const p = this.player.worldPos();
+      this.player.faceWorld(Math.atan2(w.x - p.x, w.z - p.z), true);
+      this.fishing.tap(w);
+    };
+    if (!this.onShip) {
+      this.player.stop();
+      return cast();
+    }
+    const v = this.voyage;
+    let best: THREE.Vector3 | null = null, bd = Infinity;
+    for (const r of v.layout.rails) {
+      const at = v.toWorld(new THREE.Vector3(r.x, DECK, r.z));
+      const out = v.toWorld(new THREE.Vector3(r.x + r.nx, DECK, r.z + r.nz)).sub(at);
+      const to = new THREE.Vector3(w.x - at.x, 0, w.z - at.z);
+      if (out.x * to.x + out.z * to.z <= 0 || to.length() < 3.2) continue;
+      const d = to.length() + this.player.position.distanceTo(new THREE.Vector3(r.x, DECK, r.z)) * 0.5;
+      if (d < bd) (bd = d), (best = new THREE.Vector3(r.x, DECK, r.z));
+    }
+    if (!best) return this.hud.hint('Cast further from the ship', 'info');
+    if (best.distanceTo(this.player.position) < 0.3) return cast();
+    this.player.walk(this.deckPath(best), cast);
+  }
+
+  private toggleAnchor() {
+    const v = this.voyage;
+    if (this.fishing.busy) return this.hud.toast('Finish reeling first!');
+    if (v.state === 'anchored') {
+      this.fishing.reelIn();
+      v.state = 'helm';
+      this.takeHelm();
+    } else if (v.state === 'helm') v.dropAnchor();
+    haptic.impact('medium');
+    this.seaHint();
+  }
+
+  private toggleAutopilot() {
+    const v = this.voyage;
+    if (v.autopilot) {
+      v.autopilot = false;
+      return this.seaHint();
+    }
+    if (this.fishing.busy) return this.hud.toast('Finish reeling first!');
+    this.fishing.reelIn();
+    const go = () => {
+      v.state = 'helm';
+      v.target = null;
+      v.autopilot = true;
+      this.takeHelm();
+      this.hud.toast(`Autopilot engaged · ${Math.round(v.distHome)} m to home`, 'good');
+      this.seaHint();
+    };
+    if (v.state === 'ashore') this.board(go);
+    else go();
+  }
+
+  private goAshore() {
+    const v = this.voyage;
+    const land = v.nearLand();
+    if (!land) return this.hud.toast('Get closer to a beach first.', 'bad');
+    if (this.fishing.busy) return this.hud.toast('Finish reeling first!');
+    this.fishing.reelIn();
+    v.state = 'ashore';
+    v.speed = 0;
+    v.target = null;
+    v.autopilot = false;
+    v.landing = land.clone();
+    land.y = this.islands.groundAt(land.x, land.z) ?? land.y;
+    this.offDeck(land);
+    this.particles.splash(land.x, land.z, 10, 0.6);
+    const isl = islandAt(land.x, land.z);
+    this.hud.toast(isl ? `Ashore on ${isl.name}` : 'Ashore!', 'good');
+    haptic.impact('light');
+    this.seaHint();
+  }
+
+  /** Walk back down the beach and climb aboard at the nearest rail. */
+  private board(then?: () => void) {
+    const v = this.voyage;
+    if (v.state !== 'ashore') return then?.();
+    if (this.fishing.busy) return this.hud.toast('Finish reeling first!');
+    this.fishing.reelIn();
+    const l = v.landing ?? v.pos.clone();
+    this.player.walk([l.clone()], () => {
+      const local = v.toLocal(this.player.worldPos());
+      let best = v.layout.rails[0], bd = Infinity;
+      for (const r of v.layout.rails) {
+        const d = Math.hypot(r.x - local.x, r.z - local.z);
+        if (d < bd) (bd = d), (best = r);
+      }
+      this.aboard(best.x, best.z, Math.atan2(-best.nx, -best.nz));
+      v.state = 'helm';
+      this.particles.splash(l.x, l.z, 8, 0.5);
+      this.seaHint();
+      then?.();
+    });
+  }
+
+  private walkIsland(p: THREE.Vector3, then?: () => void) {
+    if (this.fishing.phase !== 'idle') this.fishing.reelIn();
+    this.player.walk([new THREE.Vector3(p.x, 0, p.z)], then);
+  }
+
+  private pickUp(it: IslandItem) {
+    if (this.onShip || this.player.position.distanceTo(it.pos) > 2.2) return this.hud.hint('Can’t reach that from here', 'bad');
+    const r = this.store.collectFind(it.isl.key, it.idx, it.find.id);
+    this.islands.remove(it);
+    if (!r) return;
+    this.hud.floatAt({ x: it.pos.x, y: it.pos.y + 1.4, z: it.pos.z }, r.text, 'loot');
+    haptic.impact(r.treasure ? 'medium' : 'light');
+    if (r.pearl) this.hud.toast('A pearl! Rare gear is bought with these.', 'good');
+    else if (it.find.id === 'bottle') {
+      const sg = this.seaLife.spawnNear(this.voyage.pos);
+      setTimeout(() => this.hud.toast(sg ? 'The note in the bottle tells of a sighting nearby — check your map!' : 'The note in the bottle is too faded to read.', 'info'), 900);
+    } else if (r.treasure) this.hud.toast(`Found ${it.find.name}! Sell it from your Bag back home.`, 'good');
+  }
+
+  private onSighting(sg: Sighting) {
+    const s = sg.species;
+    const known = !!this.store.data.journal[s.id];
+    this.hud.toast(known ? `A ${s.name} surfaced nearby — fish close to it!` : 'Something enormous surfaced nearby — follow the marker!', 'info');
+    haptic.notify('warning');
+    const d = this.store.data;
+    const need = [(s.minRod ?? 0) > d.rod ? `Rod Lv ${s.minRod}` : '', (s.minLure ?? 0) > d.bait ? `Lure Lv ${s.minLure}` : ''].filter(Boolean);
+    if (need.length) setTimeout(() => this.hud.toast(`…but you'll need ${need.join(' & ')} to hold it.`, 'bad'), 2600);
+  }
+
+  /** Per frame while sailing: the ship, the player on deck or ashore, the camera, map and markers. */
+  private updateSea(dt: number) {
+    const v = this.voyage;
+    // keys steer the ship at the helm, or walk the player (on an anchored deck, or ashore)
+    const k = this.keys;
+    let fx = 0, fz = 0;
+    if (k.has('w') || k.has('arrowup')) fz -= 1;
+    if (k.has('s') || k.has('arrowdown')) fz += 1;
+    if (k.has('a') || k.has('arrowleft')) fx -= 1;
+    if (k.has('d') || k.has('arrowright')) fx += 1;
+    const cy = Math.cos(this.rig.yaw), sy = Math.sin(this.rig.yaw);
+    const wx = fx * cy + fz * sy, wz = -fx * sy + fz * cy;
+    const moving = !!(fx || fz) && !this.fishing.busy;
+    if (moving && this.fishing.phase !== 'idle') this.fishing.reelIn();
+    const steering = v.state === 'helm' && moving;
+    v.steer.set(steering ? wx : 0, steering ? wz : 0);
+    if (steering && !v.autopilot) this.takeHelm();
+    if (v.state === 'anchored' && moving) {
+      // into deck space: x along the keel, z across it
+      const hx = Math.sin(v.heading), hz = Math.cos(v.heading);
+      this.player.input.set(wx * hx + wz * hz, -wx * hz + wz * hx);
+    } else this.player.input.set(v.state === 'ashore' && moving ? wx : 0, v.state === 'ashore' && moving ? wz : 0);
+
+    v.update(dt);
+    if (this.onShip) this.player.update(dt, v.walkable, () => DECK);
+    else {
+      this.player.update(dt, (x, z) => isLand(x, z, 0.12), (x, z) => Math.max(0.05, this.islands.groundAt(x, z) ?? islandGround(x, z)));
+      const p = this.player.position;
+      for (const it of this.islands.items) if (Math.hypot(it.pos.x - p.x, it.pos.z - p.z) < 1.0) this.pickUp(it);
+    }
+    const p = this.player.worldPos();
+    this.rig.goal.set(p.x, p.y * 0.5, p.z);
+
+    this.seaLife.sonar = this.store.data.ship.sonar;
+    this.seaLife.update(dt, v.pos);
+    this.seaSchool.update(dt);
+
+    // chart islands as they come into view
+    for (const isl of this.islands.nearest) {
+      if (Math.hypot(isl.x - p.x, isl.z - p.z) < reach(isl) + 30 && this.store.chart(isl.key)) {
+        this.hud.toast(`Land ho! ${isl.name} — tap it to sail over and go ashore.`, 'good');
+      }
+    }
+    this.wallT -= dt;
+    if (Math.hypot(v.pos.x, v.pos.z) > SEA_BOUND - 40 && this.wallT <= 0) {
+      this.wallT = 8;
+      this.hud.toast('The sea turns wild out here — no further.', 'bad');
+    }
+
+    // HUD: controls a few times a second, the map and markers every frame
+    this.seaT -= dt;
+    if (this.seaT <= 0) {
+      this.seaT = 0.25;
+      this.canAshore = v.state !== 'ashore' && v.speed < 1.5 && !!v.nearLand();
+    }
+    const off = Math.hypot(v.pos.x, v.pos.z);
+    this.hud.sea({
+      state: v.state,
+      autopilot: v.autopilot,
+      canAshore: this.canAshore,
+      canDock: v.state !== 'ashore' && (v.distHome < 25 + v.layout.L || off < this.base.extent + 18 + v.layout.L),
+      busy: this.fishing.busy,
+      zone: seaZone(off),
+      dist: v.distHome,
+    });
+    const charted = new Set(this.store.data.sea.charted);
+    const range = sonarRange(this.store.data.ship.sonar);
+    this.hud.drawMap({
+      yaw: this.rig.yaw,
+      me: { x: v.pos.x, z: v.pos.z, heading: v.heading },
+      home: { x: v.home.x, z: v.home.z },
+      range,
+      bound: SEA_BOUND,
+      islands: ISLANDS.filter((i) => charted.has(i.key) || Math.hypot(i.x - v.pos.x, i.z - v.pos.z) < range * 0.7).map((i) => ({ x: i.x, z: i.z, r: i.r, charted: charted.has(i.key) })),
+      sightings: this.seaLife.list.filter((x) => !x.fade).map((x) => ({ x: x.at.x, z: x.at.z, color: '#e0455f' })),
+      autopilot: v.autopilot,
+    });
+    const pins: Pin[] = [];
+    const pin = (id: string, x: number, y: number, z: number, html: string, cls: string) => {
+      const cam = this.rig.camera;
+      const q = new THREE.Vector3(x, y, z);
+      const behind = q.clone().applyMatrix4(cam.matrixWorldInverse).z > 0;
+      q.project(cam);
+      let nx = q.x, ny = q.y;
+      if (behind) (nx = -nx * 50), (ny = -ny * 50);
+      const onScreen = !behind && Math.abs(nx) < 0.9 && Math.abs(ny) < 0.8;
+      pins.push({ id, x: (nx * 0.5 + 0.5) * this.app.clientWidth, y: (-ny * 0.5 + 0.5) * this.app.clientHeight, onScreen, html, cls });
+    };
+    if (v.distHome > 40) pin('home', v.home.x, 3, v.home.z, `<i class="ic">${icon.home}</i>Home · ${Math.round(v.distHome)} m`, 'home');
+    for (const sg of this.seaLife.list) {
+      if (sg.fade) continue;
+      const known = !!this.store.data.journal[sg.species.id];
+      const d = Math.hypot(sg.at.x - p.x, sg.at.z - p.z);
+      pin(`sg-${sg.species.id}`, sg.at.x, 5, sg.at.z, `${known ? sg.species.name : '???'} · ${Math.round(d)} m`, 'legend');
+    }
+    this.hud.pins(pins);
   }
 
   // ------------------------------------------------------------------ frame
@@ -563,9 +1102,12 @@ export class Game {
     this.saveTimer += dt;
     if ((this.dirty && this.saveTimer > 3) || this.saveTimer > 20) this.persist();
 
-    if (this.mode === 'play') this.readKeys();
-    this.player.update(dt, this.base.walkable, this.base.heightAt);
-    if (this.mode === 'play') this.rig.goal.set(this.player.position.x, this.player.position.y - DECK_Y * 0.3, this.player.position.z);
+    if (this.mode === 'sail') this.updateSea(dt);
+    else {
+      if (this.mode === 'play') this.readKeys();
+      this.player.update(dt, this.base.walkable, this.base.heightAt);
+      if (this.mode === 'play') this.rig.goal.set(this.player.position.x, this.player.position.y - DECK_Y * 0.3, this.player.position.z);
+    }
     this.rig.update(dt);
 
     const span = Math.max(20, this.rig.dist * 0.8);
@@ -578,14 +1120,16 @@ export class Game {
     this.sun.target.position.copy(this.rig.target);
     this.sun.position.copy(this.rig.target).addScaledVector(SUN_DIR, 80);
     const fog = this.scene.fog as THREE.Fog;
-    fog.near = this.rig.dist * 1.4;
-    fog.far = this.rig.dist * 4.2;
+    // the open sea gets a longer view, so islands loom out of the haze before you reach them
+    fog.near = this.rig.dist * (this.mode === 'sail' ? 1.8 : 1.4);
+    fog.far = this.rig.dist * (this.mode === 'sail' ? 5.5 : 4.2);
 
     this.sheetT += dt;
     // sheets with a live progress bar (smelting, curing, boat trips) need a periodic redraw
-    const ticking = this.hud.sheetOpen === 'smelter' || this.hud.sheetOpen === 'smoke' || this.hud.sheetOpen === 'shop';
+    const ticking = this.hud.sheetOpen === 'smelter' || this.hud.sheetOpen === 'smoke' || this.hud.sheetOpen === 'shop' || this.hud.sheetOpen === 'boathouse';
     if (this.sheetT > 0.5 && ticking) (this.sheetT = 0), this.hud.refresh();
-    this.water.update(t);
+    this.islands.update(dt, this.rig.target);
+    this.water.update(t, this.rig.target, this.islands.nearest);
     this.school.update(dt);
     this.fishing.update(dt);
     this.debris.update(dt, t);

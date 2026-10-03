@@ -48,11 +48,26 @@ building to upgrade, recolor, or rotate it. The **wooden dock** works the same w
 smokehouse or most other buildings on it (only the stilt house stays on the platform). Drag to
 pan, and pinch or scroll to zoom.
 
+**Controls (Sail mode):** build a Boathouse and your own ship appears moored beside it — tap it to
+upgrade and dress it up, or tap **Sail** to head out. Ships grow through five hulls (6.5 m Sloop →
+Fishing Cutter → Schooner → Expedition Trawler → 15 m Leviathan Galleon), take engine, sonar and
+cargo-hold upgrades, and can be customised with hull paint, trim, sail designs, flags and
+figureheads — the best of which are only unlocked by catching ocean legends and dragons. Tap the
+water to steer there (it sails around islands on its own) or hold WASD; tap the deck to walk around
+the ship. **Drop anchor** and tap the water to walk to the rail and cast. Run up on an island's beach
+and **Go ashore** to walk it and pick up whatever sparkles: driftwood, rope and wreckage go straight
+into your stores, while shells, sea glass, coral, amber, buried treasure and golden idols wait in your
+Bag to be sold. Far out, ocean legends surface as sightings (marked on screen and on the minimap) —
+fish close to one for a real shot at it. **Autopilot home** always brings you back to the boathouse,
+and the home marker and minimap point the way if you get lost.
+
 **Progression at a glance:** 40 species in seven groups, each gated by depth, distance offshore,
 reef cover, rod tier and lure tier — the Journal spells out what every undiscovered one needs.
 Rods (8), reels (6), lures (8) and hooks (5) are stocked by the Tackle Shop, whose level decides
 which tiers it carries. Dragons need a Dragon Shrine, a Lv 7–8 rod and lure, and deep water a
-long way from the base.
+long way from the base. Eight **ocean legends** (Sunfire Koi, Siren Ray, Ghost Marlin, Narwhal,
+White Whale, Kraken, Island Turtle and the World Serpent) live only out on the open ocean, each
+further from home than the last.
 
 ## Test inside Telegram
 1. Create a bot with @BotFather, then run `/newapp` (or set the menu button URL).

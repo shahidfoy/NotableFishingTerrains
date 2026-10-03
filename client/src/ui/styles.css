@@ -219,3 +219,31 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .hint { border-radius: 20px; text-align: center; font-size: 15px; }
 }
 @media (max-width: 380px) { .modes { width: calc(100% - 16px); } .modes button { min-width: 0; flex: 1 1 0; padding: 4px 2px; } }
+
+/* ---------- the open sea: sea controls, minimap, screen pins, scene fade */
+.hud.sail .modes .landonly { display: none; }
+.modes button.sailmode .ic { width: 28px; height: 28px; }
+.seabar { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; max-width: calc(100% - 16px); pointer-events: none; }
+.seabar > * { pointer-events: auto; }
+.seabtn { display: inline-flex; align-items: center; gap: 5px; border: 2.5px solid var(--ink); border-radius: 999px; background: var(--cream); padding: 6px 12px 6px 8px; font-weight: 600; font-size: 14px; box-shadow: var(--shadow); white-space: nowrap; }
+.seabtn .ic { width: 22px; height: 22px; }
+.seabtn:active { transform: translateY(2px); box-shadow: none; }
+.seabtn.auto { background: #d8f1d0; }
+.seabtn.auto.on { background: var(--gold); animation: pulse 1.4s ease-in-out infinite; }
+.seamap { position: absolute; left: 10px; top: calc(var(--safe-top) + var(--topbar-h, 54px) + 14px); display: grid; justify-items: center; gap: 4px; pointer-events: none; }
+.seamap canvas { width: 112px; height: 112px; border-radius: 50%; box-shadow: var(--shadow); }
+.seaname { background: var(--cream); border: 2.5px solid var(--ink); border-radius: 12px; padding: 2px 9px; display: grid; justify-items: center; line-height: 1.1; box-shadow: var(--shadow); }
+.seaname b { font-size: 13px; font-weight: 700; }
+.seaname small { font-size: 11px; color: var(--ink-soft); white-space: nowrap; }
+.hud .pins { pointer-events: none; position: absolute; inset: 0; overflow: hidden; }
+.pin { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 4px; background: var(--cream); border: 2.5px solid var(--ink); border-radius: 999px; padding: 2px 9px 2px 5px; font-size: 12.5px; font-weight: 600; white-space: nowrap; box-shadow: var(--shadow); }
+.pin span { display: inline-flex; align-items: center; gap: 3px; }
+.pin .ic { width: 18px; height: 18px; }
+.pin.home { background: #ffe0d6; }
+.pin.legend { background: #3a3024; color: var(--cream); border-color: #e0455f; animation: pulse 1.2s ease-in-out infinite; }
+.pin .arrow { display: none; position: absolute; left: 50%; top: 50%; width: 0; height: 0; margin: -7px 0 0 -6px; border-left: 12px solid var(--ink); border-top: 7px solid transparent; border-bottom: 7px solid transparent; transform-origin: 6px 7px; }
+.pin.edge .arrow { display: block; }
+.curtain { position: absolute; inset: 0; background: #bfe8e4; z-index: 30; opacity: 0; pointer-events: none; transition: opacity 0.3s; }
+.curtain.in { opacity: 1; }
+.curtain.out { opacity: 0; }
+@media (max-width: 420px) { .seabtn { font-size: 13px; padding: 5px 10px 5px 6px; } .seamap canvas { width: 96px; height: 96px; } }

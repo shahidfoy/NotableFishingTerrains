@@ -3,7 +3,7 @@
 
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary' | 'mythic';
 /** What is actually on the hook — drives journal grouping and the catch card. */
-export type FishKind = 'fish' | 'shell' | 'ceph' | 'shark' | 'ray' | 'odd' | 'dragon';
+export type FishKind = 'fish' | 'shell' | 'ceph' | 'shark' | 'ray' | 'odd' | 'dragon' | 'myth';
 
 export interface Species {
   id: string;
@@ -26,6 +26,10 @@ export interface Species {
   minLure?: number;
   /** Needs a Dragon Shrine on your base before it surfaces at all. */
   shrine?: boolean;
+  /** Only bites out on the open ocean, fished from your own boat (or an island beach). */
+  sea?: boolean;
+  /** Only found in the lagoons around the islands out at sea. */
+  island?: boolean;
   pearls?: number; // rare currency dropped on landing
   scales?: number; // dragon scales dropped on landing
 }
@@ -90,6 +94,17 @@ const SPECIES_BASE: Species[] = [
   { id: 'stormdragon', name: 'Storm Serpent', rarity: 'mythic', kind: 'dragon', price: 28000, size: [600, 1200], weight: 0.03, minDepth: 5, fight: 5.2, color: '#6f8fd0', minRod: 7, minLure: 7, shrine: true, minOff: 26, pearls: 6, scales: 2 },
   { id: 'abyssdragon', name: 'Abyssal Leviathan', rarity: 'mythic', kind: 'dragon', price: 52000, size: [900, 1800], weight: 0.014, minDepth: 5.8, fight: 6.0, color: '#4a4372', minRod: 8, minLure: 8, shrine: true, minOff: 30, pearls: 10, scales: 4 },
   { id: 'tidedragon', name: 'Tide Emperor', rarity: 'mythic', kind: 'dragon', price: 95000, size: [1200, 2400], weight: 0.006, minDepth: 6, fight: 6.8, color: '#f2d27a', minRod: 8, minLure: 8, shrine: true, minOff: 34, pearls: 18, scales: 8 },
+
+  // ---- ocean legends: only out on the open sea, from your own boat. Each one can surface as a
+  // sighting (see world/SeaLife.ts); fishing near it makes that creature far likelier to bite.
+  { id: 'sunkoi', name: 'Sunfire Koi', rarity: 'legendary', kind: 'myth', price: 1800, size: [50, 90], weight: 0.35, minDepth: 0.8, fight: 2.2, color: '#ff7a2a', minRod: 3, minLure: 3, sea: true, island: true, pearls: 1 },
+  { id: 'sirenray', name: 'Siren Ray', rarity: 'legendary', kind: 'myth', price: 2600, size: [250, 480], weight: 0.28, minDepth: 4, fight: 2.8, color: '#3fb6c9', minRod: 4, minLure: 4, sea: true, minOff: 150, pearls: 1 },
+  { id: 'ghostmarlin', name: 'Ghost Marlin', rarity: 'legendary', kind: 'myth', price: 3800, size: [220, 420], weight: 0.24, minDepth: 4.5, fight: 3.3, color: '#bfe6f2', minRod: 5, minLure: 4, sea: true, minOff: 220, pearls: 1 },
+  { id: 'narwhal', name: 'Narwhal', rarity: 'legendary', kind: 'myth', price: 5200, size: [400, 550], weight: 0.18, minDepth: 5, fight: 3.7, color: '#8a9aa6', minRod: 5, minLure: 5, sea: true, minOff: 320, pearls: 2 },
+  { id: 'whitewhale', name: 'White Whale', rarity: 'legendary', kind: 'myth', price: 8000, size: [1400, 2000], weight: 0.12, minDepth: 5.5, fight: 4.3, color: '#eef0ea', minRod: 6, minLure: 5, sea: true, minOff: 450, pearls: 3 },
+  { id: 'seakraken', name: 'Kraken', rarity: 'mythic', kind: 'myth', price: 22000, size: [900, 1600], weight: 0.035, minDepth: 5.6, fight: 5.0, color: '#9a2f45', minRod: 6, minLure: 6, sea: true, minOff: 550, pearls: 5, scales: 1 },
+  { id: 'islandturtle', name: 'Island Turtle', rarity: 'mythic', kind: 'myth', price: 30000, size: [1500, 3000], weight: 0.025, minDepth: 5, fight: 5.4, color: '#5f8a5a', minRod: 7, minLure: 6, sea: true, minOff: 400, pearls: 6, scales: 2 },
+  { id: 'worldserpent', name: 'World Serpent', rarity: 'mythic', kind: 'myth', price: 70000, size: [2500, 5000], weight: 0.012, minDepth: 5.8, fight: 6.2, color: '#2f6b5a', minRod: 8, minLure: 7, sea: true, minOff: 750, pearls: 12, scales: 5 },
 ];
 
 export const SPECIES: Species[] = SPECIES_BASE.map((s) => ({ ...s, price: Math.round(s.price * FISH_REWARD) }));
@@ -107,8 +122,8 @@ export const RARITY_COLOR: Record<Rarity, string> = {
 /** How much each point of luck multiplies the spawn weight, per rarity. */
 export const RARITY_LUCK: Record<Rarity, number> = { common: 0, uncommon: 0.25, rare: 0.45, epic: 0.7, legendary: 1, mythic: 1.3 };
 
-export const KIND_NAME: Record<FishKind, string> = { fish: 'Fish', shell: 'Shellfish', ceph: 'Cephalopods', shark: 'Sharks', ray: 'Rays', odd: 'Oddities', dragon: 'Dragons' };
-export const KIND_ORDER: FishKind[] = ['fish', 'shell', 'ceph', 'shark', 'ray', 'odd', 'dragon'];
+export const KIND_NAME: Record<FishKind, string> = { fish: 'Fish', shell: 'Shellfish', ceph: 'Cephalopods', shark: 'Sharks', ray: 'Rays', odd: 'Oddities', dragon: 'Dragons', myth: 'Ocean Legends' };
+export const KIND_ORDER: FishKind[] = ['fish', 'shell', 'ceph', 'shark', 'ray', 'odd', 'dragon', 'myth'];
 
 // Raw materials come from debris and boat trips; rope is crafted at a Workbench, metal is smelted,
 // and pearls + dragon scales only drop off rare catches — no pile of coins will buy them.
@@ -287,3 +302,52 @@ export function boatLootPool(level: number): [Mat, number][] {
   if (level >= 6) pool.push(['metal', 1.6]);
   return pool;
 }
+
+// ---------- the open ocean (Sail mode: your ship (data/ships.ts), the islands and the ocean legends)
+/** How far from home the ocean goes before the storm wall turns you back. */
+export const SEA_BOUND = 950;
+/** Named bands of ocean by distance from home, shown while sailing. */
+export const SEA_ZONES: { name: string; from: number }[] = [
+  { name: 'Home Waters', from: 0 },
+  { name: 'Open Sea', from: 150 },
+  { name: 'Deep Blue', from: 320 },
+  { name: 'Far Ocean', from: 550 },
+  { name: 'The Abyss', from: 780 },
+];
+export const seaZone = (dist: number) => [...SEA_ZONES].reverse().find((z) => dist >= z.from)!.name;
+
+/**
+ * Things lying on island beaches. Materials go straight into your stores; treasures sit in your
+ * Bag until you sell them (coins still only come from selling). `minOff` keeps the valuable ones
+ * on the far islands, and wreck / ruins / palm islands lean toward their own kind of loot.
+ */
+export type IslandKind = 'palm' | 'rock' | 'wreck' | 'ruins';
+export interface FindDef {
+  id: string;
+  name: string;
+  info: string;
+  weight: number;
+  loot?: Partial<Record<Mat, number>>;
+  /** Treasure: sells for this many coins (before the market bonus). */
+  value?: number;
+  minOff?: number;
+  pearlChance?: number;
+  favours?: IslandKind;
+}
+export const FINDS: FindDef[] = [
+  { id: 'coconut', name: 'Coconuts', info: 'Husk for fiber, shell for kindling', weight: 30, loot: { fiber: 3, wood: 1 }, favours: 'palm' },
+  { id: 'driftwood', name: 'Driftwood', info: 'Bleached and bone-dry', weight: 26, loot: { wood: 5 } },
+  { id: 'ropecoil', name: 'Rope coil', info: 'Washed up, still sound', weight: 14, loot: { rope: 3 }, favours: 'wreck' },
+  { id: 'wreckage', name: 'Ship wreckage', info: 'Brass fittings and old nails', weight: 12, loot: { scrap: 5, metal: 1 }, favours: 'wreck' },
+  { id: 'shell', name: 'Spiral shell', info: 'Collectors pay well for these', weight: 22, value: 70 },
+  { id: 'seaglass', name: 'Sea glass', info: 'Frosted by a hundred years of surf', weight: 16, value: 110 },
+  { id: 'coral', name: 'Red coral', info: 'A branch of deep-water coral', weight: 10, value: 220, minOff: 250, favours: 'rock' },
+  { id: 'bottle', name: 'Message in a bottle', info: 'Someone saw something out here…', weight: 5, value: 180 },
+  { id: 'amber', name: 'Amber', info: 'Something tiny is trapped inside', weight: 6, value: 480, minOff: 320, favours: 'ruins' },
+  { id: 'chest', name: 'Buried treasure', info: 'X marked the spot', weight: 3, value: 900, loot: { metal: 2 }, pearlChance: 0.35, minOff: 220, favours: 'wreck' },
+  { id: 'idol', name: 'Golden idol', info: 'Older than anyone can say', weight: 1.6, value: 2400, minOff: 500, favours: 'ruins' },
+  { id: 'clam', name: 'Giant clam', info: 'A pearl the size of a marble', weight: 1.2, loot: { pearl: 1 }, minOff: 420 },
+];
+export const FIND_BY_ID: Record<string, FindDef> = Object.fromEntries(FINDS.map((f) => [f.id, f]));
+/** Island loot comes back this long after you clear a spot. */
+export const FIND_RESPAWN_MS = 25 * 60 * 1000;

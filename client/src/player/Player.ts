@@ -262,12 +262,38 @@ export class Player {
     return this.tip.getWorldPosition(out);
   }
 
+  /** Facing as a world direction (the player may be standing on a ship's deck). */
   facingDir(out = new THREE.Vector3()) {
-    return out.set(Math.sin(this.facing), 0, Math.cos(this.facing));
+    const yaw = this.worldYaw();
+    return out.set(Math.sin(yaw), 0, Math.cos(yaw));
+  }
+
+  /** Where the player is in the world. `position` is relative to whatever they stand on: the
+   *  scene, or a ship's deck when they are aboard. */
+  worldPos(out = new THREE.Vector3()) {
+    this.group.updateMatrixWorld(true);
+    return this.group.getWorldPosition(out);
+  }
+  /** Facing as a world yaw (0 = +z). */
+  worldYaw() {
+    const p = this.group.parent;
+    if (!p) return this.facing;
+    const e = new THREE.Euler().setFromQuaternion(p.getWorldQuaternion(new THREE.Quaternion()), 'YXZ');
+    return this.facing + e.y;
+  }
+  /** Turn toward a world yaw, wherever the player is standing. */
+  faceWorld(yaw: number, snap = false) {
+    this.face(yaw - (this.worldYaw() - this.facing), snap);
   }
 
   lookAt(x: number, z: number) {
     this.goalFacing = Math.atan2(x - this.position.x, z - this.position.z);
+  }
+
+  /** Turn toward a yaw (0 = +z); `snap` skips the smooth turn (e.g. facing a cast). */
+  face(yaw: number, snap = false) {
+    this.goalFacing = yaw;
+    if (snap) this.facing = yaw;
   }
 
   walk(path: THREE.Vector3[], onArrive?: () => void) {

@@ -33,6 +33,10 @@ client/src
 ├── fishing/     Fishing (cast/bite/fight + debris hauling), FishSchool (instanced),
 │                Serpent (sea dragons: a dynamic tube body that follows its head, maned head,
 │                whiskers; ambient visits + the hooked-dragon fight)
+├── world/       (sea) islandField (seeded islands + heights), Islands (meshes, beach finds),
+│                flora (palms, broadleaf trees, ferns, stones), Voyage (your ship: steering,
+│                avoidance, autopilot, mooring), SeaLife (legend sightings)
+│                city/shipModels.ts builds the ship; data/ships.ts holds hulls, modules, styles
 ├── state/       Store (all game commands), SaveService (localStorage + Telegram CloudStorage)
 ├── data/        content.ts (species, structures, crops, debris, gear ladders, costs),
 │                grid.ts (tile grid rules, tile + dock costs), dragons.ts (dragon designs,
@@ -89,6 +93,28 @@ client/src
    rope, metal — never coins), the smokehouse cures batches of your best fish into smoked
    fish worth roughly 1.6–2.2× as much, smelters run, and crops grow. All of it continues
    at 50% offline for up to 8 hours.
+
+8. **Sail (the open ocean):** a Boathouse brings your own **ship** (`data/ships.ts`,
+   `city/shipModels.ts`), moored alongside the base and separate from the salvage fleet. It has five
+   hulls (gated by total boathouse levels), engine/sonar/hold modules (each capped by the hull tier:
+   speed, map range and legend frequency, cooler slots) and cosmetic slots — paint, trim, painted
+   canvas sails, flags, figureheads — some bought, some unlocked by catches (`unlock` species ids).
+   The model returns a deck layout (hull outline, obstacles, wheel, rail spots); the player is
+   parented to the ship while aboard and walks its deck in ship-local space with a grid BFS around
+   cabins and masts (`Game.deckPath`). `world/Voyage.ts` sails it: tap to set a course, WASD to steer,
+   drop anchor to fish (you walk to the nearest rail on that side), beach it to go ashore. The boat feels ahead for shallow water and steers
+   around islands, reefs and the base; **autopilot** uses the same planner to bring you home, and
+   docking puts you back on the base beside the boathouse. Islands (`world/islandField.ts`) are
+   seeded per save (`sea.seed`), one chance per 140 m grid cell out to the 950 m storm wall; their
+   height function feeds `Terrain.groundHeight`, the water shader (lagoon colour and surf from the
+   same coastline formula) and gameplay alike. `world/Islands.ts` builds island meshes near the
+   camera and drops them again, and scatters **finds** on the beaches (`FINDS` in `content.ts`):
+   materials land at once, treasures wait in the Bag and sell like fish — coins still only come
+   from selling. Emptied spots refill after `FIND_RESPAWN_MS`. Eight **ocean legends** (`sea: true`
+   species, kind `myth`) only bite at sea; `world/SeaLife.ts` surfaces them as sightings (whale
+   spouts, kraken arms, the island turtle, the World Serpent as a full serpent) and fishing within
+   24 m of one multiplies its odds. A minimap, a home marker and per-sighting markers keep you
+   oriented. Being at sea is never saved: a reload starts you on the base.
 
 **Movement:** tap the deck to walk there (BFS pathfinding on the tile grid) or use
 WASD/arrow keys. Tapping a structure walks you next to it and uses it: plant, water,

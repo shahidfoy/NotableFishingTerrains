@@ -3,20 +3,46 @@
 // catch card, toasts, floaters.
 
 import {
-  BOAT_COLORS, BOAT_MAX_LEVEL, BOAT_NAMES, CROPS, CROP_BY_ID, Cost, GEAR, GearKind, HOOKS, KIND_NAME, KIND_ORDER,
+  BOAT_COLORS, BOAT_MAX_LEVEL, BOAT_NAMES, CROPS, CROP_BY_ID, Cost, FINDS, FIND_BY_ID, GEAR, GearKind, HOOKS, KIND_NAME, KIND_ORDER,
   LURES, PALETTES, RARITY_COLOR, REELS, RODS, ROPE_RECIPE, SMELT_COST, SMELT_SECONDS, SPECIES, SPECIES_BY_ID, STRUCTS,
   STRUCT_ORDER, Species, boatCost, boatTripSeconds, boatUpgradeCost, scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost,
 } from '../data/content';
 import { MAX_DOCK_TILES, dockBoatBonus as dockBoatOf, dockLuck as dockLuckOf } from '../data/grid';
 import { HATS } from '../data/hats';
+import { ENGINES, HOLDS, HULLS, SHIP_STYLES, SONARS, STYLE_SLOTS, ShipPart, holdSlots, sonarRange } from '../data/ships';
 import type { CatchInfo, FightView } from '../fishing/Fishing';
 import { Store } from '../state/Store';
 import { backButton } from '../telegram';
 import { speciesArt } from './fishArt';
 import { icon } from './icons';
 
-export type Mode = 'play' | 'build';
-export type SheetKind = 'shop' | 'bag' | 'journal' | 'tile' | 'expand' | 'struct' | 'bed' | 'craft' | 'smelter' | 'tackle' | 'smoke' | 'help' | 'hats';
+export type Mode = 'play' | 'build' | 'sail';
+export type SheetKind = 'shop' | 'bag' | 'journal' | 'tile' | 'expand' | 'struct' | 'bed' | 'craft' | 'smelter' | 'tackle' | 'smoke' | 'help' | 'hats' | 'boathouse';
+
+/** What the sea controls show while sailing. */
+export interface SeaView {
+  state: 'helm' | 'anchored' | 'ashore';
+  autopilot: boolean;
+  canAshore: boolean;
+  canDock: boolean;
+  /** Reeling something in: the controls step aside. */
+  busy: boolean;
+  zone: string;
+  dist: number;
+}
+/** Everything the minimap draws, in world metres around the boat. */
+export interface SeaMap {
+  yaw: number;
+  me: { x: number; z: number; heading: number };
+  home: { x: number; z: number };
+  range: number;
+  bound: number;
+  islands: { x: number; z: number; r: number; charted: boolean }[];
+  sightings: { x: number; z: number; color: string }[];
+  autopilot: boolean;
+}
+/** A screen marker that clamps to the edge (with an arrow) when its target is off screen. */
+export interface Pin { id: string; x: number; y: number; onScreen: boolean; html: string; cls: string }
 
 export interface HudHandlers {
   mode(m: Mode): void;
@@ -45,7 +71,7 @@ const art = (s: Species) => speciesArt(s);
 function requirement(s: Species) {
   return [
     `${s.minDepth}m deep`,
-    s.reef ? 'reef water' : s.minOff ? `${s.minOff}m offshore` : '',
+    s.island ? 'island lagoons, by boat' : s.sea ? `by boat, ${s.minOff ?? 0}m out` : s.reef ? 'reef water' : s.minOff ? `${s.minOff}m offshore` : '',
     s.minRod ? `Rod Lv ${s.minRod}` : '',
     s.minLure ? `Lure Lv ${s.minLure}` : '',
     s.shrine ? 'Dragon Shrine' : '',
@@ -63,6 +89,7 @@ export class Hud {
   private floatLayer: HTMLElement;
   private open: SheetKind | null = null;
   private shopTab: 'gear' | 'seeds' | 'boats' | 'dock' | 'hats' = 'gear';
+  private shipTab: 'ship' | 'style' | 'fleet' = 'ship';
   /** Sheet context: the tapped tile or structure. */
   ctx: { i?: number; j?: number; id?: string; dock?: boolean } = {};
   mode: Mode = 'play';
@@ -94,13 +121,24 @@ export class Hud {
         <button class="roundbtn" data-act="open" data-arg="help" aria-label="How to play"><b>?</b></button>
       </div>
       <div class="floaters"></div>
+      <div class="pins"></div>
+      <div class="seamap hidden"><canvas width="224" height="224"></canvas><div class="seaname"><b data-zone></b><small data-home></small></div></div>
+      <div class="curtain hidden"></div>
       <div class="bottom">
         <div class="hintrow"><div class="hint"></div><button class="actionbtn hidden"></button></div>
+        <div class="seabar hidden">
+          <button class="seabtn" data-act="anchor"><i class="ic">${icon.anchor}</i><span data-anchorlbl>Drop anchor</span></button>
+          <button class="seabtn" data-act="ashore"><i class="ic">${icon.island}</i><span>Go ashore</span></button>
+          <button class="seabtn" data-act="board"><i class="ic">${icon.boat}</i><span>Back aboard</span></button>
+          <button class="seabtn" data-act="dock"><i class="ic">${icon.home}</i><span>Dock</span></button>
+          <button class="seabtn auto" data-act="autopilot"><i class="ic">${icon.compass}</i><span data-autolbl>Autopilot home</span></button>
+        </div>
         <nav class="modes">
-          <button data-mode="play"><i class="ic">${icon.rod}</i><span>Play</span></button>
-          <button data-mode="build"><i class="ic">${icon.hammer}</i><span>Build</span></button>
-          <button data-act="open" data-arg="craft"><i class="ic">${icon.anvil}</i><span>Craft</span></button>
-          <button data-act="open" data-arg="shop"><i class="ic">${icon.shop}</i><span>Shop</span></button>
+          <button class="landonly" data-mode="play"><i class="ic">${icon.rod}</i><span>Play</span></button>
+          <button class="landonly" data-mode="build"><i class="ic">${icon.hammer}</i><span>Build</span></button>
+          <button class="sailmode hidden" data-mode="sail"><i class="ic">${icon.boat}</i><span>Sail</span></button>
+          <button class="landonly" data-act="open" data-arg="craft"><i class="ic">${icon.anvil}</i><span>Craft</span></button>
+          <button class="landonly" data-act="open" data-arg="shop"><i class="ic">${icon.shop}</i><span>Shop</span></button>
           <button data-act="open" data-arg="bag"><i class="ic">${icon.bag}</i><span>Bag</span></button>
           <button data-act="open" data-arg="journal"><i class="ic">${icon.book}</i><span>Journal</span></button>
         </nav>
@@ -126,6 +164,10 @@ export class Hud {
       const act = t.dataset.act!, arg = t.dataset.arg;
       if (act === 'open') return this.openSheet(arg as SheetKind);
       if (act === 'close') return this.closeSheet();
+      if (act === 'shiptab') {
+        this.shipTab = arg as typeof this.shipTab;
+        return this.renderSheet();
+      }
       if (act === 'tab') {
         this.shopTab = arg as typeof this.shopTab;
         return this.renderSheet();
@@ -153,7 +195,7 @@ export class Hud {
   refresh() {
     const d = this.store.data;
     this.q('[data-coins]').textContent = fmt(d.coins);
-    const pending = this.store.coolerValue + this.store.cropValue + this.store.smokedValue;
+    const pending = this.store.pendingValue;
     const rate = this.store.income;
     this.q('[data-income]').textContent = [rate > 0 ? `+${rate.toFixed(1)}/s` : '', pending >= 1 ? `+${fmt(pending)} to sell` : ''].filter(Boolean).join(' · ');
     this.q('[data-wood]').textContent = String(d.mats.wood);
@@ -170,6 +212,7 @@ export class Hud {
     this.q('[data-waterwrap]').classList.toggle('hidden', this.store.waterCap === 0);
     this.q('[data-cooler]').textContent = `${d.cooler.length}/${this.store.coolerCap}`;
     this.q('.pill.cooler').classList.toggle('full', d.cooler.length >= this.store.coolerCap);
+    this.q('.sailmode').classList.toggle('hidden', !this.store.has('boathouse') && this.mode !== 'sail');
     if (this.open) this.renderSheet();
   }
 
@@ -177,7 +220,13 @@ export class Hud {
     this.mode = m;
     this.q('[data-mode="play"]').classList.toggle('on', m === 'play');
     this.q('[data-mode="build"]').classList.toggle('on', m === 'build');
+    this.q('[data-mode="sail"]').classList.toggle('on', m === 'sail');
     this.el.classList.toggle('build', m === 'build');
+    this.el.classList.toggle('sail', m === 'sail');
+    this.q('.seabar').classList.toggle('hidden', m !== 'sail');
+    this.q('.seamap').classList.toggle('hidden', m !== 'sail');
+    if (m !== 'sail') this.pins([]);
+    this.refresh();
   }
 
   hint(text: string, tone: 'info' | 'alert' | 'good' | 'bad' = 'info') {
@@ -200,6 +249,189 @@ export class Hud {
     this.q('[data-progress]').style.width = `${v.progress * 100}%`;
     this.q('[data-fishicon]').style.left = `calc(${(1 - v.progress) * 100}% - 14px)`;
     this.fightEl.classList.toggle('surge', v.surge);
+  }
+
+  // ------------------------------------------------------------ the open sea
+  private seaKey = '';
+  /** Show the sea controls that make sense right now. */
+  sea(v: SeaView) {
+    const key = JSON.stringify(v);
+    if (key === this.seaKey) return;
+    this.seaKey = key;
+    const show = (act: string, on: boolean) => this.q(`.seabar [data-act="${act}"]`).classList.toggle('hidden', !on);
+    const free = !v.busy;
+    show('anchor', free && v.state !== 'ashore');
+    this.q('[data-anchorlbl]').textContent = v.state === 'anchored' ? 'Raise anchor' : 'Drop anchor';
+    show('ashore', free && v.state !== 'ashore' && v.canAshore);
+    show('board', free && v.state === 'ashore');
+    show('dock', free && v.state !== 'ashore' && v.canDock);
+    show('autopilot', free);
+    this.q('[data-autolbl]').textContent = v.autopilot ? 'Stop autopilot' : 'Autopilot home';
+    this.q('.seabtn.auto').classList.toggle('on', v.autopilot);
+    this.q('[data-zone]').textContent = v.zone;
+    this.q('[data-home]').textContent = `${Math.round(v.dist)} m from home`;
+  }
+
+  /** North-up is meaningless at sea: the map turns with the camera so "up" is "ahead on screen". */
+  drawMap(m: SeaMap) {
+    const cv = this.q('.seamap canvas') as HTMLCanvasElement;
+    const g = cv.getContext('2d')!;
+    const S = cv.width, C = S / 2, R = C - 6;
+    const k = R / m.range;
+    const cy = Math.cos(m.yaw), sy = Math.sin(m.yaw);
+    // world offset -> map pixels (screen-right and screen-up on the ground plane)
+    const P = (x: number, z: number) => {
+      const dx = x - m.me.x, dz = z - m.me.z;
+      return [C + (dx * cy - dz * sy) * k, C + (dx * sy + dz * cy) * k] as const;
+    };
+    g.clearRect(0, 0, S, S);
+    g.save();
+    g.beginPath();
+    g.arc(C, C, R, 0, Math.PI * 2);
+    g.fillStyle = '#3f9fb0';
+    g.fill();
+    g.clip();
+    // rings every 100 m
+    g.strokeStyle = 'rgba(255,255,255,0.18)';
+    g.lineWidth = 2;
+    for (let r = 100; r < m.range; r += 100) {
+      g.beginPath();
+      g.arc(C, C, r * k, 0, Math.PI * 2);
+      g.stroke();
+    }
+    // the storm wall
+    const [ox, oy] = P(0, 0);
+    g.strokeStyle = 'rgba(40,40,60,0.6)';
+    g.lineWidth = 10;
+    g.beginPath();
+    g.arc(ox, oy, m.bound * k, 0, Math.PI * 2);
+    g.stroke();
+    for (const i of m.islands) {
+      const [x, y] = P(i.x, i.z);
+      g.beginPath();
+      g.arc(x, y, Math.max(3.5, i.r * k * 1.2), 0, Math.PI * 2);
+      g.fillStyle = i.charted ? '#ecd9a5' : 'rgba(236,217,165,0.45)';
+      g.fill();
+      if (i.charted) {
+        g.beginPath();
+        g.arc(x, y, Math.max(2, i.r * k * 0.7), 0, Math.PI * 2);
+        g.fillStyle = '#7dbb5b';
+        g.fill();
+      }
+    }
+    const [hx, hy] = P(m.home.x, m.home.z);
+    if (m.autopilot) {
+      g.setLineDash([8, 7]);
+      g.strokeStyle = '#fff3b0';
+      g.lineWidth = 3;
+      g.beginPath();
+      g.moveTo(C, C);
+      g.lineTo(hx, hy);
+      g.stroke();
+      g.setLineDash([]);
+    }
+    const pulse = 0.5 + 0.5 * Math.sin(performance.now() / 220);
+    for (const s of m.sightings) {
+      const [x, y] = P(s.x, s.z);
+      g.beginPath();
+      g.arc(x, y, 7 + pulse * 6, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(224,69,95,0.35)';
+      g.fill();
+      g.beginPath();
+      g.arc(x, y, 6, 0, Math.PI * 2);
+      g.fillStyle = s.color;
+      g.fill();
+      g.strokeStyle = '#3a3024';
+      g.lineWidth = 2;
+      g.stroke();
+    }
+    g.restore();
+    // home: clamped to the rim when it is beyond the map
+    let hdx = hx - C, hdy = hy - C;
+    const hl = Math.hypot(hdx, hdy);
+    if (hl > R - 10) (hdx *= (R - 10) / hl), (hdy *= (R - 10) / hl);
+    g.beginPath();
+    g.arc(C + hdx, C + hdy, 9, 0, Math.PI * 2);
+    g.fillStyle = '#e8937c';
+    g.fill();
+    g.strokeStyle = '#3a3024';
+    g.lineWidth = 2.5;
+    g.stroke();
+    g.fillStyle = '#3a3024';
+    g.font = 'bold 12px Fredoka, sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('⌂', C + hdx, C + hdy + 0.5);
+    // the boat, pointing where it is heading
+    const fx = Math.sin(m.me.heading), fz = Math.cos(m.me.heading);
+    g.save();
+    g.translate(C, C);
+    g.rotate(Math.atan2(fx * sy + fz * cy, fx * cy - fz * sy));
+    g.beginPath();
+    g.moveTo(11, 0);
+    g.lineTo(-7, -7);
+    g.lineTo(-3, 0);
+    g.lineTo(-7, 7);
+    g.closePath();
+    g.fillStyle = '#f8f1de';
+    g.fill();
+    g.strokeStyle = '#3a3024';
+    g.lineWidth = 2.5;
+    g.stroke();
+    g.restore();
+    g.beginPath();
+    g.arc(C, C, R, 0, Math.PI * 2);
+    g.strokeStyle = '#3a3024';
+    g.lineWidth = 5;
+    g.stroke();
+  }
+
+  private pinEls = new Map<string, HTMLElement>();
+  /** Screen markers (home, sightings). Off-screen ones ride the screen edge with an arrow. */
+  pins(list: Pin[]) {
+    const layer = this.q('.pins');
+    const w = layer.clientWidth, hgt = layer.clientHeight;
+    const seen = new Set<string>();
+    for (const p of list) {
+      seen.add(p.id);
+      let el = this.pinEls.get(p.id);
+      if (!el) {
+        el = h(`<div class="pin"><i class="arrow"></i><span></span></div>`);
+        layer.appendChild(el);
+        this.pinEls.set(p.id, el);
+      }
+      el.className = `pin ${p.cls} ${p.onScreen ? '' : 'edge'}`;
+      const span = el.querySelector('span')!;
+      if (span.innerHTML !== p.html) span.innerHTML = p.html;
+      let x = p.x, y = p.y, ang = 0;
+      if (!p.onScreen) {
+        // ride the edge of a box that stays clear of the top bar and the bottom controls
+        const x0 = 70, x1 = w - 70, y0 = 120, y1 = hgt - 170;
+        const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+        const dx = x - cx, dy = y - cy;
+        const t = Math.min((x1 - cx) / Math.max(1e-3, Math.abs(dx)), (y1 - cy) / Math.max(1e-3, Math.abs(dy)));
+        x = cx + dx * t;
+        y = cy + dy * t;
+        ang = Math.atan2(dy, dx);
+      }
+      el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
+      (el.querySelector('.arrow') as HTMLElement).style.transform = `rotate(${ang}rad) translateX(30px)`;
+    }
+    for (const [id, el] of this.pinEls) if (!seen.has(id)) (el.remove(), this.pinEls.delete(id));
+  }
+
+  /** A quick fade to cover a scene change (climbing into the boat, docking). */
+  curtain(mid: () => void) {
+    const c = this.q('.curtain');
+    c.classList.remove('hidden', 'out');
+    void c.offsetWidth; // start the fade from transparent
+    c.classList.add('in');
+    setTimeout(() => {
+      mid();
+      c.classList.remove('in');
+      c.classList.add('out');
+      setTimeout(() => c.classList.add('hidden'), 320);
+    }, 300);
   }
 
   toast(msg: string, tone: 'good' | 'bad' | 'info' = 'info') {
@@ -297,6 +529,7 @@ export class Hud {
       smoke: () => ['Smokehouse', this.smokeHtml()],
       help: () => ['How to play', this.helpHtml()],
       hats: () => ['Hats', this.hatsHtml()],
+      boathouse: () => ['Your Ship', this.boathouseHtml()],
     };
     if (!this.open) return;
     const [title, body] = views[this.open]();
@@ -326,6 +559,46 @@ export class Hud {
     return bare + rows.join('') + '<p class="note">Some hats can only be earned by landing the right fish.</p>';
   }
 
+  private boathouseHtml() {
+    const tab = (id: string, label: string) => `<button data-act="shiptab" data-arg="${id}" class="${this.shipTab === id ? 'on' : ''}">${label}</button>`;
+    const tabs = `<div class="tabs">${tab('ship', 'Ship')}${tab('style', 'Style')}${tab('fleet', 'Fleet')}</div>`;
+    if (this.shipTab === 'fleet') return tabs + `<p class="note">Your salvage fleet works on its own and brings home materials — even while you are away. Your own ship is under the Ship tab.</p>` + this.boatsHtml();
+    if (this.shipTab === 'style') return tabs + this.shipStyleHtml();
+    const st = this.store, sh = st.data.ship;
+    const hull = HULLS[sh.hull - 1];
+    const charted = st.data.sea.charted.length;
+    const part = (kind: ShipPart, ic: string, label: string, now: string, info: string) => {
+      const next = st.shipNext(kind);
+      const why = st.shipBlocked(kind);
+      const right = !next ? '<span class="max">MAX</span>' : why ? `<small class="need">🔒 ${why}</small>` : this.costBtn('shipUp', next.cost, kind === 'hull' ? 'Build' : 'Fit', kind);
+      return `<div class="row"><i class="ic big">${ic}</i><div class="grow"><b>${label} · ${now}</b><small>${info}</small>${next ? `<small class="nextup">Next · <b>${next.name}</b> — ${next.info}</small>` : ''}</div>${right}</div>`;
+    };
+    const atSea = this.mode === 'sail';
+    return tabs + `<div class="row shipcard"><i class="ic big">${icon.boat}</i><div class="grow"><b>${hull.name}</b><small>${hull.length} m long · ${st.shipSpeed.toFixed(1)} m/s · map ${sonarRange(sh.sonar)} m · +${holdSlots(sh.hold)} cooler slots</small><small>${charted ? `${charted} island${charted === 1 ? '' : 's'} charted` : 'No islands charted yet'}${this.mode === 'sail' ? '' : ' · moored by your boathouse'}</small></div></div>
+      ${atSea ? '' : `<button class="btn primary wide" data-mode="sail"><i class="ic">${icon.compass}</i> Set sail</button>`}
+      ${part('hull', icon.boat, 'Hull', hull.name, `${hull.info}. A bigger hull is faster, roomier, and fits bigger machinery.`)}
+      ${part('engine', icon.anvil, 'Engine', ENGINES[sh.engine].name, ENGINES[sh.engine].info)}
+      ${part('sonar', icon.compass, 'Sonar', SONARS[sh.sonar].name, SONARS[sh.sonar].info)}
+      ${part('hold', icon.cooler, 'Hold', HOLDS[sh.hold].name, HOLDS[sh.hold].info)}
+      <p class="note">Walk the deck while you sail: tap it to stroll, and drop anchor to fish from the rail.</p>`;
+  }
+
+  private shipStyleHtml() {
+    const st = this.store, sh = st.data.ship;
+    return STYLE_SLOTS.map(({ slot, name }) => {
+      const rows = SHIP_STYLES.filter((x) => x.slot === slot).map((x) => {
+        const owned = st.ownsStyle(x.id);
+        const on = sh[slot] === x.id;
+        const right = on ? '<span class="max">On</span>'
+          : owned ? `<button class="btn" data-act="shipStyle" data-arg="${x.id}">Use</button>`
+          : x.cost ? this.costBtn('shipStyle', x.cost, 'Buy', x.id)
+          : `<small class="need">🔒 ${x.hint ?? 'Locked'}</small>`;
+        return `<div class="row ${owned || x.cost ? '' : 'dim'}"><span class="swatch" style="background:${x.color}"></span><div class="grow"><b>${x.name}</b></div>${right}</div>`;
+      }).join('');
+      return `<p class="note">${name}</p>${rows}`;
+    }).join('') + '<p class="note">The finest sails and figureheads can only be earned by landing the ocean legends and dragons.</p>';
+  }
+
   private helpHtml() {
     const step = (ic: string, title: string, text: string) =>
       `<div class="row"><i class="ic">${ic}</i><div class="grow"><b>${title}</b><small>${text}</small></div></div>`;
@@ -335,6 +608,7 @@ export class Hud {
       step(icon.plus, 'Walk', 'Tap your deck to walk there, or use WASD / arrow keys.'),
       step(icon.cooler, 'Sell', 'Catches go in your cooler. Open the Bag and sell them for coins.'),
       step(icon.hammer, 'Build', 'Switch to Build, then tap a + to add platforms or wooden dock tiles, or tap a tile to place structures on it. Drag to pan the view.'),
+      step(icon.boat, 'Sail', 'Built a Boathouse? Your own ship is moored beside it — tap it to upgrade and dress it up, or tap Sail to head out. Tap the water to steer, tap the deck to walk around it, Drop anchor to fish from the rail, and beach it by an island to go ashore. Autopilot sails you home.'),
       step(icon.shop, 'Upgrade', 'Spend coins in the Shop on better rods, lures and boats, and grow your dock, to reach rarer fish and dragons.'),
       step(icon.rotate, 'Rotate the view', 'Tap the round arrow button (or press R) to turn the camera 90°. Pinch or scroll to zoom.'),
       `<button class="btn primary wide" data-act="close">Let’s fish!</button>`,
@@ -452,13 +726,18 @@ export class Hud {
     if (d.smoked > 0) {
       rows.push(`<div class="row"><i class="ic big">${icon.fish('#c98a4b')}</i><div class="grow"><b>Smoked fish</b><small>cured in the smokehouse</small></div><span class="val"><i class="ic">${icon.coin}</i>${fmt(this.store.smokedValue)}</span></div>`);
     }
+    for (const [id, n] of Object.entries(d.finds)) {
+      const f = FIND_BY_ID[id];
+      if (!n || !f?.value) continue;
+      rows.push(`<div class="row"><i class="ic big">${icon.island}</i><div class="grow"><b>${f.name} ×${n}</b><small>${f.info}</small></div><span class="val"><i class="ic">${icon.coin}</i>${fmt(f.value * n * this.store.sellMult)}</span></div>`);
+    }
     for (const [id, n] of Object.entries(d.crops)) {
       if (!n) continue;
       const c = CROP_BY_ID[id];
       if (!c) continue;
       rows.push(`<div class="row"><i class="ic big">${icon.crop(c.color)}</i><div class="grow"><b>${c.name} ×${n}</b><small>fresh produce</small></div><span class="val"><i class="ic">${icon.coin}</i>${fmt(c.price * n * this.store.cropMult)}</span></div>`);
     }
-    const total = this.store.coolerValue + this.store.cropValue + this.store.smokedValue;
+    const total = this.store.pendingValue;
     const bonus = this.store.sellMult > 1 ? ` <small>(market +${Math.round((this.store.sellMult - 1) * 100)}%)</small>` : '';
     const sell = total > 0 ? `<button class="btn primary wide" data-act="sell">Sell all for <i class="ic">${icon.coin}</i>${fmt(total)}${bonus}</button>` : '<p class="note">Catch fish or harvest crops, then sell them here. Selling is the only way coins come in.</p>';
     const seeds = Object.entries(d.seeds).filter(([, n]) => n > 0).map(([id, n]) => `<span class="chip"><i class="ic">${icon.crop(CROP_BY_ID[id]?.color ?? '#999')}</i>${CROP_BY_ID[id]?.name ?? id} ×${n}</span>`).join('');
@@ -485,8 +764,11 @@ export class Hud {
     }).join('');
     const hv = this.store.data.harvests;
     const crops = CROPS.map((c) => `<div class="jcard ${hv[c.id] ? '' : 'unknown'}" style="--rar:#6fb34f"><div class="fishart">${icon.crop(hv[c.id] ? c.color : '#9aa39f')}</div><b>${hv[c.id] ? c.name : '???'}</b><small>${hv[c.id] ? `harvested ×${hv[c.id]}` : 'not grown yet'}</small></div>`).join('');
+    const fl = this.store.data.foundLog;
+    const finds = FINDS.map((f) => `<div class="jcard ${fl[f.id] ? '' : 'unknown'}" style="--rar:#e0922f"><div class="fishart">${icon.island}</div><b>${fl[f.id] ? f.name : '???'}</b><small>${fl[f.id] ? `found ×${fl[f.id]}` : f.minOff ? `islands ${f.minOff}m+ out` : 'on island beaches'}</small></div>`).join('');
     return `<p class="note">Discovered ${found}/${SPECIES.length} species · aquarium luck +${this.store.aquariumLuck.toFixed(2)}</p>
-      ${groups}<p class="note">Garden</p><div class="grid">${crops}</div>`;
+      ${groups}<p class="note">Garden</p><div class="grid">${crops}</div>
+      <p class="note">Island treasures · ${this.store.data.sea.charted.length} islands charted</p><div class="grid">${finds}</div>`;
   }
 
   private tileHtml() {

@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fbm, noise2, smoothstep } from '../util/math';
+import { islandGround } from './islandField';
 
 export const WORLD = 170; // size of the detailed seabed square (meters)
 
@@ -51,8 +52,9 @@ function rockSurface(x: number, z: number) {
   return best;
 }
 
+/** Seabed (or dry land) height anywhere: the home reefs and rocks, plus the islands out at sea. */
 export function groundHeight(x: number, z: number) {
-  return Math.max(terrainHeight(x, z), rockSurface(x, z));
+  return Math.max(terrainHeight(x, z), rockSurface(x, z), islandGround(x, z));
 }
 export const waterDepth = (x: number, z: number) => Math.max(0, -groundHeight(x, z));
 

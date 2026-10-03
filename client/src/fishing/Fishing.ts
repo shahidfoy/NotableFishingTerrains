@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { RARITY_LUCK, SPECIES, Species } from '../data/content';
+import { DRAGON_LOOKS } from '../data/dragons';
 import { Store } from '../state/Store';
 import { haptic } from '../telegram';
 import { clamp, damp, lerp } from '../util/math';
@@ -16,7 +17,18 @@ type Phase = 'idle' | 'windup' | 'casting' | 'waiting' | 'nibble' | 'bite' | 'fi
 
 export interface CatchInfo { species: Species; size: number; value: number }
 /** Where the bobber landed — decides which species can possibly be on the other end. */
-interface Spot { depth: number; offshore: number; reef: boolean }
+interface Spot { depth: number; offshore: number; reef: boolean; sea: boolean; island: boolean; hotspot: Species | null }
+/** What the open ocean adds to a cast (only set while you are out on your boat). */
+export interface SeaSpot {
+  /** Is this cast out at sea, from your own boat or an island beach? */
+  atSea(): boolean;
+  /** Is the bobber in an island lagoon? */
+  nearIsland(x: number, z: number): boolean;
+  /** An ocean legend surfacing within reach of the bobber. */
+  hotspot(x: number, z: number): Species | null;
+}
+/** How much likelier a sighted legend is to bite when you fish right where it surfaced. */
+const HOTSPOT_BOOST = 22;
 
 /** Is this point over one of the reef shallows (where the reef-only species live)? */
 const overReef = (x: number, z: number) => REEFS.some((r) => Math.hypot(x - r.x, z - r.z) <= r.r + 3);
@@ -84,6 +96,10 @@ function makeBobber() {
 export class Fishing {
   phase: Phase = 'idle';
   enabled = true;
+  /** Set while sailing: open-ocean species, island lagoons and sightings. */
+  sea: SeaSpot | null = null;
+  /** Hint shown while nothing is happening (sailing changes it). */
+  idleText = () => 'Tap the water to cast';
   private bobber = makeBobber();
   private line = new Line();
   private hooked: THREE.Mesh;
@@ -115,7 +131,7 @@ export class Fishing {
     scene: THREE.Scene,
     private store: Store,
     private fisher: Player,
-    private school: FishSchool,
+    public school: FishSchool,
     private particles: Particles,
     private ripples: Ripples,
     private hooks: FishingHooks,
@@ -140,7 +156,7 @@ export class Fishing {
   }
 
   private idleHint() {
-    this.hooks.hint(this.store.data.cooler.length >= this.store.coolerCap ? 'Cooler is full — sell your catch!' : 'Tap the water to cast');
+    this.hooks.hint(this.store.data.cooler.length >= this.store.coolerCap ? 'Cooler is full — sell your catch!' : this.idleText());
     this.hooks.action(null);
   }
 
@@ -148,9 +164,9 @@ export class Fishing {
   /** Tap on the water (world point on y=0). */
   tap(point: THREE.Vector3, haul = false): boolean {
     if (!this.enabled || this.phase !== 'idle') return false;
-    const origin = this.fisher.position;
+    const origin = this.fisher.worldPos();
     const dir = new THREE.Vector3(point.x - origin.x, 0, point.z - origin.z);
-    const facing = this.fisher.facing;
+    const facing = this.fisher.worldYaw();
     let rel = Math.atan2(dir.x, dir.z) - facing;
     rel = clamp(Math.atan2(Math.sin(rel), Math.cos(rel)), -1.1, 1.1);
     const ang = facing + rel;
@@ -265,6 +281,8 @@ export class Fishing {
       if (s.minRod !== undefined && d.rod < s.minRod) return false;
       if (s.minLure !== undefined && d.bait < s.minLure) return false;
       if (s.shrine && !this.store.hasShrine) return false;
+      if (s.sea && !spot.sea) return false;
+      if (s.island && !spot.island) return false;
       return true;
     });
   }
@@ -274,13 +292,16 @@ export class Fishing {
       depth: waterDepth(this.bobPos.x, this.bobPos.z),
       offshore: Math.hypot(this.bobPos.x, this.bobPos.z),
       reef: overReef(this.bobPos.x, this.bobPos.z),
+      sea: !!this.sea?.atSea(),
+      island: !!this.sea?.nearIsland(this.bobPos.x, this.bobPos.z),
+      hotspot: this.sea?.hotspot(this.bobPos.x, this.bobPos.z) ?? null,
     };
     const luck = this.store.luck;
     // a dragon circling in sight means the deep is stirring: mythic odds roughly triple
     const mythic = this.store.mythicLuck + (this.dragons.present ? 2 : 0);
     const opts = this.candidates(spot);
     const pool = opts.length ? opts : [SPECIES[0]];
-    const w = pool.map((s) => s.weight * (1 + luck * RARITY_LUCK[s.rarity]) * (s.rarity === 'mythic' ? 1 + mythic : 1));
+    const w = pool.map((s) => s.weight * (1 + luck * RARITY_LUCK[s.rarity]) * (s.rarity === 'mythic' ? 1 + mythic : 1) * (s === spot.hotspot ? HOTSPOT_BOOST : 1));
     let r = Math.random() * w.reduce((a, b) => a + b, 0);
     let species = pool[0];
     for (let i = 0; i < pool.length; i++) if ((r -= w[i]) <= 0) { species = pool[i]; break; }
@@ -306,7 +327,8 @@ export class Fishing {
     this.hookedMat.color.set(species.color);
     // huge species would swallow the screen at true scale, so the silhouette tops out
     this.hooked.scale.setScalar(clamp(size / 60, 0.5, 4.2));
-    this.dragonHooked = species.kind === 'dragon';
+    // anything serpent-shaped (the shrine dragons, the World Serpent) fights as the full 3D serpent
+    this.dragonHooked = !!DRAGON_LOOKS[species.id];
     this.hooked.visible = !this.dragonHooked;
     if (this.dragonHooked) {
       // it comes at you: head toward the deck, body trailing away out to sea
@@ -319,7 +341,7 @@ export class Fishing {
       this.ripples.spawn(this.bobPos.x, this.bobPos.z, 4.5, 1.6, 1);
     }
     haptic.impact(big ? 'heavy' : 'medium');
-    this.hooks.hint(species.kind === 'dragon' ? 'Something enormous took it — hold on!' : big ? `A ${species.name}! Don't lose it!` : 'Hold to reel — let go when it pulls!', big ? 'alert' : 'info');
+    this.hooks.hint(species.kind === 'dragon' || species.rarity === 'mythic' ? 'Something enormous took it — hold on!' : big ? `A ${species.name}! Don't lose it!` : 'Hold to reel — let go when it pulls!', big ? 'alert' : 'info');
     this.hooks.action('Hold to reel');
   }
 
@@ -535,8 +557,8 @@ export class Fishing {
     sw.y = this.surge ? 0.2 : 0.11;
     sw.z = 0;
     {
-      const o = this.fisher.position;
-      let rel = Math.atan2(this.bobPos.x - o.x, this.bobPos.z - o.z) - this.fisher.facing;
+      const o = this.fisher.worldPos();
+      let rel = Math.atan2(this.bobPos.x - o.x, this.bobPos.z - o.z) - this.fisher.worldYaw();
       rel = Math.atan2(Math.sin(rel), Math.cos(rel));
       this.fisher.rodYaw = lerp(this.fisher.rodYaw, clamp(rel, -1.2, 1.2) * 0.6, damp(4, dt));
     }

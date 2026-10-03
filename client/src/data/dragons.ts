@@ -18,7 +18,7 @@ export interface DragonLook {
   whiskerLen: number;
   /** Bioluminescent flank spots (abyssal dragon). */
   glow?: string;
-  /** Relative odds of being the one that surfaces on a given visit. */
+  /** Relative odds of being the one that surfaces on a given visit (0 = never circles the base). */
   weight: number;
 }
 
@@ -42,5 +42,11 @@ export const DRAGON_LOOKS: Record<string, DragonLook> = {
     id: 'tidedragon', name: 'Tide Emperor', length: 34, girth: 1.4,
     body: '#e2f0e6', belly: '#fff3c9', scale: '#9dc2ae', mane: ['#22b39a', '#b0ffec'],
     horn: '#f2c14e', eye: '#ff9a2e', whisker: '#f6e7a0', whiskerLen: 3.8, weight: 1,
+  },
+  // an ocean legend rather than a shrine dragon: it only surfaces far out at sea (world/SeaLife.ts)
+  worldserpent: {
+    id: 'worldserpent', name: 'World Serpent', length: 40, girth: 1.5,
+    body: '#2f6b5a', belly: '#c9d9a0', scale: '#1d4a3d', mane: ['#1f8f7a', '#e0f27a'],
+    horn: '#e8e2c8', eye: '#ff5a3a', whisker: '#c9d9a0', whiskerLen: 4.2, glow: '#e0f27a', weight: 0,
   },
 };
