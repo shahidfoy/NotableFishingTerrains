@@ -84,7 +84,7 @@ function buildHull(k: Kit, L: number, W: number, H: number, paint: string, trim:
   const pos = g.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
-    const f = -y / H; // 0 at the deck edge, 1 at the keel
+    const f = Math.min(1, Math.max(0, -y / H)); // 0 at the deck edge, 1 at the keel (clamped: pow() of a tiny negative is NaN)
     const bow = Math.max(0, (x - L * 0.1) / (L * 0.4));
     pos.setXYZ(i, x * (1 - 0.06 * f), y + bow * H * 0.55 * f, z * (1 - 0.6 * Math.pow(f, 1.3)));
   }

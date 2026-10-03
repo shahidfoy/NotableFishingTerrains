@@ -10,7 +10,7 @@ import { SEA_BOUND } from '../data/content';
 import { shipSpeed } from '../data/ships';
 import { clamp, damp } from '../util/math';
 import { Particles, Ripples } from './Effects';
-import { islandGround } from './islandField';
+import { COAST_MAX, islandGround, islandsNear } from './islandField';
 import { disposeGroup } from './Kit';
 import { groundHeight } from './Terrain';
 
@@ -49,6 +49,8 @@ export class Voyage {
   private smokeT = 0;
   private avoid = 1;
   private turn = 0;
+  private stuck = 0;
+  private reverse = 0;
   private t = 0;
 
   /** `baseRadius` keeps the ship clear of the pillars and dock. */
@@ -171,6 +173,45 @@ export class Voyage {
     return this.heading + Math.PI * 0.5 * this.avoid;
   }
 
+  private wp: { x: number; z: number } | null = null;
+  private wpFor: { x: number; z: number } | null = null;
+  private wpT = 0;
+
+  /** Where to steer for `goal`: straight there, or — when an island sits across the line — the
+   *  shortest clear waypoint around it. (The feelers in `route` only see 30 m ahead, which is not
+   *  enough to find a way round a big island with bays; this looks at the whole island.) */
+  private waypoint(goal: THREE.Vector3) {
+    const P = this.pos, W = this.model ? this.layout.W : 2;
+    const gx = goal.x, gz = goal.z, sx = gx - P.x, sz = gz - P.z, len2 = sx * sx + sz * sz || 1;
+    const segDist = (cx: number, cz: number, ax: number, az: number, bx: number, bz: number) => {
+      const vx = bx - ax, vz = bz - az, l2 = vx * vx + vz * vz || 1;
+      const t = clamp(((cx - ax) * vx + (cz - az) * vz) / l2, 0, 1);
+      return Math.hypot(cx - ax - vx * t, cz - az - vz * t);
+    };
+    let block: { x: number; z: number; ro: number; reff: number } | null = null, bt = Infinity;
+    // islands, and the base itself (coming home from the far side means going round it)
+    const obstacles = islandsNear((P.x + gx) / 2, (P.z + gz) / 2, Math.sqrt(len2) / 2 + 120).map((isl) => ({ x: isl.x, z: isl.z, ro: isl.r * COAST_MAX + isl.skirt * 0.2 + W / 2 + 3 }));
+    obstacles.push({ x: 0, z: 0, ro: this.baseRadius() + 1 });
+    for (const o of obstacles) {
+      if (Math.hypot(gx - o.x, gz - o.z) < o.ro) continue; // that is where we are going
+      const reff = Math.min(o.ro, Math.hypot(P.x - o.x, P.z - o.z) * 0.97); // already close in: don't count the water we're on
+      const t = clamp(((o.x - P.x) * sx + (o.z - P.z) * sz) / len2, 0, 1);
+      if (segDist(o.x, o.z, P.x, P.z, gx, gz) < reff && t < bt) (bt = t), (block = { x: o.x, z: o.z, ro: o.ro, reff });
+    }
+    if (!block) return { x: gx, z: gz };
+    let best: { x: number; z: number } | null = null, bc = Infinity;
+    for (let k = 0; k < 36; k++) {
+      const a = (k / 36) * Math.PI * 2;
+      const wx = block.x + Math.cos(a) * block.ro * 1.12, wz = block.z + Math.sin(a) * block.ro * 1.12;
+      if (segDist(block.x, block.z, P.x, P.z, wx, wz) < block.reff || groundHeight(wx, wz) > -1.6 || Math.hypot(wx, wz) > SEA_BOUND) continue;
+      // a waypoint right under the bow just makes a big hull circle it: always aim a ship-length on
+      if (Math.hypot(wx - P.x, wz - P.z) < (this.model ? this.layout.L : 4) + 8) continue;
+      const c = Math.hypot(wx - P.x, wz - P.z) + Math.hypot(gx - wx, gz - wz);
+      if (c < bc) (bc = c), (best = { x: wx, z: wz });
+    }
+    return best ?? { x: gx, z: gz };
+  }
+
   /** The nearest island beach within a short hop of the hull, for going ashore. */
   nearLand(): THREE.Vector3 | null {
     if (!this.model) return null;
@@ -208,11 +249,19 @@ export class Voyage {
         desired = Math.atan2(this.steer.x, this.steer.y);
         throttle = 1;
       } else if (goal) {
-        const dx = goal.x - this.pos.x, dz = goal.z - this.pos.z;
-        const dist = Math.hypot(dx, dz);
+        const dist = Math.hypot(goal.x - this.pos.x, goal.z - this.pos.z);
         if (dist < (this.autopilot ? 6 : 3)) this.arrive();
         else {
-          desired = this.route(Math.atan2(dx, dz), dist);
+          // re-plan the way round a couple of times a second (or at once for a new goal)
+          this.wpT -= dt;
+          if (this.wpT <= 0 || this.wpFor?.x !== goal.x || this.wpFor?.z !== goal.z) {
+            this.wpT = 0.4;
+            this.wpFor = { x: goal.x, z: goal.z };
+            this.wp = this.waypoint(goal);
+          }
+          const w = this.wp!;
+          const wd = Math.hypot(w.x - this.pos.x, w.z - this.pos.z);
+          desired = this.route(Math.atan2(w.x - this.pos.x, w.z - this.pos.z), wd);
           throttle = clamp(dist / 18, 0.25, 1);
         }
       }
@@ -235,11 +284,21 @@ export class Voyage {
     const nx = this.pos.x + fx * this.speed * dt, nz = this.pos.z + fz * this.speed * dt;
     const bow = this.layout.L * 0.5 + 0.3, side = this.layout.W * 0.35;
     const hit = this.speed > 0 && [0, 1, -1].some((s) => this.blocked(nx + fx * (bow - Math.abs(s) * 1.5) + fz * side * s, nz + fz * (bow - Math.abs(s) * 1.5) - fx * side * s));
-    if (hit) {
+    if (this.reverse > 0 && this.state === 'helm') {
+      // wedged against something on the way somewhere: back off astern for a moment, then try again
+      this.reverse -= dt;
+      this.speed = 0;
+      const bx = this.pos.x - fx * 2.5 * dt, bz = this.pos.z - fz * 2.5 * dt;
+      const tail = this.layout.L * 0.5 + 0.3;
+      if (!this.blocked(bx - fx * tail, bz - fz * tail)) (this.pos.x = bx), (this.pos.z = bz);
+      else this.reverse = 0;
+    } else if (hit) {
       // ran up on a beach or the base: stop, and count it as arriving if that's where we were going
       this.speed = 0;
       if (goal && Math.hypot(goal.x - this.pos.x, goal.z - this.pos.z) < this.layout.L + 12) this.arrive();
+      else if (goal && (this.stuck += dt) > 1) (this.stuck = 0), (this.reverse = 1.5);
     } else {
+      this.stuck = 0;
       this.pos.x = nx;
       this.pos.z = nz;
     }

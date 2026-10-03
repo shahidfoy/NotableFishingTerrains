@@ -42,7 +42,8 @@ export interface SeaMap {
   autopilot: boolean;
 }
 /** A screen marker that clamps to the edge (with an arrow) when its target is off screen. */
-export interface Pin { id: string; x: number; y: number; onScreen: boolean; html: string; cls: string }
+/** A screen marker for a world point: `x, y` is where it projects, `behind` when it is behind the camera. */
+export interface Pin { id: string; x: number; y: number; behind: boolean; html: string; cls: string }
 
 export interface HudHandlers {
   mode(m: Mode): void;
@@ -386,38 +387,51 @@ export class Hud {
     g.stroke();
   }
 
-  private pinEls = new Map<string, HTMLElement>();
-  /** Screen markers (home, sightings). Off-screen ones ride the screen edge with an arrow. */
+  private pinEls = new Map<string, { el: HTMLElement; x: number; y: number }>();
+  /** Screen markers (home, sightings). They live inside a safe box clear of the top bar, minimap
+   *  and bottom controls: inside it a marker sits on its target, outside it the marker slides along
+   *  the box edge with an arrow pointing the way. Clamping (rather than switching modes) and easing
+   *  keep them steady instead of jumping about as the boat turns. */
   pins(list: Pin[]) {
     const layer = this.q('.pins');
     const w = layer.clientWidth, hgt = layer.clientHeight;
+    const top = this.q('.seamap').classList.contains('hidden') ? this.q('.topbar').getBoundingClientRect().bottom : this.q('.seamap').getBoundingClientRect().bottom;
+    const x0 = 80, x1 = w - 80, y0 = Math.min(top + 26, hgt * 0.4), y1 = Math.max(y0 + 40, this.q('.bottom').getBoundingClientRect().top - 30);
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
     const seen = new Set<string>();
-    for (const p of list) {
-      seen.add(p.id);
-      let el = this.pinEls.get(p.id);
-      if (!el) {
-        el = h(`<div class="pin"><i class="arrow"></i><span></span></div>`);
-        layer.appendChild(el);
-        this.pinEls.set(p.id, el);
+    const placed = list.map((p) => {
+      let dx = p.x - cx, dy = p.y - cy;
+      if (p.behind) (dx = -dx * 100), (dy = -dy * 100); // behind the camera: point the other way, far off
+      const t = Math.min(1, (x1 - cx) / Math.max(1e-3, Math.abs(dx)), (y1 - cy) / Math.max(1e-3, Math.abs(dy)));
+      return { p, dx, dy, t, tx: cx + dx * t, ty: cy + dy * t };
+    });
+    // markers that land on top of each other get nudged apart (top to bottom)
+    placed.sort((a, b) => a.ty - b.ty);
+    for (let i = 1; i < placed.length; i++) {
+      for (let j = 0; j < i; j++) {
+        const a = placed[j], b = placed[i];
+        if (Math.abs(a.tx - b.tx) < 120 && b.ty - a.ty < 30) b.ty = Math.min(y1 + 20, a.ty + 30);
       }
-      el.className = `pin ${p.cls} ${p.onScreen ? '' : 'edge'}`;
-      const span = el.querySelector('span')!;
-      if (span.innerHTML !== p.html) span.innerHTML = p.html;
-      let x = p.x, y = p.y, ang = 0;
-      if (!p.onScreen) {
-        // ride the edge of a box that stays clear of the top bar and the bottom controls
-        const x0 = 70, x1 = w - 70, y0 = 120, y1 = hgt - 170;
-        const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-        const dx = x - cx, dy = y - cy;
-        const t = Math.min((x1 - cx) / Math.max(1e-3, Math.abs(dx)), (y1 - cy) / Math.max(1e-3, Math.abs(dy)));
-        x = cx + dx * t;
-        y = cy + dy * t;
-        ang = Math.atan2(dy, dx);
-      }
-      el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
-      (el.querySelector('.arrow') as HTMLElement).style.transform = `rotate(${ang}rad) translateX(30px)`;
     }
-    for (const [id, el] of this.pinEls) if (!seen.has(id)) (el.remove(), this.pinEls.delete(id));
+    for (const { p, dx, dy, t, tx, ty } of placed) {
+      seen.add(p.id);
+      let pin = this.pinEls.get(p.id);
+      if (!pin) {
+        const el = h(`<div class="pin"><i class="arrow"></i><span></span></div>`);
+        layer.appendChild(el);
+        pin = { el, x: tx, y: ty };
+        this.pinEls.set(p.id, pin);
+      }
+      pin.x += (tx - pin.x) * 0.2;
+      pin.y += (ty - pin.y) * 0.2;
+      const edge = t < 1;
+      pin.el.className = `pin ${p.cls} ${edge ? 'edge' : ''}`;
+      const span = pin.el.querySelector('span')!;
+      if (span.innerHTML !== p.html) span.innerHTML = p.html;
+      pin.el.style.transform = `translate(${pin.x}px, ${pin.y}px) translate(-50%, -50%)`;
+      if (edge) (pin.el.querySelector('.arrow') as HTMLElement).style.transform = `rotate(${Math.atan2(dy, dx)}rad) translateX(30px)`;
+    }
+    for (const [id, pin] of this.pinEls) if (!seen.has(id)) (pin.el.remove(), this.pinEls.delete(id));
   }
 
   /** A quick fade to cover a scene change (climbing into the boat, docking). */

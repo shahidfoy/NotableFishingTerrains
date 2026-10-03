@@ -105,9 +105,13 @@ client/src
    drop anchor to fish (you walk to the nearest rail on that side), beach it to go ashore. The boat feels ahead for shallow water and steers
    around islands, reefs and the base; **autopilot** uses the same planner to bring you home, and
    docking puts you back on the base beside the boathouse. Islands (`world/islandField.ts`) are
-   seeded per save (`sea.seed`), one chance per 140 m grid cell out to the 950 m storm wall; their
-   height function feeds `Terrain.groundHeight`, the water shader (lagoon colour and surf from the
-   same coastline formula) and gameplay alike. `world/Islands.ts` builds island meshes near the
+   seeded per save (`sea.seed`), one chance per 220 m grid cell out to the 950 m storm wall, 16–48 m
+   in radius (bigger further out), with bays and headlands (four coastline harmonics) and several
+   hills each — rolling on palm isles, 10–20 m crags on rock isles, dunes on wrecks, a flat temple
+   mound on ruins. Their height function feeds `Terrain.groundHeight`, the water shader (lagoon
+   colour and surf from the same coastline formula) and gameplay alike. Autopilot and tapped courses
+   plan a waypoint round any island (or the base) across the line (`Voyage.waypoint`), with short
+   feelers for the shallows and a brief reverse if the hull gets wedged. `world/Islands.ts` builds island meshes near the
    camera and drops them again, and scatters **finds** on the beaches (`FINDS` in `content.ts`):
    materials land at once, treasures wait in the Bag and sell like fish — coins still only come
    from selling. Emptied spots refill after `FIND_RESPAWN_MS`. Eight **ocean legends** (`sea: true`

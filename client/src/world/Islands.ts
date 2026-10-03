@@ -10,15 +10,15 @@ import { C, barrel, bush, crate } from '../city/props';
 import { Store } from '../state/Store';
 import { Rng, mulberry32, noise2, smoothstep } from '../util/math';
 import { Particles } from './Effects';
-import { IslandDef, islandHeight, islandR, islandsNear } from './islandField';
+import { IslandDef, islandHeight, islandR, islandsNear, reach } from './islandField';
 import { broadleafTree, fern, islandPalm, stone } from './flora';
 import { Kit, disposeGroup } from './Kit';
 
 export interface IslandItem { isl: IslandDef; idx: number; find: FindDef; pos: THREE.Vector3; obj: THREE.Group; phase: number }
-interface Loaded { isl: IslandDef; group: THREE.Group; ground: THREE.Mesh; surf: Surface; items: IslandItem[] }
+interface Loaded { isl: IslandDef; group: THREE.Group; ground: THREE.Mesh; scenery: THREE.Group; shadows: boolean; surf: Surface; items: IslandItem[] }
 
-const LOAD_R = 260;
-const DROP_R = 320;
+const LOAD_R = 230;
+const DROP_R = 280;
 
 const SAND = new THREE.Color('#e2c78f');
 const WET = new THREE.Color('#cdb27a');
@@ -30,35 +30,26 @@ const ROCK = new THREE.Color('#a9b0a6');
 const GROUND_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
 const HIT_MAT = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
 
-const S = 64, LAND = 14, SHELF = 7;
+const SHELF = 8;
+const FOREST = new THREE.Color('#3f7f3a');
+const DIRT = new THREE.Color('#9a8060');
 
-/** Radial ground mesh: land rings out to the shore, then the shelf down to the deep. Also returns
- *  `surf`, the height of the mesh *as rendered* at a local (x, z): props and feet stand on that
- *  rather than the smooth height formula the coarse mesh only approximates (which is what left
- *  trees and rocks hovering over the sand). */
+/** Radial ground mesh: land rings out to the shore, then the shelf down to the deep, about a metre
+ *  apart however big the island is. Also returns `surf`, the height of the mesh *as rendered* at a
+ *  local (x, z): props and feet stand on that rather than the smooth height formula the mesh only
+ *  approximates (which is what left trees and rocks hovering over the sand). */
 function groundMesh(isl: IslandDef): { mesh: THREE.Mesh; surf: Surface } {
+  const S = Math.max(64, Math.min(180, Math.round((Math.PI * 2 * isl.r) / 1.3)));
+  const LAND = Math.max(14, Math.min(40, Math.round(isl.r / 1.05)));
   const rings = LAND + SHELF;
   const pos: number[] = [];
-  const col: number[] = [];
-  const c = new THREE.Color();
   for (let j = 0; j <= rings; j++) {
     for (let k = 0; k < S; k++) {
       const th = (k / S) * Math.PI * 2;
       const R = islandR(isl, th);
       const dist = j <= LAND ? R * Math.max(0.002, j / LAND) : R + ((j - LAND) / SHELF) * isl.skirt;
       const x = Math.cos(th) * dist, z = Math.sin(th) * dist;
-      const wx = isl.x + x, wz = isl.z + z;
-      const h = islandHeight(isl, wx, wz);
-      pos.push(x, h, z);
-      if (h < 0) c.copy(WET).lerp(DEEP, smoothstep(0.3, 5.5, -h));
-      else if (h < 0.62) c.copy(SAND);
-      else {
-        c.copy(GRASS).lerp(GRASS2, 0.5 + 0.5 * noise2(wx * 0.3, wz * 0.3, 5));
-        if (isl.kind === 'rock' || h > 3.2) c.lerp(ROCK, smoothstep(1.6, 3.4, h) * (isl.kind === 'rock' ? 1 : 0.6));
-        if (isl.kind === 'ruins') c.lerp(SAND, 0.25);
-      }
-      c.multiplyScalar(0.95 + 0.08 * noise2(wx * 0.8, wz * 0.8, 9));
-      col.push(c.r, c.g, c.b);
+      pos.push(x, islandHeight(isl, isl.x + x, isl.z + z), z);
     }
   }
   const idx: number[] = [];
@@ -70,9 +61,32 @@ function groundMesh(isl: IslandDef): { mesh: THREE.Mesh; surf: Surface } {
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.setIndex(idx);
   geo.computeVertexNormals();
+  // colour by height and slope: wet sand, beach, meadow, darker woods up high, bare rock and
+  // earth on the steep bits and the peaks
+  const nrm = geo.attributes.normal as THREE.BufferAttribute;
+  const col = new Float32Array((pos.length / 3) * 3);
+  const c = new THREE.Color();
+  const rocky = isl.kind === 'rock';
+  for (let i = 0; i < pos.length / 3; i++) {
+    const h = pos[i * 3 + 1], wx = isl.x + pos[i * 3], wz = isl.z + pos[i * 3 + 2];
+    const slope = 1 - nrm.getY(i);
+    if (h < 0) c.copy(WET).lerp(DEEP, smoothstep(0.3, 5.5, -h));
+    else if (h < 0.62) c.copy(SAND);
+    else {
+      c.copy(GRASS).lerp(GRASS2, 0.5 + 0.5 * noise2(wx * 0.12, wz * 0.12, 5));
+      c.lerp(FOREST, smoothstep(2.5, 5, h) * 0.6);
+      if (isl.kind === 'wreck') c.lerp(SAND, 0.45 * (0.5 + 0.5 * noise2(wx * 0.2, wz * 0.2, 2)));
+      if (isl.kind === 'ruins') c.lerp(SAND, 0.2);
+      c.lerp(DIRT, smoothstep(0.12, 0.3, slope) * 0.7);
+      c.lerp(ROCK, Math.max(smoothstep(0.22, 0.45, slope), smoothstep(rocky ? 3 : 6, rocky ? 6 : 9, h)) * (rocky ? 1 : 0.85));
+      c.lerp(SAND, 1 - smoothstep(0.62, 0.9, h)); // blend the grass line into the beach
+    }
+    c.multiplyScalar(0.95 + 0.08 * noise2(wx * 0.8, wz * 0.8, 9));
+    col.set([c.r, c.g, c.b], i * 3);
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
   const mesh = new THREE.Mesh(geo, GROUND_MAT);
   mesh.receiveShadow = true;
   const Rk = Array.from({ length: S }, (_, k) => islandR(isl, (k / S) * Math.PI * 2));
@@ -120,21 +134,34 @@ function landSpot(isl: IslandDef, surf: Surface, rng: Rng, f0: number, f1: numbe
 function scenery(isl: IslandDef, surf: Surface) {
   const rng = mulberry32(isl.seed + 11);
   const k = new Kit();
-  const at = (f0: number, f1: number, r: number, fn: (x: number, y: number, z: number, th: number) => void) => {
+  const at = (f0: number, f1: number, r: number, fn: (x: number, y: number, z: number, th: number) => unknown) => {
     const p = landSpot(isl, surf, rng, f0, f1, r);
     if (p) fn(p.x, p.h, p.z, p.th);
   };
-  const lush = isl.kind === 'palm';
-  const palms = lush ? 4 + Math.floor(rng() * 4) : isl.kind === 'rock' ? 1 : 2 + Math.floor(rng() * 2);
-  for (let i = 0; i < palms; i++) at(0.15, 0.7, 0.4, (x, y, z) => islandPalm(k, x, y, z, rng, 0.85 + rng() * 0.4));
-  const trees = lush ? 1 + Math.floor(rng() * 3) : isl.kind === 'ruins' ? 2 : 1;
-  for (let i = 0; i < trees; i++) at(0, 0.45, 1.2, (x, y, z) => broadleafTree(k, x, y, z, rng, 0.9 + rng() * 0.5));
-  for (let i = 0; i < (lush ? 6 : 3); i++) at(0.1, 0.75, 0.5, (x, y, z) => fern(k, x, y, z, rng, 0.8 + rng() * 0.5));
-  for (let i = 0; i < 2 + Math.floor(rng() * 3); i++) at(0.1, 0.7, 0.5, (x, y, z) => bush(k, x, y - 0.12, z, rng, 0.8 + rng() * 0.4, rng() < 0.4));
-  const rocks = isl.kind === 'rock' ? 10 : 4;
-  for (let i = 0; i < rocks; i++) {
-    const size = 0.4 + rng() * (isl.kind === 'rock' ? 1.5 : 0.6);
+  // more island, more of everything (capped so a big one stays cheap to draw)
+  const A = Math.max(1, Math.min(9, (isl.r / 13) ** 2));
+  const n = (base: number, cap: number) => Math.min(cap, Math.round(base * A * (0.8 + rng() * 0.4)));
+  const kind = isl.kind;
+  const palms = n(kind === 'palm' ? 4.5 : kind === 'rock' ? 0.8 : 2.5, 24);
+  for (let i = 0; i < palms; i++) at(0.12, 0.85, 0.4, (x, y, z) => y < 6 && islandPalm(k, x, y, z, rng, 0.85 + rng() * 0.45));
+  const trees = n(kind === 'rock' ? 0.8 : kind === 'wreck' ? 0.5 : 1.6, 16);
+  for (let i = 0; i < trees; i++) at(0, 0.7, 1.2, (x, y, z) => broadleafTree(k, x, y, z, rng, 0.9 + rng() * 0.6));
+  for (let i = 0; i < n(kind === 'palm' ? 5 : 3, 26); i++) at(0.1, 0.85, 0.5, (x, y, z) => fern(k, x, y, z, rng, 0.8 + rng() * 0.5));
+  for (let i = 0; i < n(2.5, 18); i++) at(0.1, 0.8, 0.5, (x, y, z) => bush(k, x, y - 0.12, z, rng, 0.8 + rng() * 0.4, rng() < 0.4));
+  for (let i = 0; i < n(kind === 'rock' ? 9 : 3, 40); i++) {
+    const size = 0.4 + rng() * (kind === 'rock' ? 1.6 : 0.7);
     at(0.05, 0.95, size * 0.8, (x, y, z) => stone(k, x, y, z, size, rng));
+  }
+  // boulders crowning the high hills
+  for (const p of isl.peaks) {
+    if (p.flat || p.h < 3) continue;
+    for (let i = 0; i < 3 + Math.floor(rng() * 4); i++) {
+      const a = rng() * 6.28, d = rng() * p.r * isl.r * 0.35;
+      const x = p.x * isl.r + Math.cos(a) * d, z = p.z * isl.r + Math.sin(a) * d;
+      const size = 0.8 + rng() * 1.4;
+      const y = footing(surf, x, z, size * 0.6);
+      if (y !== null) stone(k, x, y, z, size, rng, '#a9b0a6');
+    }
   }
   if (isl.kind === 'wreck') {
     // a fishing boat that never made it home, keeled over and half buried in the beach
@@ -153,10 +180,12 @@ function scenery(isl: IslandDef, surf: Surface) {
     });
   }
   if (isl.kind === 'ruins') {
-    at(0, 0.3, 3, (x, _y, z) => {
-      // a ring of old columns around a broken altar, each standing on its own footing
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2 + rng() * 0.2, r = 2.4;
+    const mound = isl.peaks[0];
+    ((fn: (x: number, y: number, z: number) => void) => fn(mound.x * isl.r, 0, mound.z * isl.r))((x, _y, z) => {
+      // a ring of old columns around a broken altar on the flat-topped mound, each on its own footing
+      const cols = Math.min(10, 6 + Math.floor(isl.r / 12));
+      for (let i = 0; i < cols; i++) {
+        const a = (i / cols) * Math.PI * 2 + rng() * 0.2, r = 2.4 + cols * 0.15;
         const cx = x + Math.cos(a) * r, cz = z + Math.sin(a) * r;
         const y0 = footing(surf, cx, cz, 0.35);
         if (y0 === null) continue;
@@ -242,7 +271,7 @@ function findModel(id: string) {
 /** The finds an island rolls (stable per island: the same spots and items each visit). */
 function rollFinds(isl: IslandDef, surf: Surface) {
   const rng = mulberry32(isl.seed + 23);
-  const n = 3 + Math.floor(rng() * 3) + (isl.r > 14 ? 1 : 0);
+  const n = Math.min(12, 3 + Math.floor(rng() * 3) + Math.floor(isl.r / 9));
   const pool = FINDS.filter((f) => !f.minOff || isl.off >= f.minOff);
   const w = pool.map((f) => f.weight * (f.favours === isl.kind ? 2.5 : 1));
   const total = w.reduce((a, b) => a + b, 0);
@@ -285,7 +314,7 @@ export class Islands {
   /** Ground height as rendered at a world point (for feet on the sand), or null off any island. */
   groundAt(x: number, z: number): number | null {
     for (const l of this.loaded.values()) {
-      if (Math.hypot(x - l.isl.x, z - l.isl.z) > l.isl.r * 1.3 + l.isl.skirt) continue;
+      if (Math.hypot(x - l.isl.x, z - l.isl.z) > reach(l.isl)) continue;
       return l.surf(x - l.isl.x, z - l.isl.z);
     }
     return null;
@@ -304,8 +333,9 @@ export class Islands {
     const group = new THREE.Group();
     group.position.set(isl.x, 0, isl.z);
     const { mesh: ground, surf } = groundMesh(isl);
-    group.add(ground, scenery(isl, surf));
-    const l: Loaded = { isl, group, ground, surf, items: [] };
+    const props = scenery(isl, surf);
+    group.add(ground, props);
+    const l: Loaded = { isl, group, ground, scenery: props, shadows: true, surf, items: [] };
     this.spawnItems(l);
     this.group.add(group);
     this.loaded.set(isl.key, l);
@@ -353,6 +383,14 @@ export class Islands {
       if (Math.hypot(l.isl.x - center.x, l.isl.z - center.z) > DROP_R) this.unload(l);
     }
     this.nearest = near.slice(0, 8);
+    // only islands near the camera cast shadows: a forest is a lot of geometry to draw twice
+    for (const l of this.loaded.values()) {
+      const want = Math.hypot(l.isl.x - center.x, l.isl.z - center.z) < l.isl.r + 70;
+      if (want !== l.shadows) {
+        l.shadows = want;
+        l.scenery.traverse((o) => ((o as THREE.Mesh).isMesh ? (o.castShadow = want) : 0));
+      }
+    }
 
     // the tide brings new finds to beaches you emptied a while ago
     this.respawnT += dt;

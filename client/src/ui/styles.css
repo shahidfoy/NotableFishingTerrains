@@ -240,7 +240,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .pin span { display: inline-flex; align-items: center; gap: 3px; }
 .pin .ic { width: 18px; height: 18px; }
 .pin.home { background: #ffe0d6; }
-.pin.legend { background: #3a3024; color: var(--cream); border-color: #e0455f; animation: pulse 1.2s ease-in-out infinite; }
+.pin.legend { background: #3a3024; color: var(--cream); border-color: #e0455f; animation: pinglow 1.6s ease-in-out infinite; }
+/* glow, never transform: the marker's position lives in its transform */
+@keyframes pinglow { 50% { box-shadow: var(--shadow), 0 0 0 5px rgba(224, 69, 95, 0.35); } }
 .pin .arrow { display: none; position: absolute; left: 50%; top: 50%; width: 0; height: 0; margin: -7px 0 0 -6px; border-left: 12px solid var(--ink); border-top: 7px solid transparent; border-bottom: 7px solid transparent; transform-origin: 6px 7px; }
 .pin.edge .arrow { display: block; }
 .curtain { position: absolute; inset: 0; background: #bfe8e4; z-index: 30; opacity: 0; pointer-events: none; transition: opacity 0.3s; }
