@@ -336,7 +336,11 @@ export class Player {
       if (walkable(nx, nz)) (pos.x = nx), (pos.z = nz);
       else if (walkable(nx, pos.z)) pos.x = nx;
       else if (walkable(pos.x, nz)) pos.z = nz;
-      else if (this.path.length) this.path.shift();
+      else if (this.path.length) {
+        // blocked: skip this waypoint, and if it was the last one, still finish the errand from here
+        this.path.shift();
+        if (!this.path.length) this.arrive();
+      }
       this.goalFacing = Math.atan2(vel.x, vel.z);
     }
     pos.y = heightAt(pos.x, pos.z);
