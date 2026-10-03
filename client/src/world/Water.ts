@@ -73,10 +73,10 @@ void main() {
     if (is.z <= 0.0) continue;
     vec2 d = p - is.xy;
     float dist = length(d);
-    if (dist > is.z * 1.3 + is.w) continue;
+    if (dist > is.z * 1.42 + is.w) continue;
     float th = atan(d.y, d.x);
     vec4 ph = uIslP[i];
-    float R = is.z * (1.0 + 0.12 * sin(th + ph.x) + 0.1 * sin(2.0 * th + ph.y) + 0.06 * sin(3.0 * th + ph.z));
+    float R = is.z * (1.0 + 0.15 * sin(th + ph.x) + 0.13 * sin(2.0 * th + ph.y) + 0.08 * sin(3.0 * th + ph.z) + 0.06 * sin(5.0 * th + ph.w));
     depth = min(depth, 6.0 * pow(clamp((dist - R) / is.w, 0.0, 1.0), 0.8));
   }
   float dn = clamp(depth / 5.0, 0.0, 1.0);
@@ -184,7 +184,7 @@ export class Water {
       const isl = islands[i];
       if (isl) {
         this.isl[i].set(isl.x, isl.z, isl.r, isl.skirt);
-        this.islP[i].set(isl.ph[0], isl.ph[1], isl.ph[2], 0);
+        this.islP[i].set(isl.ph[0], isl.ph[1], isl.ph[2], isl.ph[3]);
       } else this.isl[i].set(0, 0, 0, 1);
     }
   }

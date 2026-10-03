@@ -13,7 +13,7 @@ const LEAF = ['#5e9f4c', '#6fb34f', '#4f8f3f', '#7dbb5b'];
 
 /** A folded leaf blade arching out from `base` toward `yaw`, drooping at the tip. */
 function frond(k: Kit, base: THREE.Vector3, yaw: number, len: number, width: number, rise: number, droop: number, color: string) {
-  const N = 12;
+  const N = 7; // enough to curve; islands carry hundreds of these
   const dx = Math.cos(yaw), dz = Math.sin(yaw);
   const sx = -dz, sz = dx; // horizontal, across the blade
   const pos: number[] = [];
@@ -66,13 +66,13 @@ export function islandPalm(k: Kit, x: number, y: number, z: number, rng: Rng, sc
     prev = p;
   }
   const top = prev;
-  const n = 9 + Math.floor(rng() * 3);
+  const n = 8 + Math.floor(rng() * 3);
   const base = pick4(rng);
   for (let f = 0; f < n; f++) {
     const a = (f / n) * Math.PI * 2 + rng() * 0.35;
     frond(k, top, a, (2.4 + rng() * 0.9) * scale, 0.42 * scale, 0.55 + rng() * 0.25, 1.15 + rng() * 0.35, shade(base, 0.85 + rng() * 0.3));
   }
-  for (let f = 0; f < 3; f++) frond(k, top, rng() * 6.28, 1.4 * scale, 0.28 * scale, 1.2, 0.5, shade(base, 1.15)); // young fronds, still upright
+  for (let f = 0; f < 2; f++) frond(k, top, rng() * 6.28, 1.4 * scale, 0.28 * scale, 1.2, 0.5, shade(base, 1.15)); // young fronds, still upright
   for (let i = 0; i < 4; i++) k.sphere(0.15 * scale, i % 2 ? '#6b4a2b' : '#7d8a3a', { x: top.x + Math.cos(i * 1.7) * 0.22 * scale, y: top.y - 0.22 * scale, z: top.z + Math.sin(i * 1.7) * 0.22 * scale }, 7, 6);
 }
 
@@ -104,14 +104,14 @@ export function broadleafTree(k: Kit, x: number, y: number, z: number, rng: Rng,
 /** A low fan of fern fronds, for the ground between trees. */
 export function fern(k: Kit, x: number, y: number, z: number, rng: Rng, scale = 1) {
   const base = V(x, y + 0.05, z);
-  const n = 6 + Math.floor(rng() * 3);
+  const n = 5 + Math.floor(rng() * 2);
   const color = pick4(rng);
   for (let f = 0; f < n; f++) frond(k, base, (f / n) * 6.28 + rng() * 0.4, (0.9 + rng() * 0.4) * scale, 0.2 * scale, 0.9, 1.1, shade(color, 0.9 + rng() * 0.3));
 }
 
 /** A lumpy weathered stone, sunk into the ground so it never perches. */
 export function stone(k: Kit, x: number, y: number, z: number, size: number, rng: Rng, color = '#b9c2b8') {
-  let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(1, 2);
+  let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(1, size > 1 ? 2 : 1);
   g.deleteAttribute('normal');
   g.deleteAttribute('uv');
   g = mergeVertices(g);

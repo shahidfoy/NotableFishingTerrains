@@ -831,7 +831,7 @@ export class Game {
     const v = this.voyage;
     const p = point.clone().setY(0);
     const dx = v.pos.x - p.x, dz = v.pos.z - p.z, d = Math.hypot(dx, dz) || 1;
-    for (let i = 0; i < 80 && groundHeight(p.x, p.z) > -1.6; i++) (p.x += (dx / d) * 0.75), (p.z += (dz / d) * 0.75);
+    for (let i = 0; i < 220 && groundHeight(p.x, p.z) > -1.6; i++) (p.x += (dx / d) * 0.75), (p.z += (dz / d) * 0.75);
     v.setCourse(p);
     this.hud.hint(`Sailing for ${name}…`, 'info');
   }
@@ -1045,7 +1045,7 @@ export class Game {
       range,
       bound: SEA_BOUND,
       islands: ISLANDS.filter((i) => charted.has(i.key) || Math.hypot(i.x - v.pos.x, i.z - v.pos.z) < range * 0.7).map((i) => ({ x: i.x, z: i.z, r: i.r, charted: charted.has(i.key) })),
-      sightings: this.seaLife.list.filter((x) => !x.fade).map((x) => ({ x: x.at.x, z: x.at.z, color: '#e0455f' })),
+      sightings: this.seaLife.list.filter((x) => !x.fade).map((x) => ({ x: x.x, z: x.z, color: '#e0455f' })),
       autopilot: v.autopilot,
     });
     const pins: Pin[] = [];
@@ -1054,17 +1054,16 @@ export class Game {
       const q = new THREE.Vector3(x, y, z);
       const behind = q.clone().applyMatrix4(cam.matrixWorldInverse).z > 0;
       q.project(cam);
-      let nx = q.x, ny = q.y;
-      if (behind) (nx = -nx * 50), (ny = -ny * 50);
-      const onScreen = !behind && Math.abs(nx) < 0.9 && Math.abs(ny) < 0.8;
-      pins.push({ id, x: (nx * 0.5 + 0.5) * this.app.clientWidth, y: (-ny * 0.5 + 0.5) * this.app.clientHeight, onScreen, html, cls });
+      pins.push({ id, x: (q.x * 0.5 + 0.5) * this.app.clientWidth, y: (-q.y * 0.5 + 0.5) * this.app.clientHeight, behind, html, cls });
     };
     if (v.distHome > 40) pin('home', v.home.x, 3, v.home.z, `<i class="ic">${icon.home}</i>Home · ${Math.round(v.distHome)} m`, 'home');
+    // a sighting's marker stays on the spot where it surfaced (where to fish), not on the creature
+    // itself as it circles, and its distance only ticks over every 5 m
     for (const sg of this.seaLife.list) {
       if (sg.fade) continue;
       const known = !!this.store.data.journal[sg.species.id];
-      const d = Math.hypot(sg.at.x - p.x, sg.at.z - p.z);
-      pin(`sg-${sg.species.id}`, sg.at.x, 5, sg.at.z, `${known ? sg.species.name : '???'} · ${Math.round(d)} m`, 'legend');
+      const d = Math.hypot(sg.x - p.x, sg.z - p.z);
+      pin(`sg-${sg.species.id}`, sg.x, 4, sg.z, `${known ? sg.species.name : '???'} · ${Math.max(5, Math.round(d / 5) * 5)} m`, 'legend');
     }
     this.hud.pins(pins);
   }
