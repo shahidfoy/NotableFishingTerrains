@@ -17,6 +17,9 @@ import type { DragonSea } from './Serpent';
 type Phase = 'idle' | 'windup' | 'casting' | 'waiting' | 'nibble' | 'bite' | 'fight' | 'landing' | 'reelback' | 'haul';
 
 export interface CatchInfo { species: Species; size: number; value: number }
+
+/** How big the catch is drawn: true to size, but huge species top out so they fit the screen. */
+const hookedScale = (size: number) => clamp(size / 60, 0.5, 4.2);
 /** Where the bobber landed — decides which species can possibly be on the other end. */
 interface Spot { depth: number; offshore: number; reef: boolean; sea: boolean; island: boolean; hotspot: Species | null }
 /** What the open ocean adds to a cast (only set while you are out on your boat). */
@@ -121,6 +124,8 @@ export class Fishing {
   private dip = 0;
   private biter = -1;
   private catch: CatchInfo | null = null;
+  /** What's coming for the bait: rolled when it starts its approach, so its silhouette is the catch. */
+  private pending: CatchInfo | null = null;
   private fightF = 1;
   private tension = 0;
   private progress = 0;
@@ -237,7 +242,7 @@ export class Fishing {
     this.timer = (2.5 + Math.random() * 5) * this.store.lureTier.bite;
     this.particles.splash(this.bobPos.x, this.bobPos.z, 10, 0.6);
     this.ripples.spawn(this.bobPos.x, this.bobPos.z, 1.6, 1.2);
-    this.biter = this.school.attract(this.bobPos);
+    this.recruit();
     this.hooks.hint('Wait for a bite…');
     this.hooks.action('Reel in');
   }
@@ -268,13 +273,27 @@ export class Fishing {
     setTimeout(() => this.phase === 'waiting' && this.hooks.hint('Wait for a bite…'), 1400);
     this.biter = -1;
     setTimeout(() => {
-      if (this.phase === 'waiting' && this.biter < 0) this.biter = this.school.attract(this.bobPos);
+      if (this.phase === 'waiting' && this.biter < 0) this.recruit();
     }, 1500);
   }
 
   private releaseBiter() {
     if (this.biter >= 0) this.school.flee(this.biter, this.bobPos);
     this.biter = -1;
+    this.pending = null; // whatever comes next is a fresh roll
+  }
+
+  /**
+   * Decide what's on the other end, then send its silhouette in: a turtle shadow means a turtle on
+   * the hook, a squid shadow a squid. Dragons don't show until they strike.
+   */
+  private recruit() {
+    const c = (this.pending = this.rollSpecies());
+    if (DRAGON_LOOKS[c.species.id]) {
+      this.biter = -1;
+      return;
+    }
+    this.biter = this.school.attract(this.bobPos, { id: hasCreatureModel(c.species.id) ? c.species.id : null, scale: hookedScale(c.size) });
   }
 
   /** Which species could take the bait here, given the water and the player's gear. */
@@ -318,7 +337,8 @@ export class Fishing {
   }
 
   private strike() {
-    this.catch = this.rollSpecies();
+    this.catch = this.pending ?? this.rollSpecies();
+    this.pending = null;
     const { species, size } = this.catch;
     const k = (size - species.size[0]) / (species.size[1] - species.size[0]);
     this.fightF = species.fight * (0.85 + 0.4 * k);
@@ -336,7 +356,7 @@ export class Fishing {
     this.hooked.material = own ? this.creatureMat : this.hookedMat;
     this.creatureFx.uStyle.value = motionStyle(species.id);
     // huge species would swallow the screen at true scale, so the silhouette tops out
-    this.hooked.scale.setScalar(clamp(size / 60, 0.5, 4.2));
+    this.hooked.scale.setScalar(hookedScale(size));
     // anything serpent-shaped (the shrine dragons, the World Serpent) fights as the full 3D serpent
     this.dragonHooked = !!DRAGON_LOOKS[species.id];
     this.hooked.visible = !this.dragonHooked;
@@ -448,7 +468,7 @@ export class Fishing {
           this.timer = 2 + Math.random() * 4;
           this.hooks.action('Reel in');
           setTimeout(() => {
-            if (this.phase === 'waiting' && this.biter < 0) this.biter = this.school.attract(this.bobPos);
+            if (this.phase === 'waiting' && this.biter < 0) this.recruit();
           }, 1200);
         }
         break;

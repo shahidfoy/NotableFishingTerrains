@@ -4,7 +4,10 @@
 // nearest fish to swim up and nibble the bait.
 // Not everything down there is a fish: once creatures.glb has loaded, part of the school becomes
 // rays, sharks, turtles, jellies, squid and octopus (one instanced draw call per shape), each with
-// its own size, depth, pace and way of moving (see SHAPES). Only real fish come to the bait.
+// its own size, depth, pace and way of moving (see SHAPES).
+// Whatever comes for the bait is the creature you'll hook: the controller rolls the catch first and
+// asks for that look. A plain fish or a shape the school has sends the nearest one of its kind;
+// anything else (a crab, a lobster, a whale...) arrives as a lone "visitor" silhouette of its own.
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -128,6 +131,11 @@ const SHAPES: Record<'coast' | 'ocean', Shape[]> = {
   ],
 };
 const SILHOUETTE = '#12404c';
+/** `kind` of the visitor slot: the one-off silhouette for a creature the school has no shape for. */
+const VISITOR = -2;
+
+/** What should swim up to the bait: a creature model id (null for a plain fish) at the hooked scale. */
+export interface BiterLook { id: string | null; scale: number }
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
 const range = (r: [number, number]) => r[0] + Math.random() * (r[1] - r[0]);
 
@@ -139,6 +147,8 @@ interface Fish {
   pace: number; paceGoal: number; paceTimer: number;
   /** Index into the school's shapes (-1 for a plain fish) and the instance slot in that shape's mesh. */
   kind: number; slot: number;
+  /** Its own scale while it's standing in for a hooked catch of a different size. */
+  base?: number;
 }
 
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -151,6 +161,12 @@ export class FishSchool {
   private shapes: Shape[];
   /** Per shape, once the creature pack is in: its instanced mesh and swim attribute. */
   private kinds: ({ mesh: THREE.InstancedMesh; swim: THREE.InstancedBufferAttribute } | undefined)[] = [];
+  private visitor: THREE.Mesh;
+  private visitorIdx: number;
+  private visitorFishGeo = fishGeometry();
+  private visitorMats: { fish: THREE.MeshBasicMaterial; creature: THREE.MeshBasicMaterial };
+  private visitorSwim: { value: THREE.Vector3 };
+  private visitorStyle: { value: number };
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
@@ -197,6 +213,21 @@ export class FishSchool {
         pace: 1, paceGoal: 1, paceTimer: Math.random() * 2, kind: -1, slot: i,
       });
     }
+    // one extra slot for the visitor, hidden until a creature the school can't show comes to the bait
+    this.visitorIdx = this.fish.length;
+    this.fish.push({
+      pos: new THREE.Vector3(), target: new THREE.Vector3(), heading: 0, vel: 0, turn: 0, speed: 1, scale: 1, phase: 0,
+      mode: 'hidden', timer: 0, depth: -0.5, pace: 1, paceGoal: 1, paceTimer: 1, kind: VISITOR, slot: 0,
+    });
+    const params = { color: SILHOUETTE, transparent: true, opacity: 0.5, depthWrite: false };
+    this.visitorMats = { fish: new THREE.MeshBasicMaterial(params), creature: new THREE.MeshBasicMaterial(params) };
+    this.visitorSwim = swimmable(this.visitorMats.fish);
+    this.visitorStyle = creatureMotion(this.visitorMats.creature, this.visitorSwim).uStyle;
+    this.visitor = new THREE.Mesh(this.visitorFishGeo, this.visitorMats.fish);
+    this.visitor.visible = false;
+    this.visitor.frustumCulled = false;
+    this.visitor.renderOrder = 1;
+    this.group.add(this.visitor);
     preloadCreatures().then((p) => p && this.addShapes(slots));
   }
 
@@ -239,20 +270,62 @@ export class FishSchool {
     return out.set(0, 0, 14);
   }
 
-  /** Nearest wandering fish within `maxDist`, sent to `at`. Returns its index or -1. */
-  attract(at: THREE.Vector3, maxDist = 14) {
+  /**
+   * Send something that looks like `look` to `at`: the nearest wandering member of the school with
+   * that shape (within `maxDist`), or else the visitor wearing the creature's own model. Without a
+   * look, any plain fish. Returns its index, or -1 if nothing could come.
+   */
+  attract(at: THREE.Vector3, look?: BiterLook, maxDist = 14) {
+    const kind = look?.id ? this.shapes.findIndex((s) => s.id === look.id) : -1;
+    const schooled = !look?.id || (kind >= 0 && !!this.kinds[kind]);
     let best = -1, bd = maxDist;
-    this.fish.forEach((f, i) => {
-      if (f.mode !== 'wander' || f.kind >= 0) return;
-      const d = Math.hypot(f.pos.x - at.x, f.pos.z - at.z);
-      if (d < bd) (bd = d), (best = i);
-    });
+    if (schooled) {
+      this.fish.forEach((f, i) => {
+        if (f.mode !== 'wander' || f.kind !== kind) return;
+        const d = Math.hypot(f.pos.x - at.x, f.pos.z - at.z);
+        if (d < bd) (bd = d), (best = i);
+      });
+    }
+    if (best < 0 && look?.id) return this.sendVisitor(at, look.id, look.scale);
     if (best >= 0) {
       const f = this.fish[best];
       f.mode = 'attract';
       f.target.set(at.x, 0, at.z);
+      if (look) {
+        f.base ??= f.scale;
+        f.scale = look.scale; // it's about to become the hooked catch, so match its size
+      }
     }
     return best;
+  }
+
+  /** The visitor swims in from a few metres off, wearing creature `id`'s silhouette. */
+  private sendVisitor(at: THREE.Vector3, id: string, scale: number) {
+    const geo = creatureGeometry(id);
+    if (!geo) return -1;
+    const f = this.fish[this.visitorIdx];
+    this.visitor.geometry = geo;
+    this.visitor.material = this.visitorMats.creature;
+    this.visitorStyle.value = motionStyle(id);
+    for (let i = 0; i < 12; i++) {
+      const a = Math.random() * Math.PI * 2, r = 6 + Math.random() * 3;
+      f.pos.set(at.x + Math.cos(a) * r, 0, at.z + Math.sin(a) * r);
+      if (groundHeight(f.pos.x, f.pos.z) < -1.0) break;
+    }
+    f.heading = Math.atan2(at.x - f.pos.x, at.z - f.pos.z);
+    f.vel = 0.8;
+    f.scale = scale;
+    f.depth = -0.45 - Math.min(0.5, scale * 0.1);
+    f.mode = 'attract';
+    f.target.set(at.x, 0, at.z);
+    return this.visitorIdx;
+  }
+
+  /** Back to its own size once it's no longer standing in for a catch. */
+  private unstand(f: Fish) {
+    if (f.base === undefined) return;
+    f.scale = f.base;
+    f.base = undefined;
   }
 
   /** Position of fish i (for the controller to know when it arrived). */
@@ -276,6 +349,11 @@ export class FishSchool {
   respawn(i: number) {
     const f = this.fish[i];
     if (!f) return;
+    if (f.kind === VISITOR) {
+      f.mode = 'hidden';
+      return;
+    }
+    this.unstand(f);
     this.randomSpot(f.pos);
     f.mode = 'wander';
     f.vel = 0;
@@ -288,8 +366,10 @@ export class FishSchool {
     this.fish.forEach((f, i) => {
       const sh = f.kind >= 0 ? this.shapes[f.kind] : null;
       const own = f.kind >= 0 ? this.kinds[f.kind] : undefined;
+      const visitor = f.kind === VISITOR;
+      if (visitor) this.visitor.visible = f.mode !== 'hidden';
       if (f.mode === 'hidden') {
-        this.mesh.setMatrixAt(i, ZERO);
+        if (!visitor) this.mesh.setMatrixAt(i, ZERO);
         own?.mesh.setMatrixAt(f.slot, ZERO);
         return;
       }
@@ -311,7 +391,14 @@ export class FishSchool {
       if (f.mode === 'flee') {
         (speed = 4), (turnRate = 7);
         f.timer -= dt;
-        if (f.timer <= 0) (f.mode = 'wander'), this.randomSpot(f.target);
+        if (f.timer <= 0) {
+          if (visitor) f.mode = 'hidden'; // it's gone back where it came from
+          else {
+            f.mode = 'wander';
+            this.unstand(f);
+            this.randomSpot(f.target);
+          }
+        }
       }
       if (f.mode === 'wander' && dist < 1.2) this.randomSpot(f.target);
 
@@ -337,6 +424,13 @@ export class FishSchool {
       this.e.set(0, f.heading, THREE.MathUtils.clamp(-f.turn * 0.08, -0.25, 0.25));
       this.q.setFromEuler(this.e);
       this.m.compose(f.pos, this.q, this.s.setScalar(f.scale));
+      if (visitor) {
+        this.visitor.position.copy(f.pos);
+        this.visitor.quaternion.copy(this.q);
+        this.visitor.scale.setScalar(f.scale);
+        this.visitorSwim.value.set(f.phase, amp, bendTurn);
+        return;
+      }
       const out = own ? (own.swim.array as Float32Array) : sw;
       const at = own ? f.slot : i;
       out[at * 3] = f.phase;
