@@ -3,15 +3,19 @@
 // a ghostly marlin glinting under the surface, kraken arms breaking water, a turtle with an
 // island on its back, or the World Serpent itself. Fishing within SIGHT_RADIUS of one makes that
 // creature far likelier to take the bait (see Fishing.rollSpecies) — if your gear can hold it.
+// The whales, the siren ray, the kraken and the turtle use the Blender-built models in
+// creatures.glb when it has loaded (fishing/Creatures.ts), and their old shapes otherwise.
 
 import * as THREE from 'three';
 import { SEA_BOUND, SPECIES, Species } from '../data/content';
 import { sonarSightings } from '../data/ships';
 import { palm } from '../city/props';
+import { creatureGeometry, creatureMotion, motionStyle, preloadCreatures } from '../fishing/Creatures';
 import { fishGeometry, swimmable } from '../fishing/FishSchool';
 import { Serpent } from '../fishing/Serpent';
 import { mulberry32 } from '../util/math';
 import { Particles, Ripples } from './Effects';
+import { islandPalm } from './flora';
 import { Kit, disposeGroup } from './Kit';
 import { groundHeight } from './Terrain';
 
@@ -44,6 +48,23 @@ export interface Sighting {
   serpent?: Serpent;
 }
 
+/**
+ * A creature's own model seen through the water: painted but tinted toward the sea and see-through.
+ * `lit` false draws it unlit, for the glowing legends.
+ */
+function seen(id: string, scale: number, opacity: number, tint = '#bfe3e3', lit = true) {
+  const geo = creatureGeometry(id);
+  if (!geo) return null;
+  const params = { vertexColors: true, color: tint, transparent: true, opacity, depthWrite: false };
+  const mat = lit ? new THREE.MeshStandardMaterial({ ...params, roughness: 0.7 }) : new THREE.MeshBasicMaterial(params);
+  const fx = creatureMotion(mat);
+  fx.uStyle.value = motionStyle(id);
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.scale.setScalar(scale);
+  mesh.renderOrder = 1;
+  return { mesh, mat, swim: fx.uSwim.value };
+}
+
 function silhouette(color: string, opacity: number, scale: number) {
   const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
   const swim = swimmable(mat);
@@ -62,7 +83,9 @@ export class SeaLife {
   private timer = 25;
   private t = 0;
 
-  constructor(private particles: Particles, private ripples: Ripples) {}
+  constructor(private particles: Particles, private ripples: Ripples) {
+    preloadCreatures();
+  }
 
   /** The sea creatures that could surface this far out. */
   private eligible(off: number) {
@@ -96,19 +119,24 @@ export class SeaLife {
     const s: Sighting = { species, x, z, look, age: 0, life: 130 + Math.random() * 70, fade: 0, obj, at: new THREE.Vector3(x, 0, z), ang: Math.random() * 6.28, dir: Math.random() < 0.5 ? 1 : -1, spoutT: 2, mats: [] };
     if (look === 'whale') {
       const big = species.id === 'whitewhale';
-      const sil = silhouette(big ? '#dfe8e6' : '#12404c', big ? 0.5 : 0.55, big ? 11 : 6.5);
+      const sil = seen(species.id, big ? 11 : 6.5, 0.62) ?? silhouette(big ? '#dfe8e6' : '#12404c', big ? 0.5 : 0.55, big ? 11 : 6.5);
       obj.add(sil.mesh);
       s.mats.push(sil.mat);
       s.swim = sil.swim;
     } else if (look === 'glow') {
-      const sil = silhouette(species.color, 0.65, species.id === 'sirenray' ? 5 : 4.2);
+      const scale = species.id === 'sirenray' ? 5 : 4.2;
+      const sil = seen(species.id, scale, 0.75, '#ffffff', false) ?? silhouette(species.color, 0.65, scale);
       obj.add(sil.mesh);
       s.mats.push(sil.mat);
       s.swim = sil.swim;
     } else if (look === 'kraken') {
-      const sil = silhouette('#3a0f1c', 0.55, 8);
+      const sil = seen('kraken_body', 8, 0.6, '#c99aa2') ?? silhouette('#3a0f1c', 0.55, 8);
       obj.add(sil.mesh);
       s.mats.push(sil.mat);
+      // arm segments from the pack (suckers and all) taper geometrically so every joint meets
+      const armGeo = creatureGeometry('kraken_arm'), tipGeo = creatureGeometry('kraken_tip');
+      const armMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, transparent: true });
+      if (armGeo) s.mats.push(armMat);
       const mat = new THREE.MeshStandardMaterial({ color: species.color, roughness: 0.45, transparent: true });
       const sucker = new THREE.MeshStandardMaterial({ color: '#f0b8b0', roughness: 0.6, transparent: true });
       s.mats.push(mat, sucker);
@@ -123,13 +151,21 @@ export class SeaLife {
         let parent: THREE.Object3D = base;
         for (let j = 0; j < 7; j++) {
           const seg = new THREE.Group();
-          const r0 = 0.42 * (1 - j / 7.5), r1 = 0.42 * (1 - (j + 1) / 7.5);
-          const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, 1, 8), mat);
-          m.position.y = 0.5;
-          m.castShadow = true;
-          const dot = new THREE.Mesh(new THREE.SphereGeometry(r0 * 0.4, 6, 4), sucker);
-          dot.position.set(0, 0.4, r0 * 0.85);
-          seg.add(m, dot);
+          if (armGeo && tipGeo) {
+            const r = 0.48 * 0.83 ** j;
+            const m = new THREE.Mesh(j === 6 ? tipGeo : armGeo, armMat);
+            m.scale.set(r, 1, r);
+            m.castShadow = true;
+            seg.add(m);
+          } else {
+            const r0 = 0.42 * (1 - j / 7.5), r1 = 0.42 * (1 - (j + 1) / 7.5);
+            const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r0, 1, 8), mat);
+            m.position.y = 0.5;
+            m.castShadow = true;
+            const dot = new THREE.Mesh(new THREE.SphereGeometry(r0 * 0.4, 6, 4), sucker);
+            dot.position.set(0, 0.4, r0 * 0.85);
+            seg.add(m, dot);
+          }
           seg.position.y = j === 0 ? 0 : 1;
           parent.add(seg);
           chain.push(seg);
@@ -140,6 +176,14 @@ export class SeaLife {
     } else if (look === 'turtle') {
       // Aspidochelone: a turtle so old an island has grown on its shell
       const k = new Kit();
+      const shellGeo = creatureGeometry('turtle_shell');
+      const rng = mulberry32(7);
+      if (shellGeo) {
+        // scutes, barnacles, plastron, head and a sandy islet, all in one model; palms on top
+        k.addBaked(shellGeo);
+        islandPalm(k, -0.3, 1.6, 0.2, rng, 0.75);
+        islandPalm(k, 0.8, 1.55, -0.5, rng, 0.6);
+      } else {
       k.add(new THREE.SphereGeometry(1, 20, 10, 0, Math.PI * 2, 0, Math.PI / 2), '#5f7a4a', { sx: 4.4, sy: 1.5, sz: 3.6 });
       k.add(new THREE.CylinderGeometry(4.5, 4.5, 0.25, 22), '#c9b48a', { sx: 1, sz: 0.82, y: -0.05 });
       for (let i = 0; i < 7; i++) {
@@ -150,22 +194,34 @@ export class SeaLife {
       k.sphere(1.1, '#7a9a5a', { x: 5, y: 0.1, sz: 0.85 }, 12, 8);
       k.sphere(0.16, '#1c140e', { x: 5.8, y: 0.45, z: 0.5 }, 6, 5);
       k.sphere(0.16, '#1c140e', { x: 5.8, y: 0.45, z: -0.5 }, 6, 5);
-      const rng = mulberry32(7);
       palm(k, -0.3, 1.6, 0.2, rng, 1.2);
       palm(k, 0.8, 1.5, -0.5, rng, 0.9);
+      }
       const shell = k.build();
       shell.position.y = -0.55;
       obj.add(shell);
       s.flippers = [];
-      const fm = new THREE.MeshStandardMaterial({ color: '#7a9a5a', roughness: 0.7, transparent: true });
+      const finR = creatureGeometry('turtle_flipper_r'), finL = creatureGeometry('turtle_flipper_l');
+      const fm = finR && finL
+        ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, transparent: true })
+        : new THREE.MeshStandardMaterial({ color: '#7a9a5a', roughness: 0.7, transparent: true });
       s.mats.push(fm); // the shell uses the shared Kit material: it just sinks away instead of fading
       for (const [fx, fz] of [[2.6, 3], [2.6, -3], [-2.8, 2.6], [-2.8, -2.6]]) {
         const p = new THREE.Group();
         p.position.set(fx, -0.6, fz);
-        const f = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.2, 1), fm);
-        f.position.z = Math.sign(fz) * 1;
-        f.rotation.y = Math.sign(fz) * 0.5;
-        p.add(f);
+        if (finR && finL) {
+          // paddles reach out from under the shell, the hind pair smaller
+          const f = new THREE.Mesh(fz > 0 ? finR : finL, fm);
+          f.position.z = -Math.sign(fz) * 0.4;
+          f.scale.setScalar(fx > 0 ? 1 : 0.65);
+          f.castShadow = true;
+          p.add(f);
+        } else {
+          const f = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.2, 1), fm);
+          f.position.z = Math.sign(fz) * 1;
+          f.rotation.y = Math.sign(fz) * 0.5;
+          p.add(f);
+        }
         obj.add(p);
         s.flippers.push(p);
       }

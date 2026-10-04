@@ -11,6 +11,7 @@ import { Particles, Ripples } from '../world/Effects';
 import { REEFS, waterDepth } from '../world/Terrain';
 import type { Player } from '../player/Player';
 import { FishSchool, fishGeometry, swimmable } from './FishSchool';
+import { creatureGeometry, creatureMotion, hasCreatureModel, motionStyle, preloadCreatures } from './Creatures';
 import type { DragonSea } from './Serpent';
 
 type Phase = 'idle' | 'windup' | 'casting' | 'waiting' | 'nibble' | 'bite' | 'fight' | 'landing' | 'reelback' | 'haul';
@@ -105,6 +106,10 @@ export class Fishing {
   private hooked: THREE.Mesh;
   private hookedMat = new THREE.MeshStandardMaterial({ color: '#888', roughness: 0.5, transparent: true, opacity: 0.85 });
   private hookedSwim = swimmable(this.hookedMat);
+  private fishGeo = fishGeometry();
+  /** Crabs, squid, rays and the like show their own model, painted, moving their own way. */
+  private creatureMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, transparent: true, opacity: 0.92 });
+  private creatureFx = creatureMotion(this.creatureMat, this.hookedSwim);
   private bobPos = new THREE.Vector3();
   private castFrom = new THREE.Vector3();
   private castTo = new THREE.Vector3();
@@ -139,7 +144,8 @@ export class Fishing {
     private isDeck: (x: number, z: number) => boolean,
     private dragons: DragonSea,
   ) {
-    this.hooked = new THREE.Mesh(fishGeometry(), this.hookedMat);
+    this.hooked = new THREE.Mesh(this.fishGeo, this.hookedMat);
+    preloadCreatures();
     this.hooked.visible = false;
     this.hooked.renderOrder = 1;
     this.bobber.visible = false;
@@ -325,6 +331,10 @@ export class Fishing {
     this.castFrom.copy(this.bobPos);
     if (this.biter >= 0) this.school.hide(this.biter);
     this.hookedMat.color.set(species.color);
+    const own = hasCreatureModel(species.id);
+    this.hooked.geometry = own ? creatureGeometry(species.id)! : this.fishGeo;
+    this.hooked.material = own ? this.creatureMat : this.hookedMat;
+    this.creatureFx.uStyle.value = motionStyle(species.id);
     // huge species would swallow the screen at true scale, so the silhouette tops out
     this.hooked.scale.setScalar(clamp(size / 60, 0.5, 4.2));
     // anything serpent-shaped (the shrine dragons, the World Serpent) fights as the full 3D serpent

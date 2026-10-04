@@ -213,7 +213,7 @@ export class Game {
     this.player.position.y = this.base.heightAt(this.player.position.x, this.player.position.z);
     s.add(this.player.group);
     this.school = new FishSchool(48, () => this.base.fishAnchors);
-    s.add(this.school.mesh);
+    s.add(this.school.group);
     this.debris = new DebrisField(() => this.base.extent);
     s.add(this.debris.group);
     // the fleet loops further out, clear of your own ship moored alongside
@@ -229,9 +229,9 @@ export class Game {
     this.voyage = new Voyage(this.particles, this.ripples, () => this.base.extent + 1);
     this.voyage.onArrive = () => this.onCourseDone();
     this.voyage.onHome = () => this.dock();
-    this.seaSchool = new FishSchool(16, () => (this.voyage.active ? [[this.voyage.pos.x, this.voyage.pos.z]] : []), 45);
-    this.seaSchool.mesh.visible = false;
-    s.add(this.islands.group, this.seaLife.group, this.voyage.group, this.seaSchool.mesh);
+    this.seaSchool = new FishSchool(16, () => (this.voyage.active ? [[this.voyage.pos.x, this.voyage.pos.z]] : []), 45, 'ocean');
+    this.seaSchool.group.visible = false;
+    s.add(this.islands.group, this.seaLife.group, this.voyage.group, this.seaSchool.group);
     this.voyage.setLook(this.store.data.ship);
     this.moorShip();
   }
@@ -662,7 +662,7 @@ export class Game {
       this.fishing.enabled = true;
       this.base.setBuildMode(false);
       this.fishing.school = this.seaSchool;
-      this.seaSchool.mesh.visible = true;
+      this.seaSchool.group.visible = true;
       this.fishing.idleText = () => this.seaIdleText();
       this.rig.pitch = THREE.MathUtils.degToRad(36);
       this.rig.frame(this.voyage.pos, 10 + this.voyage.layout.L * 0.5, true);
@@ -683,7 +683,7 @@ export class Game {
     this.hud.curtain(() => {
       this.seaLife.end();
       this.fishing.school = this.school;
-      this.seaSchool.mesh.visible = false;
+      this.seaSchool.group.visible = false;
       this.fishing.idleText = () => 'Tap the water to cast';
       const hb = this.store.data.structs.find((x) => x.type === 'boathouse');
       let spot = hb ? this.base.nearestFree(this.base.centerOf(hb)) : null;
