@@ -23,6 +23,8 @@ type Look = 'whale' | 'glow' | 'kraken' | 'turtle' | 'serpent';
 const LOOK: Record<string, Look> = {
   whitewhale: 'whale', narwhal: 'whale', seakraken: 'kraken', islandturtle: 'turtle', worldserpent: 'serpent', sirenray: 'glow', ghostmarlin: 'glow',
 };
+/** Species that only ever show as sightings, never as shadows in the school. */
+export const SIGHTING_IDS = new Set(Object.keys(LOOK));
 /** Fish within this many metres of a sighting to have a real shot at it. */
 export const SIGHT_RADIUS = 24;
 

@@ -1,5 +1,10 @@
-// Fishing loop: cast -> wait -> nibbles -> bite (strike window) -> tension fight -> catch.
-// Species is rolled on strike; in Phase 2 the server rolls it (seeded per cast) to stop cheating.
+// Fishing loop: cast -> a shadow comes for the bait -> nibbles -> bite (strike window) -> tension
+// fight -> catch. What you catch is what you saw coming: every shadow in the school is a resident
+// with a species and size (see resident(), the school's picker), and the nearest one within reach of
+// the lure swims over. Too much fish for your gear and it looks, then leaves. When nothing is close
+// (or now and then anyway, and often by a sighting) something unseen rises from the deep instead,
+// rolled from the full table: that's how legends and dragons arrive. In Phase 2 the server rolls
+// both (seeded per cast) to stop cheating.
 
 import * as THREE from 'three';
 import { RARITY_LUCK, SPECIES, Species } from '../data/content';
@@ -10,16 +15,24 @@ import { clamp, damp, lerp } from '../util/math';
 import { Particles, Ripples } from '../world/Effects';
 import { REEFS, waterDepth } from '../world/Terrain';
 import type { Player } from '../player/Player';
-import { FishSchool, fishGeometry, swimmable } from './FishSchool';
-import { creatureGeometry, creatureMotion, hasCreatureModel, motionStyle, preloadCreatures } from './Creatures';
+import { FishSchool, Resident, fishGeometry } from './FishSchool';
+import { creatureMotion, preloadCreatures } from './Creatures';
+import { catchScale, gaitOf, isCreatureLook, lookGeometry, lookKey } from './Looks';
+import { SIGHTING_IDS } from '../world/SeaLife';
 import type { DragonSea } from './Serpent';
 
 type Phase = 'idle' | 'windup' | 'casting' | 'waiting' | 'nibble' | 'bite' | 'fight' | 'landing' | 'reelback' | 'haul';
 
 export interface CatchInfo { species: Species; size: number; value: number }
 
-/** How big the catch is drawn: true to size, but huge species top out so they fit the screen. */
-const hookedScale = (size: number) => clamp(size / 60, 0.5, 4.2);
+const catchOf = (species: Species, size: number): CatchInfo => {
+  const k = (size - species.size[0]) / Math.max(1e-6, species.size[1] - species.size[0]);
+  return { species, size, value: species.price * (0.7 + 0.8 * k) };
+};
+/** Rarer kinds show up as shadows far less often than the everyday fish (on top of their weight). */
+const SEEN: Record<Species['rarity'], number> = { common: 1, uncommon: 0.7, rare: 0.4, epic: 0.25, legendary: 0.15, mythic: 0 };
+/** Odds that something unseen comes up from the deep instead of a shadow you can see. */
+const UNSEEN_CHANCE = 0.1;
 /** Where the bobber landed — decides which species can possibly be on the other end. */
 interface Spot { depth: number; offshore: number; reef: boolean; sea: boolean; island: boolean; hotspot: Species | null }
 /** What the open ocean adds to a cast (only set while you are out on your boat). */
@@ -108,11 +121,11 @@ export class Fishing {
   private line = new Line();
   private hooked: THREE.Mesh;
   private hookedMat = new THREE.MeshStandardMaterial({ color: '#888', roughness: 0.5, transparent: true, opacity: 0.85 });
-  private hookedSwim = swimmable(this.hookedMat);
+  private hookedFx = creatureMotion(this.hookedMat);
   private fishGeo = fishGeometry();
   /** Crabs, squid, rays and the like show their own model, painted, moving their own way. */
   private creatureMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, transparent: true, opacity: 0.92 });
-  private creatureFx = creatureMotion(this.creatureMat, this.hookedSwim);
+  private creatureFx = creatureMotion(this.creatureMat, this.hookedFx.uSwim);
   private bobPos = new THREE.Vector3();
   private castFrom = new THREE.Vector3();
   private castTo = new THREE.Vector3();
@@ -124,8 +137,15 @@ export class Fishing {
   private dip = 0;
   private biter = -1;
   private catch: CatchInfo | null = null;
-  /** What's coming for the bait: rolled when it starts its approach, so its silhouette is the catch. */
+  /** What's coming for the bait: the shadow you can see swimming in is the catch. */
   private pending: CatchInfo | null = null;
+  /** Has it reached the bait (so the nibbling can start)? and how long it's been on its way. */
+  private arrived = false;
+  private approachT = 0;
+  /** Seconds until something else is tried, when nothing is coming (-1: not waiting on it). */
+  private retry = -1;
+  /** Shadows that already turned this bait down. */
+  private snubbed = new Set<number>();
   private fightF = 1;
   private tension = 0;
   private progress = 0;
@@ -239,12 +259,12 @@ export class Fishing {
       return;
     }
     this.phase = 'waiting';
-    this.timer = (2.5 + Math.random() * 5) * this.store.lureTier.bite;
     this.particles.splash(this.bobPos.x, this.bobPos.z, 10, 0.6);
     this.ripples.spawn(this.bobPos.x, this.bobPos.z, 1.6, 1.2);
-    this.recruit();
+    this.snubbed.clear();
     this.hooks.hint('Wait for a bite…');
     this.hooks.action('Reel in');
+    this.recruit(false);
   }
 
   private startNibbles() {
@@ -269,43 +289,107 @@ export class Fishing {
     haptic.notify('warning');
     this.releaseBiter();
     this.phase = 'waiting';
-    this.timer = 3 + Math.random() * 4;
+    this.retry = 1.5;
     setTimeout(() => this.phase === 'waiting' && this.hooks.hint('Wait for a bite…'), 1400);
-    this.biter = -1;
-    setTimeout(() => {
-      if (this.phase === 'waiting' && this.biter < 0) this.recruit();
-    }, 1500);
   }
 
   private releaseBiter() {
     if (this.biter >= 0) this.school.flee(this.biter, this.bobPos);
     this.biter = -1;
-    this.pending = null; // whatever comes next is a fresh roll
+    this.pending = null;
+    this.arrived = false;
+  }
+
+  /** How far a shadow will come for your bait: better lures draw them from further off. */
+  private get lureRadius() {
+    return 5 + 0.7 * this.store.data.bait;
   }
 
   /**
-   * Decide what's on the other end, then send its silhouette in: a turtle shadow means a turtle on
-   * the hook, a squid shadow a squid. Dragons don't show until they strike.
+   * Who comes for the bait. Usually the nearest shadow you can see (cast next to the one you want);
+   * now and then, or when nothing is close enough after a little wait (`fallback`), something
+   * unseen rises from the deep instead.
    */
-  private recruit() {
-    const c = (this.pending = this.rollSpecies());
-    if (DRAGON_LOOKS[c.species.id]) {
-      this.biter = -1;
+  private recruit(fallback: boolean) {
+    this.biter = -1;
+    this.pending = null;
+    this.arrived = false;
+    this.approachT = 0;
+    this.retry = -1;
+    const hot = this.sea?.hotspot(this.bobPos.x, this.bobPos.z) ?? null;
+    if (Math.random() < (hot ? 0.55 : UNSEEN_CHANCE)) return this.sendUnseen();
+    const i = this.school.lure(this.bobPos, this.lureRadius, this.snubbed);
+    if (i >= 0) {
+      const r = this.school.resident(i)!;
+      this.biter = i;
+      this.pending = catchOf(r.species, r.size);
+      if (catchScale(r.size) > 2.2) this.hooks.hint('A big shadow is coming for your bait…', 'alert');
       return;
     }
-    this.biter = this.school.attract(this.bobPos, { id: hasCreatureModel(c.species.id) ? c.species.id : null, scale: hookedScale(c.size) });
+    if (fallback) this.sendUnseen();
+    else this.retry = 4 + Math.random() * 4; // give the shadows a moment to wander in
   }
 
-  /** Which species could take the bait here, given the water and the player's gear. */
-  private candidates(spot: Spot): Species[] {
+  /** Something from the full table, legends and dragons included, comes up to the bait. */
+  private sendUnseen() {
+    const c = (this.pending = this.rollSpecies());
+    // dragons don't show as a shadow until they strike
+    this.biter = DRAGON_LOOKS[c.species.id] ? -1 : this.school.visit(this.bobPos, { species: c.species, size: c.size });
+    if (this.biter < 0) {
+      this.arrived = true;
+      this.timer = (2.5 + Math.random() * 4) * this.store.lureTier.bite;
+    }
+  }
+
+  /** Why a fish won't take your bait, if it won't: too strong for the rod, too picky for the lure. */
+  private refusal(s: Species): string | null {
+    const d = this.store.data;
+    if (s.minRod !== undefined && d.rod < s.minRod) return 'It tested the line and backed off — you need a stronger rod for that one.';
+    if (s.minLure !== undefined && d.bait < s.minLure) return 'It nosed your lure and turned away — it wants a better lure.';
+    if (s.shrine && !this.store.hasShrine) return 'It circled once and sank out of sight…';
+    return null;
+  }
+
+  /** While waiting: try again when nothing's coming, start the nibbles once it reaches the bait. */
+  private waitTick(dt: number) {
+    if (!this.pending) {
+      if (this.retry >= 0 && (this.retry -= dt) <= 0) this.recruit(true);
+      return;
+    }
+    if (!this.arrived) {
+      this.approachT += dt;
+      if (this.biter >= 0 && this.school.reached(this.biter)) {
+        const no = this.refusal(this.pending.species);
+        if (no) {
+          this.school.inspect(this.biter);
+          this.snubbed.add(this.biter);
+          this.hooks.hint(no, 'info');
+          this.biter = -1;
+          this.pending = null;
+          this.retry = 2.2;
+          return;
+        }
+        this.arrived = true;
+        this.timer = (0.8 + Math.random() * 2.2) * this.store.lureTier.bite;
+      } else if (this.approachT > 16) {
+        this.releaseBiter(); // it lost interest on the way
+        this.retry = 0.5;
+      }
+      return;
+    }
+    if ((this.timer -= dt) <= 0) this.startNibbles();
+  }
+
+  /** Which species could take the bait here, given the water (and, with `gear`, the player's gear). */
+  private candidates(spot: Spot, gear = true): Species[] {
     const d = this.store.data;
     return SPECIES.filter((s) => {
       if (spot.depth < s.minDepth) return false;
       if (s.minOff !== undefined && spot.offshore < s.minOff) return false;
       if (s.reef && !spot.reef) return false;
-      if (s.minRod !== undefined && d.rod < s.minRod) return false;
-      if (s.minLure !== undefined && d.bait < s.minLure) return false;
-      if (s.shrine && !this.store.hasShrine) return false;
+      if (gear && s.minRod !== undefined && d.rod < s.minRod) return false;
+      if (gear && s.minLure !== undefined && d.bait < s.minLure) return false;
+      if (gear && s.shrine && !this.store.hasShrine) return false;
       if (s.sea && !spot.sea) return false;
       if (s.island && !spot.island) return false;
       return true;
@@ -331,9 +415,29 @@ export class Fishing {
     let species = pool[0];
     for (let i = 0; i < pool.length; i++) if ((r -= w[i]) <= 0) { species = pool[i]; break; }
     const [a, b] = species.size;
-    const k = Math.pow(Math.random(), 1.6);
-    const size = a + (b - a) * k;
-    return { species, size, value: species.price * (0.7 + 0.8 * k) };
+    return catchOf(species, a + (b - a) * Math.pow(Math.random(), 1.6));
+  }
+
+  /**
+   * What lives at a point of open water, for a shadow in the school: anything the water there
+   * supports whatever your gear (you can see fish you can't land yet), luck still tipping the odds,
+   * and the rarer kinds turning up far less often than everyday fish. Dragons and the ocean legends
+   * never swim in the school; they only come up from the deep.
+   */
+  resident(x: number, z: number, sea: boolean): Resident | null {
+    const spot: Spot = {
+      depth: waterDepth(x, z), offshore: Math.hypot(x, z), reef: overReef(x, z), sea,
+      island: sea && !!this.sea?.nearIsland(x, z), hotspot: null,
+    };
+    const luck = this.store.luck;
+    const pool = this.candidates(spot, false).filter((s) => s.kind !== 'dragon' && !SIGHTING_IDS.has(s.id) && SEEN[s.rarity] > 0);
+    if (!pool.length) return null;
+    const w = pool.map((s) => s.weight * (1 + luck * RARITY_LUCK[s.rarity]) * SEEN[s.rarity]);
+    let r = Math.random() * w.reduce((p, q) => p + q, 0);
+    let species = pool[0];
+    for (let i = 0; i < pool.length; i++) if ((r -= w[i]) <= 0) { species = pool[i]; break; }
+    const [a, b] = species.size;
+    return { species, size: a + (b - a) * Math.pow(Math.random(), 1.6) };
   }
 
   private strike() {
@@ -351,12 +455,13 @@ export class Fishing {
     this.castFrom.copy(this.bobPos);
     if (this.biter >= 0) this.school.hide(this.biter);
     this.hookedMat.color.set(species.color);
-    const own = hasCreatureModel(species.id);
-    this.hooked.geometry = own ? creatureGeometry(species.id)! : this.fishGeo;
-    this.hooked.material = own ? this.creatureMat : this.hookedMat;
-    this.creatureFx.uStyle.value = motionStyle(species.id);
-    // huge species would swallow the screen at true scale, so the silhouette tops out
-    this.hooked.scale.setScalar(hookedScale(size));
+    // the same shape and motion as the shadow that took the bait: painted model or tinted outline
+    const key = lookKey(species);
+    const geo = DRAGON_LOOKS[species.id] ? null : lookGeometry(key);
+    this.hooked.geometry = geo ?? this.fishGeo;
+    this.hooked.material = geo && isCreatureLook(key) ? this.creatureMat : this.hookedMat;
+    this.hookedFx.uStyle.value = this.creatureFx.uStyle.value = geo ? gaitOf(key).style : 0;
+    this.hooked.scale.setScalar(catchScale(size));
     // anything serpent-shaped (the shrine dragons, the World Serpent) fights as the full 3D serpent
     this.dragonHooked = !!DRAGON_LOOKS[species.id];
     this.hooked.visible = !this.dragonHooked;
@@ -398,7 +503,7 @@ export class Fishing {
       this.hooks.hint('');
     } else {
       this.hooked.visible = false;
-      if (this.biter >= 0) this.school.respawn(this.biter);
+      if (this.biter >= 0) this.school.release(this.biter, this.bobPos); // it swims off, hook and all
       this.biter = -1;
       this.phase = 'reelback';
       this.timer = 0.6;
@@ -444,11 +549,11 @@ export class Fishing {
       case 'waiting':
       case 'nibble': {
         this.fisher.rodPitch = lerp(this.fisher.rodPitch, -0.45, damp(3, dt));
-        this.timer -= dt;
-        if (this.phase === 'waiting' && this.timer <= 0) this.startNibbles();
-        if (this.phase === 'nibble' && this.timer <= 0) {
+        if (this.phase === 'waiting') this.waitTick(dt);
+        else if ((this.timer -= dt) <= 0) {
           if (this.nibbles-- > 0) {
             this.dip = 0.45;
+            if (this.biter >= 0) this.school.peck(this.biter);
             this.ripples.spawn(this.bobPos.x, this.bobPos.z, 0.9, 0.7, 0.6);
             haptic.impact('light');
             this.timer = 0.6 + Math.random() * 0.7;
@@ -465,11 +570,8 @@ export class Fishing {
           this.hooks.hint('Missed it! Wait for another bite…', 'bad');
           this.releaseBiter();
           this.phase = 'waiting';
-          this.timer = 2 + Math.random() * 4;
+          this.retry = 1.2;
           this.hooks.action('Reel in');
-          setTimeout(() => {
-            if (this.phase === 'waiting' && this.biter < 0) this.recruit();
-          }, 1200);
         }
         break;
       case 'fight':
@@ -582,7 +684,7 @@ export class Fishing {
     if (this.dragonHooked) this.dragons.drive(this.bobPos.x, this.bobPos.z, toTip + Math.PI, this.surge);
     this.hooked.rotation.set(0, toTip + Math.sin(this.t * (this.surge ? 11 : 4)) * (this.surge ? 0.35 : 0.12), 0);
     // thrash hard during surges, steady tail beat while being reeled
-    const sw = this.hookedSwim.value;
+    const sw = this.hookedFx.uSwim.value;
     sw.x += dt * (this.surge ? 24 : 12);
     sw.y = this.surge ? 0.2 : 0.11;
     sw.z = 0;
