@@ -229,7 +229,7 @@ export class Game {
     this.voyage = new Voyage(this.particles, this.ripples, () => this.base.extent + 1);
     this.voyage.onArrive = () => this.onCourseDone();
     this.voyage.onHome = () => this.dock();
-    this.seaSchool = new FishSchool(16, () => (this.voyage.active ? [[this.voyage.pos.x, this.voyage.pos.z]] : []), 45, 'ocean');
+    this.seaSchool = new FishSchool(16, () => (this.voyage.active ? [[this.voyage.pos.x, this.voyage.pos.z]] : []), 45);
     this.seaSchool.group.visible = false;
     s.add(this.islands.group, this.seaLife.group, this.voyage.group, this.seaSchool.group);
     this.voyage.setLook(this.store.data.ship);
@@ -273,6 +273,9 @@ export class Game {
       nearIsland: (x, z) => !!islandAt(x, z),
       hotspot: (x, z) => this.seaLife.hotspotAt(x, z),
     };
+    // every shadow in the water is a catchable resident of the water it swims in
+    this.school.setPicker((x, z) => this.fishing.resident(x, z, false));
+    this.seaSchool.setPicker((x, z) => this.fishing.resident(x, z, true));
 
     new Input(this.renderer.domElement, {
       down: () => this.mode !== 'build' && this.fishing.pointerDown(),
