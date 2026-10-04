@@ -102,6 +102,18 @@ export class Kit {
     return this;
   }
 
+  /** A model that brings its own (baked) vertex colors, e.g. from a Blender pack; `tint` scales them. */
+  addBaked(geo: THREE.BufferGeometry, t: Xf = {}, tint = 1) {
+    const g = geo.clone();
+    g.applyMatrix4(_m2.multiplyMatrices(this.base, xfMatrix(t, _m)));
+    if (tint !== 1) {
+      const col = g.attributes.color as THREE.BufferAttribute;
+      for (let i = 0; i < col.array.length; i++) (col.array as Float32Array)[i] *= tint;
+    }
+    this.solid.push(g);
+    return this;
+  }
+
   add(geo: THREE.BufferGeometry, color: THREE.ColorRepresentation, t: Xf = {}, glow = false) {
     return this.addM(geo, color, xfMatrix(t, _m), glow);
   }

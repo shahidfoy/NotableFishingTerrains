@@ -11,8 +11,9 @@ import { Store } from '../state/Store';
 import { Rng, mulberry32, noise2, smoothstep } from '../util/math';
 import { Particles } from './Effects';
 import { IslandDef, islandHeight, islandR, islandsNear, reach } from './islandField';
-import { broadleafTree, fern, islandPalm, stone } from './flora';
+import { FLORA_URL, broadleafTree, fern, islandPalm, stone } from './flora';
 import { Kit, disposeGroup } from './Kit';
+import { loadPack } from './Models';
 
 export interface IslandItem { isl: IslandDef; idx: number; find: FindDef; pos: THREE.Vector3; obj: THREE.Group; phase: number }
 interface Loaded { isl: IslandDef; group: THREE.Group; ground: THREE.Mesh; scenery: THREE.Group; shadows: boolean; surf: Surface; items: IslandItem[] }
@@ -294,7 +295,19 @@ export class Islands {
   /** Islands nearest the camera, for the water shader. */
   nearest: IslandDef[] = [];
 
-  constructor(private store: Store, private particles: Particles) {}
+  constructor(private store: Store, private particles: Particles) {
+    // islands already standing when the palms and rocks arrive get them straight away
+    loadPack(FLORA_URL).then((p) => {
+      if (!p) return;
+      for (const l of this.loaded.values()) {
+        l.group.remove(l.scenery);
+        disposeGroup(l.scenery);
+        l.scenery = scenery(l.isl, l.surf);
+        l.scenery.traverse((o) => ((o as THREE.Mesh).isMesh ? (o.castShadow = l.shadows) : 0));
+        l.group.add(l.scenery);
+      }
+    });
+  }
 
   get items() {
     const out: IslandItem[] = [];

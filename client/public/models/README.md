@@ -22,3 +22,24 @@ Use this for a more detailed, MMO-style look (like FFXIV) with real animations.
 5. Save it as `player.glb`.
 
 Budget for Telegram on phones: under 40k triangles, 1 or 2 materials, textures at most 2048 px.
+
+# Blender model packs
+
+These packs are modelled from code in Blender by the scripts in `tools/blender/`, with ambient
+occlusion baked into the vertex colors. The game loads each one lazily and falls back to its
+procedural models until it arrives, or for good if the file is missing.
+
+| Pack | Script | What's in it |
+|---|---|---|
+| `debris.glb` | `debris_pack.py` | Drifting debris: planks, driftwood, palm fronds, kelp raft, steel drum, buoy, crate, treasure chest. Node names match the `DEBRIS` ids in `content.ts`. |
+| `flora.glb` | `flora_pack.py` | Island palms (`palm_0`–`palm_3`) and rocks (`rock_0`–`rock_5`), merged into each island's mesh by `world/flora.ts`. |
+| `creatures.glb` | `creature_pack.py` | One model per species id that needs its own shape: crustaceans, the jelly, cephalopods, rays, whales, sharks, the odd-shaped fish (puffer, lionfish, angler, sunfish, oarfish), the kraken and the island turtle. These are used for the hooked creature and the ocean-legend sightings. Also holds the kraken's arm segments and the turtle's shell and flippers. |
+
+Rebuild a pack (Blender 4.2+) from the repo root, then quantize it to roughly halve its size:
+
+```
+blender -b --factory-startup --python tools/blender/creature_pack.py -- --preview preview.png
+npx @gltf-transform/cli quantize client/public/models/creatures.glb client/public/models/creatures.glb --quantize-color 8
+```
+
+Faces on the `glow` material render unlit. The shared helpers live in `tools/blender/lib.py`.

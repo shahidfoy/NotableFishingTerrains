@@ -41,18 +41,21 @@ const house: Gen = (k, L, p, rng) => {
     top2 = block(k, 0.35, top1, -0.2, 2.5, 2.0, 2.3, p.wall2, rng, { lit: 0.35, trim: p.trim });
     ladder(k, -1.72, y0, top1 + 0.4, 1.0, Math.PI / 2);
     railing(k, [[-1.6, 1.55], [1.6, 1.55], [1.6, 1.0]], top1, p.trim);
-    acUnit(k, -0.9, top2 - 1.0, -1.35, Math.PI);
+    acUnit(k, -0.4, top2 - 1.0, -1.35, Math.PI);
     if (L === 2) antenna(k, 1.1, top2, -0.9, 1.6);
-    for (const x of [-1.3, -0.1, 1.1]) paperLantern(k, x, y0 + 1.95, 1.9);
+    lanternLine(k, [-1.3, -0.1, 1.1], y0 + 1.95, 1.9, 1.55);
     k.box(2.0, 0.5, 0.08, C.woodDark, { x: 0.5, y: top1 - 0.55, z: 1.6 });
     k.box(1.8, 0.34, 0.05, '#ffd98a', { x: 0.5, y: top1 - 0.55, z: 1.65 }, true);
   }
+  // the string lights run from whichever mast stands highest
+  let mast: THREE.Vector3 | null = null;
   if (L >= 3) {
     rectRailing(k, 0.35, -0.2, 2.5, 2.3, top2, p.trim);
-    waterTank(k, -0.3, top2, -0.7, shade(p.accent, 1.05));
-    const mast = antenna(k, 1.2, top2, -1.0, 2.3);
-    stringLights(k, mast.clone().add(V(0, -0.4, 0)), V(-1.6, top1 + 0.5, 1.55), 0.5);
-    stringLights(k, mast.clone().add(V(0, -0.6, 0)), V(1.6, top1 + 0.5, 1.55), 0.4);
+    if (L < 5) {
+      // the third storey (level 5) is built on this spot, so the tank and mast live here until then
+      waterTank(k, -0.3, top2, -0.7, shade(p.accent, 1.05));
+      mast = antenna(k, 1.2, top2, -1.0, 2.3);
+    }
   }
   if (L >= 4) {
     const aTop = block(k, -2.2, y0, 0.3, 1.3, 3.8, 2.2, p.accent, rng, { lit: 0.4, trim: p.trim });
@@ -64,10 +67,12 @@ const house: Gen = (k, L, p, rng) => {
   let t3 = top2;
   if (L >= 5) {
     t3 = block(k, 0.4, top2, -0.35, 1.7, 1.9, 1.6, p.wall, rng, { lit: 0.5, trim: p.trim });
-    antenna(k, 0.2, t3, -0.3, 2.2);
-    const mast = latticeTower(k, 1.9, top1, -1.6, t3 + 2.6 - top1);
-    bunting(k, mast, V(-0.9, top2 + 0.5, 0.95), 0.6);
-    bunting(k, mast, V(-1.6, top1 + 0.6, 1.55), 0.8);
+    if (L === 5) mast = antenna(k, 0.2, t3, -0.3, 2.2);
+    // the radio tower stands on the foundation beside the house (it used to start at first-roof
+    // height out past the roof's edge, hanging in mid-air)
+    const tower = latticeTower(k, 2.0, y0, -1.75, t3 + 2.6 - y0);
+    bunting(k, tower, V(-0.9, top2 + 0.5, 0.95), 0.6);
+    bunting(k, tower, V(-1.6, top1 + 0.6, 1.55), 0.8);
     k.box(1.8, 0.55, 0.08, C.dark, { x: 0.35, y: top2 - 0.45, z: 0.97 });
     k.box(1.6, 0.36, 0.05, '#ff8fb0', { x: 0.35, y: top2 - 0.45, z: 1.02 }, true);
   }
@@ -75,9 +80,12 @@ const house: Gen = (k, L, p, rng) => {
     // penthouse with a rooftop garden
     const t4 = block(k, 0.5, t3, -0.4, 1.3, 1.5, 1.2, p.wall2, rng, { lit: 0.6, trim: p.trim });
     rectRailing(k, 0.5, -0.4, 1.5, 1.4, t4, p.trim);
-    bush(k, 0.5, t4, -0.4, rng, 0.6, true);
-    waterTank(k, -0.5, t3, -0.3, shade(p.trim, 0.95));
-    stringLights(k, V(0.5, t4 + 0.4, -0.4), V(-1.6, top1 + 0.5, 1.55), 0.8);
+    bush(k, 0.35, t4, -0.25, rng, 0.6, true);
+    mast = antenna(k, 0.85, t4, -0.75, 1.6);
+  }
+  if (mast) {
+    stringLights(k, mast.clone().add(V(0, -0.4, 0)), V(-1.6, top1 + 0.5, 1.55), 0.5 + 0.1 * Math.max(0, L - 4));
+    stringLights(k, mast.clone().add(V(0, -0.6, 0)), V(1.6, top1 + 0.5, 1.55), 0.4 + 0.1 * Math.max(0, L - 4));
   }
 };
 
@@ -121,8 +129,8 @@ const market: Gen = (k, L, p, rng) => {
     k.cone(1.0, 0.45, p.accent, { x: 0.1, y: 2.45, z: 2.1 }, 8);
     k.box(0.9, 0.05, 0.9, C.wood, { x: 0.1, y: 1.05, z: 2.1 });
     const t = 0.3 + 2.3 + 0.14;
-    bunting(k, V(-2.2, t + 0.9, -0.6), V(2.2, t + 0.9, -0.6), 0.3);
-    for (const x of [-2.2, 2.2]) k.box(0.06, 0.9, 0.06, C.white, { x, y: t + 0.45, z: -0.6 });
+    bunting(k, V(-2.1, t + 0.9, -0.7), V(2.1, t + 0.9, -0.7), 0.3);
+    for (const x of [-2.1, 2.1]) k.box(0.06, 0.9, 0.06, C.white, { x, y: t + 0.45, z: -0.7 });
   }
   if (L >= 6) {
     // an auction floor over the stalls: scales, a chalkboard of prices, and a bidding bell
@@ -137,7 +145,8 @@ const market: Gen = (k, L, p, rng) => {
       stringLights(k, V(-1.9, up + 0.3, -0.7), V(1.9, up + 0.3, -0.7), 0.3);
     }
     if (L >= 8) {
-      const mast = latticeTower(k, -2.1, t, -1.9, 3.2);
+      // a slim mast that fits the strip of roof beside the auction floor
+      const mast = latticeTower(k, -1.95, t, -1.5, 3.2, C.dark, 0.45);
       bunting(k, mast, V(2.4, 3.05, 2.3), 0.9);
       fishShape(k, 0, up + 0.7, -1.45, 1.6, p.accent, { rz: 0.2 });
     }
@@ -147,8 +156,6 @@ const market: Gen = (k, L, p, rng) => {
 const bait: Gen = (k, L, p, rng) => {
   foundation(k, 4.6, 4.4);
   const top = block(k, -0.2, 0.3, -0.3, 2.8, 2.2, 2.4, p.wall, rng, { lit: 0.35, trim: p.trim, door: 0.5 });
-  fishShape(k, -0.2, top + 0.55, -0.3, 2.2, p.accent, { rz: 0.15 }); // rooftop fish sign
-  k.box(0.08, 0.5, 0.08, C.metal, { x: -0.2, y: top + 0.2, z: -0.3 });
   const tanks = L >= 2 ? 3 : 2;
   for (let i = 0; i < tanks; i++) {
     k.cyl(0.3, 0.3, 0.8, '#8fd6d0', { x: 1.6, y: 0.7, z: 1.4 - i * 0.7 }, 10);
@@ -158,12 +165,12 @@ const bait: Gen = (k, L, p, rng) => {
     k.box(1.2, 0.08, 0.4, C.wood, { x: -1.0, y: 0.75, z: 1.55 });
     for (const x of [-1.5, -0.5]) k.box(0.08, 0.45, 0.35, C.woodDark, { x, y: 0.52, z: 1.55 });
   }
-  let t2 = top;
+  let t2 = top, t3 = top;
   if (L >= 3) {
     t2 = block(k, -0.5, top, -0.6, 1.9, 1.7, 1.6, p.wall2, rng, { lit: 0.4, trim: p.trim });
     railing(k, [[-1.6, 0.9], [1.2, 0.9], [1.2, -1.5]], top, p.trim);
-    antenna(k, -1.0, t2, -1.0, 1.5);
   }
+  let mast: THREE.Vector3 | null = L >= 3 && L < 7 ? antenna(k, -1.0, t2, -1.0, 1.5) : null;
   if (L >= 4) {
     k.box(2.0, 0.07, 0.8, p.accent, { x: -0.2, y: 1.95, z: 1.2, rx: 0.3 });
     barrel(k, -1.8, 0.3, 0.9, '#8a5a3c');
@@ -174,7 +181,6 @@ const bait: Gen = (k, L, p, rng) => {
   if (L >= 5) {
     stringLights(k, V(-1.6, top + 0.5, 0.9), V(2.1, 1.5, 2.1), 0.35);
     dish(k, 0.3, t2, -0.9, 2.2);
-    bunting(k, V(-1.0, t2 + 1.4, -1.0), V(1.2, top + 0.5, -1.5), 0.3);
   }
   if (L >= 6) {
     // a wall of glowing live-bait wells
@@ -183,15 +189,20 @@ const bait: Gen = (k, L, p, rng) => {
       k.cyl(0.38, 0.38, 0.08, C.metalDark, { x: -1.9, y: 1.34, z: 1.2 - i * 0.78 }, 12);
     }
     if (L >= 7) {
-      const t3 = block(k, -0.8, t2, -0.8, 1.5, 1.4, 1.2, p.wall, rng, { lit: 0.55, trim: p.trim });
-      antenna(k, -0.8, t3, -0.8, 1.8);
-      paperLantern(k, 1.3, 1.9, 1.6);
+      t3 = block(k, -0.7, t2, -0.8, 1.5, 1.4, 1.2, p.wall, rng, { lit: 0.55, trim: p.trim });
+      mast = antenna(k, -1.2, t3, -1.3, 1.8);
+      paperLantern(k, 0.5, 1.6, 1.3); // hung from the awning
     }
     if (L >= 8) {
       fishShape(k, 1.6, 2.9, 0.4, 2.6, p.accent, { rz: -0.3, ry: 0.4 });
       stringLights(k, V(-2.1, 2.6, -1.4), V(2.1, 2.4, 1.9), 0.4);
     }
   }
+  if (L >= 5 && mast) bunting(k, mast.clone().add(V(0, -0.1, 0)), V(1.2, top + 0.5, -1.5), 0.3);
+  // the rooftop fish sign rides on top of the highest storey, on its own post
+  const roof = L >= 7 ? { x: -0.7, z: -0.8, y: t3 } : L >= 3 ? { x: -0.5, z: -0.6, y: t2 } : { x: -0.2, z: -0.3, y: top };
+  fishShape(k, roof.x, roof.y + 0.55, roof.z, 2.2, p.accent, { rz: 0.15 });
+  k.box(0.08, 0.5, 0.08, C.metal, { x: roof.x, y: roof.y + 0.2, z: roof.z });
 };
 
 const smoke: Gen = (k, L, p, rng, out) => {
@@ -262,7 +273,7 @@ const boathouse: Gen = (k, L, p, rng) => {
     crate(k, -1.6, 0.3, 2.1, 0.4);
   }
   if (L >= 4) {
-    k.with({ x: 0, z: -2.6 }, () => {
+    k.with({ x: 0, z: -2.3 }, () => { // a lean-to against the back wall, inside the deck's edge
       block(k, 0, 0.3, 0, 2.4, 1.7, 0.6, p.wall2, rng, { lit: 0.4, trim: p.trim });
     });
     antenna(k, -1.2, 0.3 + h + 0.3, z - 1.2, 1.4);
@@ -288,12 +299,18 @@ const lighthouse: Gen = (k, L, p, rng) => {
   acUnit(k, 0.1, 0.9, 1.4, Math.PI / 2);
   const h = 5 + L * 1.6;
   const top = latticeTower(k, 1.0, 0.3, -1.0, h);
-  for (let i = 1; i <= Math.min(L, 3); i++) dish(k, 1.0 + (i % 2 ? 0.4 : -0.4), 0.3 + h * (0.45 + i * 0.12), -1.0, i * 2);
+  for (let i = 1; i <= Math.min(L, 3); i++) {
+    // each dish on a bracket arm out from the tower, not floating beside it
+    const dx = 1.0 + (i % 2 ? 0.4 : -0.4), dy = 0.3 + h * (0.45 + i * 0.12);
+    k.beam(V(1.0, dy, -1.0), V(dx, dy, -1.0), 0.05, C.metal);
+    dish(k, dx, dy, -1.0, i * 2);
+  }
   k.sphere(0.12, '#ff5a4a', { x: top.x, y: top.y + 0.1, z: top.z }, 8, 6, true);
   k.cyl(0.03, 0.03, 1.2, C.metal, { x: top.x, y: top.y + 0.6, z: top.z }, 5);
   if (L >= 2) stringLights(k, V(top.x, 0.3 + h * 0.55, top.z), V(-2.1, t, 1.9), 0.6);
   if (L >= 3) bunting(k, top, V(-2.1, t + 0.1, -0.1), 1.0, 0.5);
   if (L >= 4) {
+    for (const dz of [-0.55, 0.55]) k.box(0.08, 0.4, 0.08, C.dark, { x: 2.1, y: 0.5, z: 1.4 + dz }); // billboard legs
     k.box(1.4, 2.0, 0.1, C.dark, { x: 2.1, y: 1.6, z: 1.4, ry: Math.PI / 2 });
     k.box(1.2, 1.8, 0.06, p.accent, { x: 2.17, y: 1.6, z: 1.4, ry: Math.PI / 2 }, true);
   }
@@ -366,6 +383,10 @@ const tackle: Gen = (k, L, p, rng) => {
   crate(k, 1.9, 0.3, -1.6, 0.45, rng());
   k.box(0.5, 0.2, 0.34, '#e0503f', { x: 1.9, y: 1.0, z: 0.0 }); // tackle box
   // hanging sign: a hook and a fish
+  for (const x of [-0.7, 0.5]) {
+    k.box(0.06, 0.72, 0.06, C.dark, { x, y: top + 0.36, z: 0.5 }); // posts on the roof...
+    k.beam(V(x, top + 0.72, 0.47), V(x, top + 0.72, 1.0), 0.05, C.dark); // ...and arms out to the sign
+  }
   k.box(1.6, 0.6, 0.08, C.dark, { x: -0.1, y: top + 0.4, z: 1.0 });
   k.box(1.4, 0.42, 0.05, '#ffd98a', { x: -0.1, y: top + 0.4, z: 1.06 }, true);
   fishShape(k, -0.5, top + 0.4, 1.12, 0.6, p.accent);
@@ -378,7 +399,7 @@ const tackle: Gen = (k, L, p, rng) => {
   if (L >= 3) {
     t2 = block(k, -0.5, top, -0.8, 2.2, 1.8, 1.5, p.wall2, rng, { lit: 0.45, trim: p.trim });
     railing(k, [[-1.75, 1.0], [1.6, 1.0], [1.6, -1.6]], top, p.trim);
-    acUnit(k, 1.2, top + 0.3, -1.4, Math.PI);
+    acUnit(k, 1.1, top + 0.22, -0.2); // standing on the roof
   }
   if (L >= 4) {
     // lit display window full of gear
@@ -388,16 +409,16 @@ const tackle: Gen = (k, L, p, rng) => {
     stringLights(k, V(-1.9, 2.6, 1.4), V(2.0, 2.6, 1.4), 0.3);
   }
   if (L >= 5) {
-    antenna(k, -1.4, t2, -0.8, 1.6);
+    antenna(k, 0.45, t2, -1.3, 1.6);
     k.box(0.9, 0.4, 0.06, C.dark, { x: 1.55, y: 1.8, z: 1.05, ry: Math.PI / 2 });
     k.box(0.76, 0.28, 0.04, '#7cf0c8', { x: 1.62, y: 1.8, z: 1.05, ry: Math.PI / 2 }, true);
     bunting(k, V(-1.9, t2 + 0.6, 1.0), V(1.9, top + 0.4, 1.3), 0.35);
   }
   if (L >= 6) {
     const t3 = block(k, -0.6, t2, -0.9, 1.6, 1.4, 1.2, p.wall, rng, { lit: 0.5, trim: p.trim });
-    const mast = latticeTower(k, 1.5, top, -1.5, t3 + 1.8 - top);
+    const mast = latticeTower(k, 1.25, top, -1.25, t3 + 1.8 - top);
     bunting(k, mast, V(-1.4, t2 + 0.5, -0.9), 0.5);
-    for (const x of [-1.2, 0, 1.2]) paperLantern(k, x, top + 0.9, 1.2);
+    lanternLine(k, [-1.2, 0, 1.2], top - 0.4, 0.95, 0.6);
   }
 };
 
@@ -505,7 +526,7 @@ const shrine: Gen = (k, L, p, rng) => {
   }
   if (L >= 2) {
     dragon(1.75, 0.5, 0.82, '#9b59c9');
-    for (const x of [-1.2, 0, 1.2]) paperLantern(k, x, 2.5, gx - 0.1);
+    for (const x of [-1.1, 1.1]) paperLantern(k, x, 2.56, gx); // hung from the gate's top beam
     bush(k, -2.2, 0.3, 1.0, rng, 0.8, true);
   }
   if (L >= 3) {
@@ -559,7 +580,7 @@ function collector(k: Kit, L: number, p: Palette) {
   k.cyl(0.72, 0.72, 0.06, C.metal, { y: 0.8 }, 14);
   k.cyl(0.72, 0.72, 0.06, C.metal, { y: 1.65 + L * 0.2 }, 14);
   // funnel tarp catching rain
-  k.cone(1.05, 0.5, p.accent, { y: 2.1 + L * 0.2, rx: Math.PI }, 8);
+  k.cone(1.05, 0.5, p.accent, { y: 1.9 + L * 0.2, rx: Math.PI }, 8); // its tip sits on the tank
   k.cyl(0.05, 0.05, 0.3, C.metal, { x: 0.55, y: 0.35, z: 0.5 }, 6);
   k.cyl(0.18, 0.2, 0.3, C.metal, { x: 0.8, y: 0.15, z: 0.7 }, 8);
 }
@@ -592,6 +613,15 @@ function lantern(k: Kit) {
   k.cone(0.24, 0.18, C.dark, { y: 2.82 }, 4);
 }
 
+/** Paper lanterns hanging from a rod bracketed off a wall at `wallZ`, so none of them float. */
+function lanternLine(k: Kit, xs: number[], y: number, z: number, wallZ: number) {
+  const rod = y + 0.33;
+  const x0 = Math.min(...xs) - 0.25, x1 = Math.max(...xs) + 0.25;
+  k.beam(V(x0, rod, z), V(x1, rod, z), 0.04, C.dark);
+  for (const x of [x0, x1]) k.beam(V(x, rod, wallZ), V(x, rod, z), 0.04, C.dark);
+  for (const x of xs) paperLantern(k, x, y, z);
+}
+
 /** Round red paper lantern (glowing), like the reference pier's. */
 export function paperLantern(k: Kit, x: number, y: number, z: number, s = 1) {
   k.cyl(0.02, 0.02, 0.18 * s, C.dark, { x, y: y + 0.24 * s, z }, 4);
@@ -601,8 +631,8 @@ export function paperLantern(k: Kit, x: number, y: number, z: number, s = 1) {
 }
 
 /** Lattice radio mast (reference: the tall steel tower beside the pier). */
-export function latticeTower(k: Kit, x: number, y: number, z: number, h: number, color = C.dark) {
-  const w0 = 0.7, w1 = 0.3;
+export function latticeTower(k: Kit, x: number, y: number, z: number, h: number, color = C.dark, w0 = 0.7) {
+  const w1 = w0 * 0.43;
   const corners = (t: number) => {
     const w = w0 + (w1 - w0) * t;
     return [[-w, -w], [w, -w], [w, w], [-w, w]].map(([a, b]) => V(x + a / 2, y + h * t, z + b / 2));

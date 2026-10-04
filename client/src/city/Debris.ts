@@ -1,9 +1,12 @@
 // Raft-style flotsam: planks, driftwood, fronds, barrels and crates drift past on the current.
 // Hook them with the rod, or build Debris Nets to catch them automatically.
+// The models come from a Blender-built pack (tools/blender/debris_pack.py); the Kit versions below
+// fill in until it loads, or for good if it can't.
 
 import * as THREE from 'three';
 import { DEBRIS } from '../data/content';
 import { Kit } from '../world/Kit';
+import { instance, loadPack } from '../world/Models';
 import { C } from './props';
 
 export interface Drift { id: number; type: string; obj: THREE.Group; pos: THREE.Vector3; spin: number; phase: number; held: boolean; gone: boolean }
@@ -11,8 +14,17 @@ export interface Drift { id: number; type: string; obj: THREE.Group; pos: THREE.
 const CURRENT = new THREE.Vector3(1, 0, 0.35).normalize();
 const SPEED = 0.75;
 const MAX = 9;
+const PACK_URL = './models/debris.glb';
+
+let pack: Awaited<ReturnType<typeof loadPack>> = null;
 
 function model(type: string) {
+  const m = instance(pack, type);
+  if (m) return new THREE.Group().add(m);
+  return kitModel(type);
+}
+
+function kitModel(type: string) {
   const k = new Kit();
   switch (type) {
     case 'plank':
@@ -65,6 +77,16 @@ export class DebrisField {
 
   constructor(private baseRadius: () => number) {
     for (let i = 0; i < 6; i++) this.spawn(Math.random() * 1.4 - 0.9);
+    loadPack(PACK_URL).then((p) => {
+      pack = p;
+      // swap the stand-ins already afloat; the group itself stays, so a hooked item keeps its line
+      for (const d of this.items) {
+        const m = instance(pack, d.type);
+        if (!m) continue;
+        disposeKit(d.obj);
+        d.obj.clear().add(m);
+      }
+    });
   }
 
   /** `along` in [-1, 1] pre-places debris along the current so the sea isn't empty at start. */
@@ -94,7 +116,7 @@ export class DebrisField {
   remove(d: Drift) {
     d.gone = true;
     this.group.remove(d.obj);
-    d.obj.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    disposeKit(d.obj);
     this.items = this.items.filter((x) => x !== d);
   }
 
@@ -120,4 +142,11 @@ export class DebrisField {
       d.obj.rotation.set(Math.sin(t * 1.2 + d.phase) * 0.06, d.obj.rotation.y + d.spin * dt, Math.sin(t * 1.4 + d.phase) * 0.05);
     }
   }
+}
+
+/** Dispose procedural geometry under `obj`, leaving the pack's shared geometry alone. */
+function disposeKit(obj: THREE.Object3D) {
+  obj.traverse((o) => {
+    if (!o.userData.shared) (o as THREE.Mesh).geometry?.dispose();
+  });
 }

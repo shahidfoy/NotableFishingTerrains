@@ -2,11 +2,26 @@
 // folded ribbon (a V-shaped leaf blade with a serrated edge) that arches up and droops, built as a
 // two-sided strip so it reads from every angle. Broadleaf trees are clusters of faceted canopy
 // blobs, ferns are short fronds fanned at ground level, and rocks are lumpy, weathered stones.
+// Palms and stones prefer the Blender-built models in flora.glb (tools/blender/flora_pack.py) once
+// it has loaded; each takes exactly one number from the island's rng either way, so an island's
+// layout doesn't depend on whether the pack had arrived when it was built.
 
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { Rng, noise2 } from '../util/math';
+import { Rng, mulberry32, noise2 } from '../util/math';
 import { Kit, shade } from './Kit';
+import { baked, ready, variants } from './Models';
+
+export const FLORA_URL = './models/flora.glb';
+const STONE = '#b9c2b8';
+const _c = new THREE.Color();
+
+/** A baked model for one of the pack's variants, picked by `r`. */
+function pick(prefix: string, r: Rng) {
+  const pack = ready(FLORA_URL);
+  const names = variants(pack, prefix);
+  return names.length ? baked(pack, names[Math.floor(r() * names.length)]) : null;
+}
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const LEAF = ['#5e9f4c', '#6fb34f', '#4f8f3f', '#7dbb5b'];
@@ -47,7 +62,13 @@ function frond(k: Kit, base: THREE.Vector3, yaw: number, len: number, width: num
 }
 
 /** A coconut palm. `y` is the ground height under it (the trunk base sinks a little into it). */
-export function islandPalm(k: Kit, x: number, y: number, z: number, rng: Rng, scale = 1) {
+export function islandPalm(k: Kit, x: number, y: number, z: number, island: Rng, scale = 1) {
+  const rng = mulberry32(Math.floor(island() * 2 ** 31));
+  const model = pick('palm_', rng);
+  if (model) {
+    k.addBaked(model, { x, y, z, ry: rng() * Math.PI * 2, s: scale * (0.88 + rng() * 0.26) }, 0.92 + rng() * 0.16);
+    return;
+  }
   const h = (4.2 + rng() * 2.2) * scale;
   const lean = 0.25 + rng() * 0.45;
   const dir = rng() * Math.PI * 2;
@@ -110,7 +131,16 @@ export function fern(k: Kit, x: number, y: number, z: number, rng: Rng, scale = 
 }
 
 /** A lumpy weathered stone, sunk into the ground so it never perches. */
-export function stone(k: Kit, x: number, y: number, z: number, size: number, rng: Rng, color = '#b9c2b8') {
+export function stone(k: Kit, x: number, y: number, z: number, size: number, island: Rng, color = STONE) {
+  const rng = mulberry32(Math.floor(island() * 2 ** 31));
+  const model = pick('rock_', rng);
+  if (model) {
+    // the pack's rocks are painted for the default stone; darker callers darken them to match
+    const tint = (_c.set(color).getHSL({ h: 0, s: 0, l: 0 }).l / _c.set(STONE).getHSL({ h: 0, s: 0, l: 0 }).l) * (0.88 + rng() * 0.22);
+    const s = size * (0.85 + rng() * 0.3);
+    k.addBaked(model, { x, y: y + size * 0.05, z, ry: rng() * Math.PI * 2, sx: s, sy: s * (0.75 + rng() * 0.4), sz: s }, tint);
+    return;
+  }
   let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(1, size > 1 ? 2 : 1);
   g.deleteAttribute('normal');
   g.deleteAttribute('uv');

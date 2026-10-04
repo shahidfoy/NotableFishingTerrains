@@ -2,11 +2,15 @@
 // Each fish swims with a travelling body wave (vertex shader) whose tail beat follows its speed,
 // arcs through turns, and alternates kicks with glides. The fishing controller can "recruit" the
 // nearest fish to swim up and nibble the bait.
+// Not everything down there is a fish: once creatures.glb has loaded, part of the school becomes
+// rays, sharks, turtles, jellies, squid and octopus (one instanced draw call per shape), each with
+// its own size, depth, pace and way of moving (see SHAPES). Only real fish come to the bait.
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { damp } from '../util/math';
 import { groundHeight } from '../world/Terrain';
+import { creatureGeometry, creatureMotion, motionStyle, preloadCreatures } from './Creatures';
 
 /** Streamlined body (nose at +z, length 1), forked horizontal tail, pectoral and dorsal fins. */
 export function fishGeometry() {
@@ -87,20 +91,66 @@ export function swimmable<M extends THREE.Material>(mat: M) {
   return uSwim;
 }
 
+/** A creature that shares the water with the fish, and how it behaves down there. */
+interface Shape {
+  id: string;
+  /** Fraction of the school. */
+  share: number;
+  scale: [number, number];
+  speed: [number, number];
+  depth: [number, number];
+  /** Body-wave amplitude and beat rate. */
+  amp: number;
+  beat: number;
+  color?: string;
+  opacity?: number;
+  /** Drifts on a steady course instead of kicking and gliding (jellies). */
+  steady?: boolean;
+}
+
+const SHAPES: Record<'coast' | 'ocean', Shape[]> = {
+  // around the base: the reef crowd
+  coast: [
+    { id: 'ray', share: 0.07, scale: [1.6, 2.4], speed: [0.28, 0.42], depth: [-1.1, -1.5], amp: 0.1, beat: 3 },
+    { id: 'jelly', share: 0.07, scale: [0.8, 1.2], speed: [0.08, 0.16], depth: [-0.3, -0.55], amp: 0.12, beat: 3.5, color: '#2f6a78', opacity: 0.42, steady: true },
+    { id: 'squid', share: 0.05, scale: [1.0, 1.4], speed: [0.5, 0.9], depth: [-0.5, -0.9], amp: 0.1, beat: 7 },
+    { id: 'octopus', share: 0.03, scale: [1.3, 1.7], speed: [0.22, 0.36], depth: [-0.9, -1.3], amp: 0.1, beat: 4 },
+    { id: 'islandturtle', share: 0.04, scale: [1.4, 1.9], speed: [0.28, 0.42], depth: [-0.6, -0.95], amp: 0.08, beat: 2.5 },
+    { id: 'hammerhead', share: 0.03, scale: [2.4, 3.2], speed: [0.45, 0.6], depth: [-1.0, -1.4], amp: 0.08, beat: 5 },
+  ],
+  // the open ocean: big shapes passing under the boat
+  ocean: [
+    { id: 'whiteshark', share: 0.12, scale: [2.6, 3.6], speed: [0.5, 0.7], depth: [-1.0, -1.5], amp: 0.08, beat: 5 },
+    { id: 'manta', share: 0.12, scale: [3.0, 4.2], speed: [0.35, 0.5], depth: [-1.1, -1.6], amp: 0.1, beat: 2 },
+    { id: 'islandturtle', share: 0.1, scale: [1.5, 2.0], speed: [0.3, 0.45], depth: [-0.6, -1.0], amp: 0.08, beat: 2.5 },
+    { id: 'hammerhead', share: 0.08, scale: [2.4, 3.2], speed: [0.45, 0.6], depth: [-1.0, -1.4], amp: 0.08, beat: 5 },
+    { id: 'jelly', share: 0.08, scale: [0.9, 1.3], speed: [0.08, 0.16], depth: [-0.3, -0.6], amp: 0.12, beat: 3.5, color: '#2f6a78', opacity: 0.42, steady: true },
+  ],
+};
+const SILHOUETTE = '#12404c';
+const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+const range = (r: [number, number]) => r[0] + Math.random() * (r[1] - r[0]);
+
 type Mode = 'wander' | 'attract' | 'flee' | 'hidden';
 interface Fish {
   pos: THREE.Vector3; target: THREE.Vector3; heading: number; vel: number; turn: number;
   speed: number; scale: number; phase: number; mode: Mode; timer: number; depth: number;
   /** kick/glide rhythm: current pace multiplier, where it's heading, and time until the next change */
   pace: number; paceGoal: number; paceTimer: number;
+  /** Index into the school's shapes (-1 for a plain fish) and the instance slot in that shape's mesh. */
+  kind: number; slot: number;
 }
 
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export class FishSchool {
-  mesh: THREE.InstancedMesh;
+  group = new THREE.Group();
+  private mesh: THREE.InstancedMesh;
   private fish: Fish[] = [];
   private swim: THREE.InstancedBufferAttribute;
+  private shapes: Shape[];
+  /** Per shape, once the creature pack is in: its instanced mesh and swim attribute. */
+  private kinds: ({ mesh: THREE.InstancedMesh; swim: THREE.InstancedBufferAttribute } | undefined)[] = [];
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
@@ -109,8 +159,9 @@ export class FishSchool {
 
   /** `anchors` are points in the base (platform and dock tiles) the fish should gather around.
    *  With a `leash`, fish that fall that far behind every anchor pop back near one (the school
-   *  that follows your boat out at sea). */
-  constructor(count = 48, private anchors: () => readonly [number, number][] = () => [], private leash = 0) {
+   *  that follows your boat out at sea). `mix` picks which creatures swim among the fish. */
+  constructor(count = 48, private anchors: () => readonly [number, number][] = () => [], private leash = 0, mix: 'coast' | 'ocean' = 'coast') {
+    this.shapes = SHAPES[mix];
     const geo = fishGeometry();
     this.swim = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3);
     this.swim.setUsage(THREE.DynamicDrawUsage);
@@ -120,8 +171,21 @@ export class FishSchool {
     this.mesh = new THREE.InstancedMesh(geo, mat, count);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 1; // after the water so silhouettes read through it
+    this.group.add(this.mesh);
+    const slots = this.shapes.map(() => 0);
     for (let i = 0; i < count; i++) {
       const pos = this.randomSpot(new THREE.Vector3());
+      let r = Math.random(), kind = -1;
+      for (let k = 0; k < this.shapes.length && kind < 0; k++) if ((r -= this.shapes[k].share) < 0) kind = k;
+      if (kind >= 0) {
+        const sh = this.shapes[kind];
+        this.fish.push({
+          pos, target: this.randomSpot(new THREE.Vector3()), heading: Math.random() * Math.PI * 2, vel: 0, turn: 0,
+          speed: range(sh.speed), scale: range(sh.scale), phase: Math.random() * 10, mode: 'wander', timer: 0,
+          depth: range(sh.depth), pace: 1, paceGoal: 1, paceTimer: Math.random() * 2, kind, slot: slots[kind]++,
+        });
+        continue;
+      }
       // one in six is a big slow shape cruising deeper down, so the sea reads as more than bait fish
       const big = Math.random() < 0.16;
       this.fish.push({
@@ -130,9 +194,31 @@ export class FishSchool {
         scale: big ? 1.7 + Math.random() * 1.1 : 0.55 + Math.random() * 0.5,
         phase: Math.random() * 10, mode: 'wander', timer: 0,
         depth: big ? -0.85 - Math.random() * 0.6 : -0.35 - Math.random() * 0.5,
-        pace: 1, paceGoal: 1, paceTimer: Math.random() * 2,
+        pace: 1, paceGoal: 1, paceTimer: Math.random() * 2, kind: -1, slot: i,
       });
     }
+    preloadCreatures().then((p) => p && this.addShapes(slots));
+  }
+
+  /** Swap the stand-in fish for each creature's own silhouette, one instanced mesh per shape. */
+  private addShapes(slots: number[]) {
+    this.shapes.forEach((sh, k) => {
+      const src = creatureGeometry(sh.id);
+      if (!slots[k] || !src) return;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', src.getAttribute('position'));
+      geo.setAttribute('normal', src.getAttribute('normal'));
+      const swim = new THREE.InstancedBufferAttribute(new Float32Array(slots[k] * 3), 3);
+      swim.setUsage(THREE.DynamicDrawUsage);
+      geo.setAttribute('aSwim', swim);
+      const mat = new THREE.MeshBasicMaterial({ color: sh.color ?? SILHOUETTE, transparent: true, opacity: sh.opacity ?? 0.5, depthWrite: false });
+      creatureMotion(mat).uStyle.value = motionStyle(sh.id);
+      const mesh = new THREE.InstancedMesh(geo, mat, slots[k]);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 1;
+      this.group.add(mesh);
+      this.kinds[k] = { mesh, swim };
+    });
   }
 
   /** Random point in water deep enough for fish, biased toward the fishing grounds: most land
@@ -157,7 +243,7 @@ export class FishSchool {
   attract(at: THREE.Vector3, maxDist = 14) {
     let best = -1, bd = maxDist;
     this.fish.forEach((f, i) => {
-      if (f.mode !== 'wander') return;
+      if (f.mode !== 'wander' || f.kind >= 0) return;
       const d = Math.hypot(f.pos.x - at.x, f.pos.z - at.z);
       if (d < bd) (bd = d), (best = i);
     });
@@ -200,9 +286,11 @@ export class FishSchool {
     this.t += dt;
     const sw = this.swim.array as Float32Array;
     this.fish.forEach((f, i) => {
+      const sh = f.kind >= 0 ? this.shapes[f.kind] : null;
+      const own = f.kind >= 0 ? this.kinds[f.kind] : undefined;
       if (f.mode === 'hidden') {
-        this.m.makeScale(0, 0, 0);
-        this.mesh.setMatrixAt(i, this.m);
+        this.mesh.setMatrixAt(i, ZERO);
+        own?.mesh.setMatrixAt(f.slot, ZERO);
         return;
       }
       if (this.leash && f.mode === 'wander' && !this.anchors().some(([ax, az]) => Math.hypot(f.pos.x - ax, f.pos.z - az) < this.leash)) this.respawn(i);
@@ -211,14 +299,14 @@ export class FishSchool {
 
       // wandering fish alternate short kicks, cruising and lazy glides
       f.paceTimer -= dt;
-      if (f.paceTimer <= 0) {
+      if (f.paceTimer <= 0 && !sh?.steady) {
         const r = Math.random();
         f.paceGoal = r < 0.2 ? 1.9 : r < 0.45 ? 0.3 : 1;
         f.paceTimer = f.paceGoal > 1 ? 0.35 + Math.random() * 0.3 : 1 + Math.random() * 2.5;
       }
       f.pace += (f.paceGoal - f.pace) * damp(f.paceGoal > f.pace ? 6 : 1.2, dt);
 
-      let speed = f.speed * f.pace, turnRate = 1.4;
+      let speed = f.speed * f.pace, turnRate = sh?.steady ? 0.5 : sh ? 1.0 : 1.4;
       if (f.mode === 'attract') (speed = dist < 0.6 ? 0 : Math.min(1.4, dist * 0.8)), (turnRate = 3.2);
       if (f.mode === 'flee') {
         (speed = 4), (turnRate = 7);
@@ -241,17 +329,30 @@ export class FishSchool {
 
       // tail beat: faster and wider when accelerating/swimming fast, a lazy flutter when gliding
       const effort = Math.min(1, f.vel / 1.6 + Math.max(0, f.paceGoal - f.pace) * 0.5);
-      f.phase += dt * (4 + effort * 14);
-      sw[i * 3] = f.phase;
-      sw[i * 3 + 1] = 0.05 + effort * 0.09;
-      sw[i * 3 + 2] = THREE.MathUtils.clamp(-f.turn * 0.06, -0.12, 0.12); // bend into the turn
+      // creatures keep their own rhythm: a ray's slow wingbeat, a jelly's pulse
+      f.phase += dt * (sh ? sh.beat * (0.7 + effort * 0.8) : 4 + effort * 14);
+      const amp = sh ? sh.amp * (0.8 + effort * 0.5) : 0.05 + effort * 0.09;
+      const bendTurn = THREE.MathUtils.clamp(-f.turn * 0.06, -0.12, 0.12); // bend into the turn
 
       this.e.set(0, f.heading, THREE.MathUtils.clamp(-f.turn * 0.08, -0.25, 0.25));
       this.q.setFromEuler(this.e);
       this.m.compose(f.pos, this.q, this.s.setScalar(f.scale));
-      this.mesh.setMatrixAt(i, this.m);
+      const out = own ? (own.swim.array as Float32Array) : sw;
+      const at = own ? f.slot : i;
+      out[at * 3] = f.phase;
+      out[at * 3 + 1] = amp;
+      out[at * 3 + 2] = bendTurn;
+      if (own) {
+        own.mesh.setMatrixAt(f.slot, this.m);
+        this.mesh.setMatrixAt(i, ZERO);
+      } else this.mesh.setMatrixAt(i, this.m);
     });
     this.mesh.instanceMatrix.needsUpdate = true;
     this.swim.needsUpdate = true;
+    for (const k of this.kinds) {
+      if (!k) continue;
+      k.mesh.instanceMatrix.needsUpdate = true;
+      k.swim.needsUpdate = true;
+    }
   }
 }
