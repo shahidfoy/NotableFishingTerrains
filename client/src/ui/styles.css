@@ -178,6 +178,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .modes button { min-width: 56px; padding: 5px 8px; }
 @media (max-width: 380px) { .modes button { min-width: 0; flex: 1 1 0; padding: 4px 5px; font-size: 12px; } }
 .floater.loot { font-size: 15px; color: #fff6d8; }
+.tag { position: absolute; left: 0; top: 0; font-weight: 600; font-size: 12px; color: var(--ink); background: rgba(251, 243, 227, 0.92); border: 2px solid var(--ink); border-radius: 999px; padding: 1px 8px; white-space: nowrap; pointer-events: none; }
+.row.locked { opacity: 0.6; }
 .topbar { align-items: flex-start; }
 
 /* ---------- crafting tiers */

@@ -22,30 +22,45 @@ export interface BuildOut {
 
 type Gen = (k: Kit, L: number, p: Palette, rng: Rng, out: BuildOut) => void;
 
+/**
+ * The stilt house. The ground floor sits at the back of the plot; the front half is an open arcade
+ * you can walk through, under a terrace carried on columns. Upper floors stack over both halves.
+ */
 const house: Gen = (k, L, p, rng) => {
-  const wide = L >= 4;
-  k.with({ x: wide ? -0.4 : 0 }, () => foundation(k, wide ? 5.6 : 4.8, 4.6));
   const y0 = 0.3;
-  const top1 = block(k, 0, y0, 0.1, 3.2, 2.3, 2.9, p.wall, rng, { lit: 0.25, door: -0.7, trim: p.trim });
-  k.box(1.3, 0.07, 0.7, p.accent, { x: -0.7, y: y0 + 1.62, z: 1.85, rx: 0.28 }); // door awning
-  crate(k, 1.75, y0, 1.95, 0.5);
-  crate(k, 1.2, y0, 2.05, 0.38, 0.4);
-  barrel(k, -1.95, y0, 1.7, p.accent);
-  acUnit(k, 1.6, y0 + 1.3, 0.6, Math.PI / 2);
-  k.box(0.9, 0.5, 0.05, C.white, { x: 0.8, y: y0 + 1.95, z: 1.6 }); // little sign
-  fishShape(k, 0.8, y0 + 1.95, 1.64, 0.55, p.accent);
-  if (L === 1) antenna(k, 1.0, top1, -0.7, 1.4);
+  // foundation under the back half; the arcade in front is paved at deck level
+  k.with({ z: -1.2 }, () => foundation(k, 4.8, 2.4));
+  k.box(4.7, 0.04, 2.35, shade(C.stone, 1.06), { y: 0.02, z: 1.2 });
+  for (let i = 0; i < 3; i++) k.box(0.035, 0.045, 2.3, shade(C.stone, 0.9), { x: -1.2 + i * 1.2, y: 0.024, z: 1.2 }); // paving joints
+  k.box(1.1, 0.15, 0.3, C.stoneDark, { x: -0.7, y: 0.075, z: 0.05 }); // door step
+  const top1 = block(k, 0, y0, -1.2, 3.4, 2.3, 2.1, p.wall, rng, { lit: 0.25, door: -0.7, trim: p.trim });
+  // the terrace over the arcade, on three columns
+  k.box(4.7, 0.22, 2.5, C.concrete, { y: top1 - 0.11, z: 1.1 });
+  k.box(4.8, 0.1, 0.06, p.trim, { y: top1 - 0.06, z: 2.36 });
+  for (const x of [-2.2, 0, 2.2]) {
+    k.box(0.36, 0.12, 0.36, C.stoneDark, { x, y: 0.1, z: 2.18 });
+    k.cyl(0.12, 0.14, top1 - 0.36, p.trim, { x, y: 0.16 + (top1 - 0.36) / 2, z: 2.18 }, 12);
+    k.box(0.32, 0.1, 0.32, p.trim, { x, y: top1 - 0.27, z: 2.18 });
+  }
+  railing(k, [[-2.3, -0.1], [-2.3, 2.3], [2.3, 2.3], [2.3, -0.1]], top1, p.trim);
+  for (const x of [-1.65, 1.65]) paperLantern(k, x, top1 - 0.6, 2.05); // hung from the terrace edge
+  crate(k, 2.05, y0, -0.45, 0.45);
+  crate(k, 2.05, y0, -0.98, 0.36, 0.4);
+  barrel(k, -2.05, y0, -0.3, p.accent);
+  acUnit(k, 1.7, y0 + 1.3, -0.9, Math.PI / 2);
+  k.box(0.9, 0.5, 0.05, C.white, { x: 0.8, y: y0 + 1.75, z: -0.12 }); // little sign
+  fishShape(k, 0.8, y0 + 1.75, -0.08, 0.55, p.accent);
+  if (L === 1) antenna(k, 1.0, top1, -0.9, 1.4);
 
   let top2 = top1;
   if (L >= 2) {
     top2 = block(k, 0.35, top1, -0.2, 2.5, 2.0, 2.3, p.wall2, rng, { lit: 0.35, trim: p.trim });
-    ladder(k, -1.72, y0, top1 + 0.4, 1.0, Math.PI / 2);
-    railing(k, [[-1.6, 1.55], [1.6, 1.55], [1.6, 1.0]], top1, p.trim);
+    ladder(k, -1.78, y0, top1 + 0.4, -0.85, Math.PI / 2);
     acUnit(k, -0.4, top2 - 1.0, -1.35, Math.PI);
     if (L === 2) antenna(k, 1.1, top2, -0.9, 1.6);
-    lanternLine(k, [-1.3, -0.1, 1.1], y0 + 1.95, 1.9, 1.55);
-    k.box(2.0, 0.5, 0.08, C.woodDark, { x: 0.5, y: top1 - 0.55, z: 1.6 });
-    k.box(1.8, 0.34, 0.05, '#ffd98a', { x: 0.5, y: top1 - 0.55, z: 1.65 }, true);
+    // shop sign under the front edge of the terrace
+    k.box(2.0, 0.42, 0.08, C.woodDark, { y: top1 - 0.36, z: 2.4 });
+    k.box(1.8, 0.28, 0.05, '#ffd98a', { y: top1 - 0.36, z: 2.45 }, true);
   }
   // the string lights run from whichever mast stands highest
   let mast: THREE.Vector3 | null = null;
@@ -58,21 +73,19 @@ const house: Gen = (k, L, p, rng) => {
     }
   }
   if (L >= 4) {
-    const aTop = block(k, -2.2, y0, 0.3, 1.3, 3.8, 2.2, p.accent, rng, { lit: 0.4, trim: p.trim });
-    k.box(1.5, 0.1, 0.8, C.concrete, { x: -2.2, y: y0 + 2.4, z: 1.75 }); // balcony
-    railing(k, [[-2.9, 1.4], [-2.9, 2.15], [-1.5, 2.15]], y0 + 2.45, p.trim);
-    dish(k, -2.2, aTop, 0.3, 0.6);
-    acUnit(k, -2.85, y0 + 1.1, 0.8, -Math.PI / 2);
+    // a tall stair tower at the back corner, inside the plot
+    const aTop = block(k, -1.85, y0, -1.75, 1.1, 3.9, 1.1, p.accent, rng, { lit: 0.4, trim: p.trim });
+    dish(k, -1.85, aTop, -1.75, 0.6);
+    acUnit(k, -2.4, y0 + 1.1, -1.75, -Math.PI / 2);
   }
   let t3 = top2;
   if (L >= 5) {
     t3 = block(k, 0.4, top2, -0.35, 1.7, 1.9, 1.6, p.wall, rng, { lit: 0.5, trim: p.trim });
     if (L === 5) mast = antenna(k, 0.2, t3, -0.3, 2.2);
-    // the radio tower stands on the foundation beside the house (it used to start at first-roof
-    // height out past the roof's edge, hanging in mid-air)
+    // the radio tower stands on the foundation beside the house
     const tower = latticeTower(k, 2.0, y0, -1.75, t3 + 2.6 - y0);
     bunting(k, tower, V(-0.9, top2 + 0.5, 0.95), 0.6);
-    bunting(k, tower, V(-1.6, top1 + 0.6, 1.55), 0.8);
+    bunting(k, tower, V(-2.25, top1 + 0.5, 2.3), 0.8);
     k.box(1.8, 0.55, 0.08, C.dark, { x: 0.35, y: top2 - 0.45, z: 0.97 });
     k.box(1.6, 0.36, 0.05, '#ff8fb0', { x: 0.35, y: top2 - 0.45, z: 1.02 }, true);
   }
@@ -84,8 +97,8 @@ const house: Gen = (k, L, p, rng) => {
     mast = antenna(k, 0.85, t4, -0.75, 1.6);
   }
   if (mast) {
-    stringLights(k, mast.clone().add(V(0, -0.4, 0)), V(-1.6, top1 + 0.5, 1.55), 0.5 + 0.1 * Math.max(0, L - 4));
-    stringLights(k, mast.clone().add(V(0, -0.6, 0)), V(1.6, top1 + 0.5, 1.55), 0.4 + 0.1 * Math.max(0, L - 4));
+    stringLights(k, mast.clone().add(V(0, -0.4, 0)), V(-2.25, top1 + 0.5, 2.3), 0.5 + 0.1 * Math.max(0, L - 4));
+    stringLights(k, mast.clone().add(V(0, -0.6, 0)), V(2.25, top1 + 0.5, 2.3), 0.4 + 0.1 * Math.max(0, L - 4));
   }
 };
 
@@ -100,55 +113,60 @@ function stall(k: Kit, x: number, z: number, p: Palette, rng: Rng) {
     }
     for (const [px, pz, h] of [[-0.9, 0.35, 2.0], [0.9, 0.35, 2.0], [-0.9, -0.35, 2.3], [0.9, -0.35, 2.3]]) k.box(0.08, h, 0.08, C.woodDark, { x: px, y: y + h / 2, z: pz });
     for (let i = 0; i < 6; i++) k.box(0.34, 0.05, 1.25, i % 2 ? p.trim : p.accent, { x: -0.85 + i * 0.34, y: y + 2.17, z: 0.05, rx: -0.3 });
-    crate(k, 1.25, y, 0.2, 0.42, 0.2);
+    crate(k, 0.55, y, -0.6, 0.38, 0.2); // stock waiting behind the counter
   });
 }
 
+/**
+ * The fish market: stalls along the back under the hall, their awnings reaching over an open,
+ * tiled market floor in front that you walk across to shop.
+ */
 const market: Gen = (k, L, p, rng) => {
-  foundation(k, 5.2, 5, C.stone);
-  stall(k, -1.1, 1.0, p, rng);
-  if (L >= 2) stall(k, 1.25, 1.0, p, rng);
+  k.with({ z: -1.2 }, () => foundation(k, 4.8, 2.4, C.stone));
+  k.box(4.7, 0.04, 2.35, '#d8cdb4', { y: 0.02, z: 1.2 });
+  for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) if ((i + j) % 2) k.box(0.76, 0.045, 0.76, '#c4b697', { x: -1.95 + i * 0.78, y: 0.024, z: 0.42 + j * 0.78 });
+  stall(k, -1.15, -0.55, p, rng);
+  if (L >= 2) stall(k, 1.2, -0.55, p, rng);
+  const t = 0.3 + 2.3 + 0.14;
   if (L >= 3) {
-    const t = block(k, 0, 0.3, -1.45, 4.4, 2.3, 1.7, p.wall, rng, { lit: 0.35, trim: p.trim, door: 1.2 });
-    k.box(2.6, 0.7, 0.1, p.accent, { y: t + 0.4, z: -0.7 });
-    k.box(2.2, 0.35, 0.05, C.white, { y: t + 0.4, z: -0.63 });
-    fishShape(k, 0, t + 0.4, -0.58, 0.8, p.accent);
+    block(k, 0, 0.3, -1.85, 4.4, 2.3, 1.0, p.wall, rng, { lit: 0.35, trim: p.trim });
+    k.box(2.6, 0.7, 0.1, p.accent, { y: t + 0.4, z: -1.45 });
+    k.box(2.2, 0.35, 0.05, C.white, { y: t + 0.4, z: -1.38 });
+    fishShape(k, 0, t + 0.4, -1.33, 0.8, p.accent);
   } else {
-    crate(k, -1.5, 0.3, -1.3, 0.5);
-    crate(k, -0.9, 0.3, -1.5, 0.45, 0.5);
-    barrel(k, 1.5, 0.3, -1.3, '#4aa3c7');
+    crate(k, -1.9, 0.3, -1.95, 0.45);
+    crate(k, -1.35, 0.3, -2.0, 0.4, 0.5);
+    barrel(k, 1.95, 0.3, -1.95, '#4aa3c7');
   }
   if (L >= 4) {
-    for (const x of [-2.4, 2.4]) k.box(0.1, 2.8, 0.1, C.woodDark, { x, y: 0.3 + 1.4, z: 2.3 });
-    stringLights(k, V(-2.4, 3.05, 2.3), V(2.4, 3.05, 2.3), 0.35);
-    stringLights(k, V(-2.4, 3.05, 2.3), V(-1.8, 2.8, -0.6), 0.25);
-    stringLights(k, V(2.4, 3.05, 2.3), V(1.8, 2.8, -0.6), 0.25);
+    for (const x of [-2.25, 2.25]) k.box(0.1, 2.8, 0.1, C.woodDark, { x, y: 0.04 + 1.4, z: 2.25 });
+    stringLights(k, V(-2.25, 2.8, 2.25), V(2.25, 2.8, 2.25), 0.35);
+    stringLights(k, V(-2.25, 2.8, 2.25), V(-2.0, t + 0.05, -1.45), 0.25);
+    stringLights(k, V(2.25, 2.8, 2.25), V(2.0, t + 0.05, -1.45), 0.25);
   }
   if (L >= 5) {
-    k.cyl(0.04, 0.04, 2.1, C.white, { x: 0.1, y: 1.35, z: 2.1 }, 6);
-    k.cone(1.0, 0.45, p.accent, { x: 0.1, y: 2.45, z: 2.1 }, 8);
-    k.box(0.9, 0.05, 0.9, C.wood, { x: 0.1, y: 1.05, z: 2.1 });
-    const t = 0.3 + 2.3 + 0.14;
-    bunting(k, V(-2.1, t + 0.9, -0.7), V(2.1, t + 0.9, -0.7), 0.3);
-    for (const x of [-2.1, 2.1]) k.box(0.06, 0.9, 0.06, C.white, { x, y: t + 0.45, z: -0.7 });
+    // a café table under an umbrella in the corner of the floor
+    k.cyl(0.04, 0.04, 2.1, C.white, { x: 1.95, y: 1.09, z: 1.95 }, 6);
+    k.cone(0.85, 0.4, p.accent, { x: 1.95, y: 2.2, z: 1.95 }, 8);
+    k.box(0.8, 0.05, 0.8, C.wood, { x: 1.95, y: 0.75, z: 1.95 });
+    bunting(k, V(-2.1, t + 0.9, -1.45), V(2.1, t + 0.9, -1.45), 0.3);
+    for (const x of [-2.1, 2.1]) k.box(0.06, 0.9, 0.06, C.white, { x, y: t + 0.45, z: -1.45 });
   }
   if (L >= 6) {
-    // an auction floor over the stalls: scales, a chalkboard of prices, and a bidding bell
-    const t = 0.3 + 2.3 + 0.14;
-    const up = block(k, 0, t, -1.45, 3.4, 1.8, 1.5, p.wall2, rng, { lit: 0.5, trim: p.trim });
-    railing(k, [[-1.9, -0.6], [1.9, -0.6]], t, p.trim);
-    k.box(1.4, 0.9, 0.08, C.dark, { x: -0.9, y: t + 0.9, z: -0.68 });
-    for (let i = 0; i < 3; i++) k.box(1.0, 0.06, 0.04, C.white, { x: -0.9, y: t + 1.15 - i * 0.22, z: -0.73 });
+    // an auction floor on the hall roof: a chalkboard of prices, scales and a bidding bell
+    const up = block(k, 0, t, -1.95, 3.4, 1.8, 0.8, p.wall2, rng, { lit: 0.5, trim: p.trim });
+    railing(k, [[-2.15, -1.4], [2.15, -1.4]], t, p.trim);
+    k.box(1.4, 0.9, 0.08, C.dark, { x: -0.9, y: t + 0.9, z: -1.5 });
+    for (let i = 0; i < 3; i++) k.box(1.0, 0.06, 0.04, C.white, { x: -0.9, y: t + 1.15 - i * 0.22, z: -1.45 });
     if (L >= 7) {
-      k.cyl(0.26, 0.3, 0.3, '#e8b84a', { x: 1.5, y: up + 0.16, z: -1.45 }, 12);
-      dish(k, 1.0, up, -1.9, 1.6);
-      stringLights(k, V(-1.9, up + 0.3, -0.7), V(1.9, up + 0.3, -0.7), 0.3);
+      k.cyl(0.26, 0.3, 0.3, '#e8b84a', { x: 1.5, y: up + 0.16, z: -1.95 }, 12);
+      dish(k, 0.6, up, -2.05, 1.6);
+      stringLights(k, V(-1.7, up + 0.3, -1.6), V(1.7, up + 0.3, -1.6), 0.3);
     }
     if (L >= 8) {
-      // a slim mast that fits the strip of roof beside the auction floor
-      const mast = latticeTower(k, -1.95, t, -1.5, 3.2, C.dark, 0.45);
-      bunting(k, mast, V(2.4, 3.05, 2.3), 0.9);
-      fishShape(k, 0, up + 0.7, -1.45, 1.6, p.accent, { rz: 0.2 });
+      const mast = latticeTower(k, -1.95, t, -1.85, 3.2, C.dark, 0.45);
+      bunting(k, mast, V(2.25, 2.8, 2.25), 0.9);
+      fishShape(k, 0, up + 0.7, -1.95, 1.6, p.accent, { rz: 0.2 });
     }
   }
 };
@@ -316,45 +334,58 @@ const lighthouse: Gen = (k, L, p, rng) => {
   }
 };
 
+/**
+ * The flower garden: a low lawn you can walk straight across, stepping stones round a pond in the
+ * back corner, and the planting kept to the edges.
+ */
 const garden: Gen = (k, L, p, rng) => {
-  k.box(4.4, 0.35, 4.4, C.wood, { y: 0.1 });
-  k.box(4.1, 0.1, 4.1, '#6f5a3e', { y: 0.3 });
-  k.cyl(2.0, 2.05, 0.1, '#7fb85a', { y: 0.33 }, 20);
-  for (let i = 0; i < 5; i++) k.cyl(0.3, 0.3, 0.06, C.stone, { x: -0.3 + i * 0.15, y: 0.32, z: 2.4 - i * 0.62 }, 8);
-  palm(k, -1.4, 0.3, -1.0, rng, 0.9);
-  k.box(1.2, 0.08, 0.4, C.wood, { x: 1.1, y: 0.75, z: 0.7, ry: -0.4 });
-  k.box(1.2, 0.4, 0.06, C.wood, { x: 1.2, y: 1.0, z: 0.5, ry: -0.4 });
-  lanternPost(k, 1.9, 0.3, 1.9);
-  lanternPost(k, -1.8, 0.3, 1.6);
-  bush(k, 1.9, 0.3, -1.2, rng, 1, true);
-  bush(k, -2.1, 0.3, 0.3, rng, 0.9, true);
+  k.box(4.7, 0.06, 4.7, '#6f5a3e', { y: 0.03 });
+  k.box(4.5, 0.03, 4.5, '#7fb85a', { y: 0.07 });
+  // stepping stones along the path: in at the front left, round the corner, out at the back right
+  const path: [number, number][] = [];
+  for (let x = -1.8; x <= 1.2; x += 0.6) path.push([x, 1.2]);
+  for (let z = 0.6; z >= -1.8; z -= 0.6) path.push([1.2, z]);
+  path.forEach(([x, z], i) => k.cyl(0.24, 0.26, 0.05, i % 2 ? C.stone : C.stoneDark, { x: x + (rng() - 0.5) * 0.12, y: 0.09, z: z + (rng() - 0.5) * 0.12 }, 8));
+  palm(k, -1.9, 0.06, -1.9, rng, 0.9);
+  // a bench along the right-hand edge, facing in
+  k.with({ x: 2.05, z: 0.6, ry: -Math.PI / 2 }, () => {
+    k.box(1.2, 0.08, 0.4, C.wood, { y: 0.5 });
+    k.box(1.2, 0.4, 0.06, C.wood, { y: 0.75, z: -0.2 });
+    for (const x of [-0.5, 0.5]) k.box(0.08, 0.45, 0.32, C.woodDark, { x, y: 0.28 });
+  });
+  lanternPost(k, 1.95, 0.06, 1.95);
+  lanternPost(k, -1.95, 0.06, 1.6);
+  bush(k, 1.95, 0.06, -1.95, rng, 0.9, true);
+  bush(k, -1.95, 0.06, 0.25, rng, 0.8, true);
   if (L >= 2) {
-    palm(k, 1.3, 0.3, -2.0, rng, 0.8);
-    k.cyl(0.9, 0.95, 0.12, '#6fd0cf', { x: -0.6, y: 0.33, z: 0.1 }, 16);
-    k.cyl(1.0, 1.0, 0.1, C.stone, { x: -0.6, y: 0.29, z: 0.1 }, 16);
-    bush(k, 0.4, 0.3, -1.6, rng, 0.8, true);
+    palm(k, 2.0, 0.06, -0.85, rng, 0.8);
+    k.cyl(0.8, 0.85, 0.08, '#6fd0cf', { x: -1.05, y: 0.08, z: -1.0 }, 16);
+    k.cyl(0.92, 0.92, 0.07, C.stone, { x: -1.05, y: 0.06, z: -1.0 }, 16);
+    bush(k, -0.35, 0.06, -1.95, rng, 0.7, true);
   }
   if (L >= 3) {
-    lanternPost(k, 2.0, 0.3, -0.6);
-    lanternPost(k, -2.3, 0.3, -1.4);
-    stringLights(k, V(1.9, 2.2, 1.9), V(-1.8, 2.2, 1.6), 0.4);
-    stringLights(k, V(1.9, 2.2, 1.9), V(2.0, 2.2, -0.6), 0.3);
+    lanternPost(k, 2.05, 0.06, -0.3);
+    lanternPost(k, -2.05, 0.06, -0.3);
+    stringLights(k, V(1.95, 2.0, 1.95), V(-1.95, 2.0, 1.6), 0.4);
+    stringLights(k, V(1.95, 2.0, 1.95), V(2.05, 2.0, -0.3), 0.3);
   }
   if (L >= 4) {
-    for (const [x, z] of [[-0.1, -1.1], [1.6, -1.1], [-0.1, 0.4], [1.6, 0.4]]) k.box(0.12, 2.1, 0.12, C.white, { x: x - 0.8, y: 1.35, z: z - 0.4 });
-    for (let i = 0; i < 6; i++) k.box(0.1, 0.1, 1.8, C.white, { x: -0.9 + i * 0.34, y: 2.45, z: -0.75 });
-    bush(k, -0.9, 2.2, -0.75, rng, 0.6);
+    // a pergola over the back-right path, posts at its corners so the way stays clear
+    for (const [x, z] of [[0.15, -2.25], [2.25, -2.25], [0.15, -0.15], [2.25, -0.15]]) k.box(0.12, 2.4, 0.12, C.white, { x, y: 1.26, z });
+    for (const z of [-2.25, -0.15]) k.box(2.3, 0.12, 0.12, C.white, { x: 1.2, y: 2.42, z });
+    for (let i = 0; i < 6; i++) k.box(0.1, 0.1, 2.3, C.white, { x: 0.3 + i * 0.38, y: 2.53, z: -1.2 });
+    bush(k, 1.2, 2.5, -1.2, rng, 0.6);
   }
   if (L >= 5) {
-    k.box(0.7, 0.9, 0.7, C.stone, { x: 0.6, y: 0.75, z: -0.2 });
-    fishShape(k, 0.6, 1.8, -0.2, 1.2, '#e2b84a', { rz: 0.9 });
+    k.box(0.6, 0.8, 0.6, C.stone, { x: -1.95, y: 0.46, z: 0.95 });
+    fishShape(k, -1.95, 1.5, 0.95, 1.0, '#e2b84a', { rz: 0.9 });
   }
   if (L >= 6) {
-    palm(k, 2.0, 0.3, 1.0, rng, 1.05);
-    bush(k, -1.4, 0.3, 1.9, rng, 1.1, true);
-    bush(k, 1.0, 0.3, 2.0, rng, 0.9, true);
-    for (const [x, z] of [[-2.2, 1.8], [2.2, -1.9]]) lanternPost(k, x, 0.3, z, 2.1);
-    stringLights(k, V(-2.2, 2.5, 1.8), V(2.2, 2.5, -1.9), 0.6);
+    palm(k, 0.4, 0.06, 2.05, rng, 1.0);
+    bush(k, -1.0, 0.06, 2.05, rng, 1.0, true);
+    bush(k, 2.05, 0.06, 1.0, rng, 0.8, true);
+    for (const [x, z] of [[-2.2, 2.2], [2.2, -2.2]]) lanternPost(k, x, 0.06, z, 2.1);
+    stringLights(k, V(-2.2, 2.35, 2.2), V(2.2, 2.35, -2.2), 0.6);
   }
 };
 
@@ -479,27 +510,34 @@ const aquarium: Gen = (k, L, p, rng) => {
   }
 };
 
+/**
+ * The dragon shrine: the shrine house on a raised terrace at the back, and in front a paved
+ * approach you walk along, in under the torii gate and up the steps.
+ */
 const shrine: Gen = (k, L, p, rng) => {
-  foundation(k, 5.0, 5.0, C.stone);
-  // torii gate facing the deck
-  const gx = 1.6;
-  for (const s of [-1, 1]) k.cyl(0.16, 0.2, 2.6, '#c0392b', { x: s * 1.5, y: 1.6, z: gx }, 10);
-  k.box(3.8, 0.18, 0.3, '#c0392b', { y: 2.98, z: gx });
-  k.box(4.2, 0.2, 0.36, '#2b3033', { y: 3.2, z: gx, rx: -0.04 });
-  k.box(0.9, 0.16, 0.24, '#c0392b', { y: 2.62, z: gx });
-  for (const x of [-0.7, 0, 0.7]) k.box(0.1, 0.5, 0.1, p.trim, { x, y: 2.85, z: gx + 0.2 });
-  // stone steps up to the shrine house
-  for (let i = 0; i < 3; i++) k.box(2.6 - i * 0.2, 0.16, 0.4, C.stoneDark, { y: 0.34 + i * 0.16, z: 0.7 - i * 0.35 });
+  k.with({ z: -1.2 }, () => foundation(k, 4.8, 2.4, C.stone));
+  k.box(4.7, 0.04, 2.35, shade(C.stone, 1.08), { y: 0.02, z: 1.2 });
+  for (let i = 0; i < 4; i++) k.box(1.0, 0.05, 0.42, C.stoneDark, { y: 0.03, z: 0.35 + i * 0.55 }); // flagstones up the middle
+  // torii gate at the front of the approach
+  const gz = 2.0;
+  for (const s of [-1, 1]) k.cyl(0.16, 0.2, 2.6, '#c0392b', { x: s * 1.95, y: 1.34, z: gz }, 10);
+  k.box(4.6, 0.18, 0.3, '#c0392b', { y: 2.72, z: gz });
+  k.box(5.0, 0.2, 0.36, '#2b3033', { y: 2.94, z: gz, rx: -0.04 });
+  k.box(0.9, 0.16, 0.24, '#c0392b', { y: 2.36, z: gz });
+  for (const x of [-0.7, 0, 0.7]) k.box(0.1, 0.5, 0.1, p.trim, { x, y: 2.59, z: gz + 0.2 });
+  // stone steps up onto the terrace
+  for (let i = 0; i < 3; i++) k.box(2.6 - i * 0.2, 0.16, 0.3, C.stoneDark, { y: 0.34 + i * 0.16, z: -0.15 - i * 0.28 });
   const y0 = 0.82;
-  k.box(2.6, 1.3, 2.2, '#8a5a3c', { y: y0 + 0.65, z: -0.8 });
-  k.box(2.8, 0.1, 2.4, C.woodDark, { y: y0 + 1.3, z: -0.8 });
-  k.gable(2.6, 1.0, 3.2, shade(p.accent, 0.55), { y: y0 + 1.35, z: -0.8, ry: Math.PI / 2 });
-  k.box(1.1, 0.95, 0.06, '#2b3033', { y: y0 + 0.5, z: 0.32 });
-  k.box(0.94, 0.8, 0.04, '#ffd98a', { y: y0 + 0.5, z: 0.35 }, true);
+  k.box(2.9, y0 - 0.3, 1.7, C.stoneDark, { y: 0.3 + (y0 - 0.3) / 2, z: -1.6 }); // plinth under the house
+  k.box(2.6, 1.3, 1.4, '#8a5a3c', { y: y0 + 0.65, z: -1.65 });
+  k.box(2.8, 0.1, 1.6, C.woodDark, { y: y0 + 1.3, z: -1.65 });
+  k.gable(1.8, 0.8, 3.2, shade(p.accent, 0.55), { y: y0 + 1.35, z: -1.65, ry: Math.PI / 2 });
+  k.box(1.1, 0.95, 0.06, '#2b3033', { y: y0 + 0.5, z: -0.93 });
+  k.box(0.94, 0.8, 0.04, '#ffd98a', { y: y0 + 0.5, z: -0.9 }, true);
   // shimenawa rope with paper streamers across the doorway
-  k.cyl(0.07, 0.07, 1.5, C.rope, { y: y0 + 1.1, z: 0.34, rz: Math.PI / 2 }, 8);
-  for (let i = 0; i < 5; i++) k.box(0.12, 0.3, 0.02, p.trim, { x: -0.55 + i * 0.28, y: y0 + 0.92, z: 0.34 });
-  // the dragon: a coiled serpent of tapering segments over an offering bowl
+  k.cyl(0.07, 0.07, 1.5, C.rope, { y: y0 + 1.1, z: -0.91, rz: Math.PI / 2 }, 8);
+  for (let i = 0; i < 5; i++) k.box(0.12, 0.3, 0.02, p.trim, { x: -0.55 + i * 0.28, y: y0 + 0.92, z: -0.89 });
+  // the dragon: a coiled serpent of tapering segments
   const dragon = (cx: number, cz: number, s: number, color: string) => {
     let prev = V(cx, 0.4, cz);
     for (let i = 1; i <= 9; i++) {
@@ -514,26 +552,27 @@ const shrine: Gen = (k, L, p, rng) => {
     for (const sx of [-1, 1]) k.sphere(0.06 * s, '#ff8a3a', { x: prev.x + sx * 0.1 * s, y: prev.y + 0.18 * s, z: prev.z + 0.16 * s }, 6, 4, true);
     for (const sx of [-1, 1]) k.cone(0.07 * s, 0.26 * s, '#f2efe6', { x: prev.x + sx * 0.12 * s, y: prev.y + 0.3 * s, z: prev.z - 0.05 * s, rz: sx * 0.4 }, 4);
   };
-  dragon(-1.75, 0.5, 1, '#3f7f93'); // flanking the path between the gate and the shrine house
-  // offering bowl with pearls
-  k.cyl(0.42, 0.34, 0.26, C.stoneDark, { x: 1.6, y: 0.43, z: -1.5 }, 12);
-  for (let i = 0; i < 3; i++) k.sphere(0.1, '#f6f2e2', { x: 1.6 + Math.cos(i * 2.1) * 0.15, y: 0.58, z: -1.5 + Math.sin(i * 2.1) * 0.15 }, 8, 6, true);
-  for (const [x, z] of [[2.0, 1.4], [-2.1, -1.4]]) {
-    k.box(0.5, 0.26, 0.5, C.stoneDark, { x, y: 0.43, z });
-    k.box(0.36, 0.5, 0.36, C.stone, { x, y: 0.81, z });
-    k.box(0.28, 0.36, 0.28, C.lit, { x, y: 0.83, z }, true);
-    k.cone(0.34, 0.24, C.stoneDark, { x, y: 1.16, z }, 4);
+  dragon(-1.95, -1.75, 0.75, '#3f7f93'); // on the terrace beside the house
+  // offering bowl with pearls at the top of the steps
+  k.cyl(0.42, 0.34, 0.26, C.stoneDark, { x: 1.75, y: 0.43, z: -0.45 }, 12);
+  for (let i = 0; i < 3; i++) k.sphere(0.1, '#f6f2e2', { x: 1.75 + Math.cos(i * 2.1) * 0.15, y: 0.58, z: -0.45 + Math.sin(i * 2.1) * 0.15 }, 8, 6, true);
+  // stone lanterns lining the approach, inside the gate
+  for (const x of [-2.05, 2.05]) {
+    k.box(0.5, 0.26, 0.5, C.stoneDark, { x, y: 0.17, z: 1.0 });
+    k.box(0.36, 0.5, 0.36, C.stone, { x, y: 0.55, z: 1.0 });
+    k.box(0.28, 0.36, 0.28, C.lit, { x, y: 0.57, z: 1.0 }, true);
+    k.cone(0.34, 0.24, C.stoneDark, { x, y: 0.9, z: 1.0 }, 4);
   }
   if (L >= 2) {
-    dragon(1.75, 0.5, 0.82, '#9b59c9');
-    for (const x of [-1.1, 1.1]) paperLantern(k, x, 2.56, gx); // hung from the gate's top beam
-    bush(k, -2.2, 0.3, 1.0, rng, 0.8, true);
+    dragon(1.95, -1.75, 0.7, '#9b59c9');
+    for (const x of [-1.1, 1.1]) paperLantern(k, x, 2.3, gz); // hung from the gate's top beam
+    bush(k, 2.1, 0.3, -1.0, rng, 0.7, true);
   }
   if (L >= 3) {
-    dragon(0, -1.9, 1.5, '#e0455f'); // the big one, rearing up behind the roof
-    k.cyl(0.1, 0.12, 3.4, '#2b3033', { x: -2.2, y: 2.0, z: -0.2 }, 8);
-    bunting(k, V(-2.2, 3.7, -0.2), V(1.5, 3.1, gx), 0.5);
-    stringLights(k, V(-1.5, 3.05, gx), V(1.5, 3.05, gx), 0.3);
+    dragon(0, -1.6, 1.3, '#e0455f'); // the big one, rearing up behind the roof
+    k.cyl(0.1, 0.12, 3.4, '#2b3033', { x: -2.2, y: 2.0, z: -0.3 }, 8);
+    bunting(k, V(-2.2, 3.7, -0.3), V(1.95, 2.85, gz), 0.5);
+    stringLights(k, V(-1.95, 2.79, gz), V(1.95, 2.79, gz), 0.3);
   }
 };
 

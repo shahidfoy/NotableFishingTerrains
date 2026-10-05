@@ -1,10 +1,13 @@
-// Anime-style procedural avatar: sculpted lathe profiles instead of boxes, an open-front jinbei
-// shell, a painted anime face, curved tapered hair clumps, soft cel shading and ink outlines.
-// (A hand-made VRM avatar can replace this at runtime — see Vrm.ts.)
+// Anime-style procedural avatar: sculpted lathe profiles instead of boxes, a jinbei shell, a painted
+// anime face, curved tapered hair clumps, soft cel shading and ink outlines. Every character on the
+// base is built here from a Look (data/residents.ts): colours, how far the top opens, hair style,
+// face and the prop they carry. (A hand-made VRM avatar can replace the player's at runtime.)
 
 import * as THREE from 'three';
 import { Kit } from '../world/Kit';
 import { mulberry32, smoothstep } from '../util/math';
+import { shade } from '../world/Kit';
+import { Face, Look, WANDERER } from '../data/residents';
 import { chestTexture, jinbeiTexture, shortsTexture } from './paint';
 
 const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -182,8 +185,12 @@ function hairShell(r: number) {
   return deformHead(g, r);
 }
 
-/** Painted anime face: sharp eyes, scowling brows, tiny nose and a smirk. */
-function faceTexture() {
+/** Painted anime face: sharp eyes, brows and mouth set by the expression (a scowl and a smirk, a
+ *  smile, or calm). Cached per expression. */
+const faceCache = new Map<Face, THREE.Texture>();
+function faceTexture(face: Face = 'scowl') {
+  const hit = faceCache.get(face);
+  if (hit) return hit;
   const W = 256, H = 256;
   const cv = document.createElement('canvas');
   cv.width = W;
@@ -233,11 +240,18 @@ function faceTexture() {
     g.moveTo(-side * 0.05 * W, 0.035 * H);
     g.quadraticCurveTo(side * 0.02 * W, 0.05 * H, side * 0.075 * W, 0.01 * H);
     g.stroke();
-    // scowling brow: high at the outside, low toward the nose
-    g.lineWidth = 6;
+    g.lineWidth = face === 'scowl' ? 6 : 5;
     g.beginPath();
-    g.moveTo(-side * 0.07 * W, -0.075 * H);
-    g.quadraticCurveTo(side * 0.02 * W, -0.11 * H, side * 0.1 * W, -0.12 * H);
+    if (face === 'scowl') {
+      // scowling brow: high at the outside, low toward the nose
+      g.moveTo(-side * 0.07 * W, -0.075 * H);
+      g.quadraticCurveTo(side * 0.02 * W, -0.11 * H, side * 0.1 * W, -0.12 * H);
+    } else {
+      // a soft arch, raised a little more for a smile
+      const lift = face === 'smile' ? 0.012 * H : 0;
+      g.moveTo(-side * 0.07 * W, -0.105 * H - lift);
+      g.quadraticCurveTo(side * 0.01 * W, -0.135 * H - lift, side * 0.09 * W, -0.11 * H - lift);
+    }
     g.stroke();
     g.restore();
   }
@@ -251,12 +265,21 @@ function faceTexture() {
   g.strokeStyle = '#5b2a20';
   g.lineWidth = 3;
   g.beginPath();
-  g.moveTo(W / 2 - 0.05 * W, 0.745 * H);
-  g.quadraticCurveTo(W / 2, 0.755 * H, W / 2 + 0.06 * W, 0.73 * H);
+  if (face === 'smile') {
+    g.moveTo(W / 2 - 0.065 * W, 0.725 * H);
+    g.quadraticCurveTo(W / 2, 0.79 * H, W / 2 + 0.065 * W, 0.725 * H);
+  } else if (face === 'calm') {
+    g.moveTo(W / 2 - 0.04 * W, 0.745 * H);
+    g.quadraticCurveTo(W / 2, 0.752 * H, W / 2 + 0.04 * W, 0.745 * H);
+  } else {
+    g.moveTo(W / 2 - 0.05 * W, 0.745 * H);
+    g.quadraticCurveTo(W / 2, 0.755 * H, W / 2 + 0.06 * W, 0.73 * H);
+  }
   g.stroke();
   const t = new THREE.CanvasTexture(cv);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
+  faceCache.set(face, t);
   return t;
 }
 
@@ -271,14 +294,43 @@ function kit() {
 }
 const built = (k: Kit) => k.build({ material: TOON });
 
-export function buildAvatar(): AvatarParts {
-  const body = new THREE.Group();
-  const tex = {
-    chest: toonTex(chestTexture(PAL.skin)),
-    jinbei: toonTex(jinbeiTexture(PAL.red, PAL.trim)),
-    shortsL: toonTex(shortsTexture(PAL.navy, false)),
-    shortsR: toonTex(shortsTexture(PAL.navy, true)),
+/** The colours one character is built from. */
+function palette(look: Look) {
+  return {
+    ...PAL,
+    skin: look.skin,
+    skinShade: shade(look.skin, 0.88),
+    red: look.top,
+    trim: look.trim,
+    navy: look.bottoms,
+    navyDark: shade(look.bottoms, 0.75),
+    sash: look.sash,
+    hair: look.hair,
   };
+}
+
+type Fabric = { chest: THREE.Material; jinbei: THREE.Material; shortsL: THREE.Material; shortsR: THREE.Material };
+const fabricCache = new Map<string, Fabric>();
+/** Painted fabric for a look, shared by everyone dressed the same. */
+function fabric(look: Look): Fabric {
+  const key = [look.skin, look.top, look.trim, look.bottoms].join();
+  let f = fabricCache.get(key);
+  if (!f) {
+    f = {
+      chest: toonTex(chestTexture(look.skin)),
+      jinbei: toonTex(jinbeiTexture(look.top, look.trim)),
+      shortsL: toonTex(shortsTexture(look.bottoms, false)),
+      shortsR: toonTex(shortsTexture(look.bottoms, true)),
+    };
+    fabricCache.set(key, f);
+  }
+  return f;
+}
+
+export function buildAvatar(look: Look = WANDERER.look): AvatarParts {
+  const PAL = palette(look);
+  const body = new THREE.Group();
+  const tex = fabric(look);
   const part = (parent: THREE.Object3D, x: number, y: number, z: number, fill: (k: Kit) => void) => {
     const g = new THREE.Group();
     g.position.set(x, y, z);
@@ -300,7 +352,7 @@ export function buildAvatar(): AvatarParts {
       k.add(lathe([[0.0, -0.42], [0.034, -0.41], [0.04, -0.33], [0.055, -0.18], [0.06, -0.1], [0.052, 0.0], [0.0, 0.03]]), PAL.skin);
       k.add(new THREE.SphereGeometry(0.036, 14, 10), PAL.skin, { y: -0.02, z: 0.03, sy: 1.2, sz: 0.75 }); // kneecap
       k.add(new THREE.SphereGeometry(0.03, 12, 8), PAL.skinShade, { y: -0.14, z: -0.025, sy: 1.8 }); // calf bulge
-      for (const y of [-0.33, -0.355]) k.add(new THREE.TorusGeometry(0.041, 0.007, 5, 20), PAL.ink, { y, rx: Math.PI / 2 });
+      if (look.ink) for (const y of [-0.33, -0.355]) k.add(new THREE.TorusGeometry(0.041, 0.007, 5, 20), PAL.ink, { y, rx: Math.PI / 2 });
       k.add(new THREE.SphereGeometry(1, 16, 10), PAL.skin, { y: -0.445, z: 0.045, sx: 0.045, sy: 0.032, sz: 0.105 });
       k.box(0.11, 0.03, 0.25, PAL.wood, { y: -0.485, z: 0.04 });
       for (const z of [-0.03, 0.11]) k.box(0.1, 0.045, 0.03, '#8a6440', { y: -0.52, z });
@@ -332,7 +384,7 @@ export function buildAvatar(): AvatarParts {
     }
     return 0.1;
   };
-  const gap = (v: number) => 0.06 + 1.45 * smoothstep(0.12, 1, v);
+  const gap = (v: number) => 0.06 + 1.45 * look.open * smoothstep(0.12, 1, v);
   body.add(inked(shell(1.02, 1.47, profile, 0.74, gap, 44, 18), tex.jinbei));
   // cream trim running down both edges of the open collar
   for (const side of [-1, 1]) {
@@ -352,7 +404,8 @@ export function buildAvatar(): AvatarParts {
   // hair: the head shape scaled up and trimmed to a hairline (so no scalp pokes through), then soft
   // clumps lying along it — a side-swept fringe in front, flowing down the sides and back
   const HS = HR * 1.09;
-  k.add(hairShell(HS), PAL.hair, { y: HY, z: 0.005 });
+  const style = look.hairStyle;
+  if (style !== 'none') k.add(hairShell(HS), PAL.hair, { y: HY, z: 0.005 });
   const onHead = (yaw: number, el: number, lift = 0.012) => {
     // same squash as deformHead so clumps hug the jaw/nape instead of flaring out
     const r = HS + lift, k = el < 0 ? Math.pow(-Math.sin(el), 1.3) : 0;
@@ -360,22 +413,37 @@ export function buildAvatar(): AvatarParts {
     return V(x, HY + Math.sin(el) * r * (el > 0 ? 1.06 : 1 + 0.12 * k), 0.005 + z);
   };
   const rng = mulberry32(1987);
-  for (let n = 0; n < 5; n++) {
+  if (style === 'wild') for (let n = 0; n < 5; n++) {
     const yaw = -0.62 + n * 0.28, sweep = 0.22 + rng() * 0.08;
     // roots start inside the cap so the thick end of each clump doesn't poke up at the crown
     const pts = [onHead(yaw - 0.1, 1.15, -0.02), onHead(yaw, 0.8), onHead(yaw + sweep * 0.6, 0.55, 0.014), onHead(yaw + sweep, 0.4, 0.016)];
     k.add(strand(pts, 0.03 + rng() * 0.008, { flat: 0.55, segs: 8, radial: 6 }), PAL.hair);
   }
-  for (let n = 0; n < 16; n++) {
+  if (style === 'wild' || style === 'long') for (let n = 0; n < 16; n++) {
     const yaw = Math.PI * 0.56 + (n / 15) * Math.PI * 0.88 + (rng() - 0.5) * 0.1; // sides and back
     const endEl = -0.05 - 0.5 * Math.max(0, -Math.cos(yaw)) - rng() * 0.06;
     const pts = [onHead(yaw, 1.05, -0.02), onHead(yaw, 0.7), onHead(yaw, 0.25), onHead(yaw, endEl, 0.008)];
+    if (style === 'long') {
+      // carried on past the nape, down to the shoulders
+      const end = pts[3];
+      pts.push(V(end.x * 1.12, end.y - 0.16, end.z * 1.12 - 0.015));
+    }
     k.add(strand(pts, 0.03 + rng() * 0.008, { flat: 0.55, segs: 8, radial: 6 }), PAL.hair);
   }
+  if (style === 'long' || style === 'bun' || style === 'short') {
+    // a neat fringe swept to one side
+    for (let n = 0; n < 4; n++) {
+      const yaw = -0.45 + n * 0.3;
+      const pts = [onHead(yaw - 0.05, 1.1, -0.02), onHead(yaw, 0.85), onHead(yaw + 0.18, 0.62, 0.012)];
+      k.add(strand(pts, 0.026, { flat: 0.5, segs: 6, radial: 6 }), PAL.hair);
+    }
+  }
+  if (style === 'bun') k.add(new THREE.SphereGeometry(0.06, 14, 10), PAL.hair, { y: HY + 0.07, z: -0.12, sz: 0.85 });
   // sideburns just in front of the ears
-  for (const s of [-1, 1]) k.add(strand([onHead(s * 1.2, 0.3), onHead(s * 1.22, 0.05), onHead(s * 1.25, -0.2, 0.004)], 0.016, { flat: 0.5 }), PAL.hair);
+  if (style !== 'none') for (const s of [-1, 1]) k.add(strand([onHead(s * 1.2, 0.3), onHead(s * 1.22, 0.05), onHead(s * 1.25, -0.2, 0.004)], 0.016, { flat: 0.5 }), PAL.hair);
+  carry(k, look, PAL);
   // sword across the back
-  k.with({ y: 1.22, z: -0.19, rz: 0.85 }, () => {
+  if (look.prop === 'sword') k.with({ y: 1.22, z: -0.19, rz: 0.85 }, () => {
     k.cyl(0.028, 0.026, 0.78, PAL.sheath, { y: -0.18 }, 14);
     k.cyl(0.03, 0.03, 0.04, PAL.gold, { y: -0.56 }, 14);
     k.cyl(0.058, 0.058, 0.018, PAL.gold, { y: 0.22 }, 18);
@@ -386,7 +454,7 @@ export function buildAvatar(): AvatarParts {
 
   // painted face, conformed to the same head shape
   const face = deformHead(new THREE.SphereGeometry(HR * 1.012, 32, 20, Math.PI / 2 - 0.78, 1.56, 1.12, 1.08), HR * 1.012);
-  const faceMesh = new THREE.Mesh(face, new THREE.MeshBasicMaterial({ map: faceTexture(), transparent: true, alphaTest: 0.4, depthWrite: false }));
+  const faceMesh = new THREE.Mesh(face, new THREE.MeshBasicMaterial({ map: faceTexture(look.face), transparent: true, alphaTest: 0.4, depthWrite: false }));
   faceMesh.position.set(0, HY, 0.005);
   faceMesh.renderOrder = 1;
   body.add(faceMesh);
@@ -403,7 +471,7 @@ export function buildAvatar(): AvatarParts {
     const joint = part(root, 0, -0.29, 0, (k) => {
       k.add(lathe([[0.0, -0.25], [0.028, -0.24], [0.032, -0.2], [0.044, -0.08], [0.04, 0.0], [0.0, 0.02]]), PAL.skin);
       k.add(new THREE.SphereGeometry(0.034, 12, 8), PAL.skinShade, { y: 0.0, z: -0.02 }); // elbow
-      for (const y of [-0.19, -0.215]) k.add(new THREE.TorusGeometry(0.034, 0.006, 5, 18), PAL.ink, { y, rx: Math.PI / 2 });
+      if (look.ink) for (const y of [-0.19, -0.215]) k.add(new THREE.TorusGeometry(0.034, 0.006, 5, 18), PAL.ink, { y, rx: Math.PI / 2 });
       // gripping fist: palm, a row of knuckles, thumb wrapped over
       k.add(new THREE.SphereGeometry(1, 16, 12), PAL.skin, { y: -0.285, sx: 0.036, sy: 0.046, sz: 0.034 });
       for (let f = 0; f < 4; f++) k.add(new THREE.SphereGeometry(0.0125, 8, 6), PAL.skin, { x: -0.018 + f * 0.012, y: -0.31 + Math.abs(f - 1.5) * 0.003, z: 0.022 });
@@ -416,6 +484,56 @@ export function buildAvatar(): AvatarParts {
     if (m.isMesh) (m.castShadow = true), (m.receiveShadow = true);
   });
   return { body, legs, arms };
+}
+
+/** What each resident carries: an apron, a satchel, a fish basket, a radio pack, an air tank, a rake,
+ *  an oar or a paper lantern (the Wanderer's sword is built with the body). */
+function carry(k: Kit, look: Look, P: ReturnType<typeof palette>) {
+  switch (look.prop) {
+    case 'apron':
+      // a bib apron over the front, tied at the neck and waist
+      k.add(new THREE.CylinderGeometry(0.17, 0.2, 0.62, 18, 1, true, -0.95, 1.9), '#f2efe6', { y: 1.09, sz: 0.78 });
+      k.add(new THREE.CylinderGeometry(0.165, 0.17, 0.2, 18, 1, true, -0.55, 1.1), '#f2efe6', { y: 1.36, sz: 0.8 });
+      for (const s of [-1, 1]) k.add(strand([V(s * 0.06, 1.46, 0.12), V(s * 0.05, 1.55, 0.04), V(0, 1.56, -0.04)], 0.008, { taper: false }), '#d8d2c4');
+      break;
+    case 'satchel':
+      k.add(strand([V(0.15, 1.42, 0.09), V(0.0, 1.22, 0.15), V(-0.16, 1.0, 0.1)], 0.014, { taper: false, flat: 0.4 }), '#6a452a');
+      k.box(0.2, 0.16, 0.07, '#7a5234', { x: -0.19, y: 0.95, z: 0.06, ry: -0.6 });
+      break;
+    case 'basket':
+      // a wicker creel on the back, its strap across the chest
+      k.cyl(0.13, 0.1, 0.26, '#c49a5a', { y: 1.14, z: -0.22 }, 12);
+      k.cyl(0.135, 0.135, 0.03, '#8a6a3a', { y: 1.27, z: -0.22 }, 12);
+      k.add(strand([V(0.13, 1.42, 0.08), V(-0.02, 1.25, 0.14), V(-0.15, 1.08, 0.04)], 0.012, { taper: false }), '#8a6a3a');
+      break;
+    case 'radio':
+      k.box(0.26, 0.32, 0.14, '#5a6467', { y: 1.22, z: -0.24 });
+      k.box(0.18, 0.06, 0.02, '#ffd27a', { y: 1.28, z: -0.315 }, true);
+      k.cyl(0.006, 0.008, 0.55, '#2b3033', { x: 0.08, y: 1.62, z: -0.25 }, 5);
+      k.add(new THREE.SphereGeometry(0.018, 8, 6), '#ff5a4a', { x: 0.08, y: 1.9, z: -0.25 }, true);
+      break;
+    case 'tank':
+      k.capsule(0.07, 0.32, '#f2c14e', { y: 1.18, z: -0.23 });
+      k.cyl(0.02, 0.02, 0.06, '#5a6467', { y: 1.44, z: -0.23 }, 8);
+      break;
+    case 'rake':
+      k.with({ y: 1.15, z: -0.2, rz: -0.5 }, () => {
+        k.cyl(0.014, 0.014, 1.0, '#a77b4f', {}, 6);
+        k.box(0.22, 0.03, 0.03, '#5a6467', { y: 0.5 });
+        for (let i = 0; i < 5; i++) k.box(0.012, 0.06, 0.012, '#5a6467', { x: -0.09 + i * 0.045, y: 0.54 });
+      });
+      break;
+    case 'oar':
+      k.with({ y: 1.18, z: -0.21, rz: 0.55 }, () => {
+        k.cyl(0.016, 0.016, 1.1, '#c49a5a', {}, 6);
+        k.box(0.1, 0.3, 0.02, P.trim, { y: -0.62 });
+      });
+      break;
+    case 'lantern':
+      k.cyl(0.006, 0.006, 0.1, P.ink, { x: -0.2, y: 0.96, z: 0.06 }, 4);
+      k.add(new THREE.SphereGeometry(0.06, 12, 10), '#e8483a', { x: -0.2, y: 0.86, z: 0.06, sy: 1.15 }, true);
+      break;
+  }
 }
 
 /** Toon hat: woven bamboo texture, green rim, knot. */

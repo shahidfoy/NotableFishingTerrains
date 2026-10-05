@@ -1,8 +1,10 @@
 // The player's sea base: concrete platform tiles on pillars (rebuilt whenever territory changes),
-// structures placed on the tile grid, build-mode markers, and walk/path queries for the player.
+// structures placed on the tile grid, build-mode markers, and walk/path queries for the player and
+// the residents. Some buildings leave part of their ground floor open (an arcade, a market floor,
+// a shrine approach, garden paths): those cells stay walkable even though the building owns them.
 
 import * as THREE from 'three';
-import { STRUCTS } from '../data/content';
+import { STRUCTS, StructType } from '../data/content';
 import { DECK_Y, DOCK_Y, STAIR_RUN, TILE, key, landingOf, parseKey, tileAt } from '../data/grid';
 import { Store, Structure } from '../state/Store';
 import { mulberry32, hashString } from '../util/math';
@@ -16,6 +18,31 @@ const DIRS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 const PILLAR_BOTTOM = -3.5;
 const SLAB = 0.6;
 const STAIR_HALF = 0.47; // half-width of the walkable staircase
+
+/**
+ * Ground cells each building leaves open to walk through, in footprint-local [a, b] (a across, b from
+ * back to front, the front facing +z before the building is rotated). Placement still counts the
+ * whole footprint as taken; only walking treats these as floor.
+ */
+const PASSAGES: Partial<Record<StructType, [number, number][]>> = {
+  house: [[0, 1], [1, 1]], // the arcade under the upper floors
+  market: [[0, 1], [1, 1]], // the market floor in front of the stalls
+  shrine: [[0, 1], [1, 1]], // the approach through the torii gate
+  garden: [[1, 0], [1, 1], [0, 1]], // the paths round the pond
+};
+
+/** Is tile (i, j), which structure `s` covers, one of its open walk-through cells? */
+export function passable(s: Structure, i: number, j: number) {
+  const cells = PASSAGES[s.type];
+  if (!cells) return false;
+  const n = STRUCTS[s.type].size;
+  // undo the building's rotation about its footprint centre (three.js rotation.y)
+  const dx = i - (s.i + (n - 1) / 2), dz = j - (s.j + (n - 1) / 2);
+  const th = (s.rot * Math.PI) / 2, c = Math.round(Math.cos(th)), sn = Math.round(Math.sin(th));
+  const lx = dx * c - dz * sn, lz = dx * sn + dz * c;
+  const a = Math.round(lx + (n - 1) / 2), b = Math.round(lz + (n - 1) / 2);
+  return cells.some(([pa, pb]) => pa === a && pb === b);
+}
 
 /** The two walkable surfaces: concrete platform tiles and the floating wooden dock. */
 type Layer = 'deck' | 'dock';
@@ -441,9 +468,12 @@ export class Base {
     const [i, j] = tileAt(x, z);
     return !!this.store.layerAt(i, j);
   }
-  /** A free cell on one surface: the right kind of tile with nothing built on it. */
+  /** A free cell on one surface: the right kind of tile with nothing built on it (or a building's
+   *  open walk-through ground). */
   walkableCell(layer: Layer, i: number, j: number) {
-    return this.store.layerAt(i, j) === layer && !this.store.structAt(i, j);
+    if (this.store.layerAt(i, j) !== layer) return false;
+    const s = this.store.structAt(i, j);
+    return !s || passable(s, i, j);
   }
   walkableTile(i: number, j: number) {
     return this.walkableCell('deck', i, j);
@@ -588,8 +618,9 @@ export class Base {
       for (let b = -1; b <= n; b++) {
         const edge = a === -1 || a === n || b === -1 || b === n;
         const corner = (a === -1 || a === n) && (b === -1 || b === n);
-        if (!edge || corner) continue;
         const i = s.i + a, j = s.j + b;
+        // the tiles around it, or its own open ground (stand in the arcade, facing in)
+        if ((edge && corner) || (!edge && !passable(s, i, j))) continue;
         if (!this.walkableCell(layer, i, j)) continue;
         // stand on the side of the tile that touches the structure
         const tx = i * TILE - Math.sign(i * TILE - center.x) * (Math.abs(i * TILE - center.x) > 0.1 ? TILE * 0.3 : 0);

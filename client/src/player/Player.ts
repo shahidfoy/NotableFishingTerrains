@@ -8,6 +8,7 @@ import type { VRM, VRMHumanBoneName } from '@pixiv/three-vrm';
 import { DECK_Y } from '../data/grid';
 import { clamp, damp } from '../util/math';
 import { Kit } from '../world/Kit';
+import type { Look } from '../data/residents';
 import { Limb, buildAvatar, buildHat } from './Avatar';
 import { buildHatModel } from './Hats';
 
@@ -63,6 +64,18 @@ function hatTexture() {
 }
 
 const V3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+
+let bambooTex: THREE.Texture | null = null;
+/** A hat model in head space (origin at the head centre), by id. */
+export function hatModel(id: string) {
+  let model = buildHatModel(id);
+  if (!model) {
+    model = buildHat((bambooTex ??= hatTexture())); // bamboo is authored 1.66 m up in body space
+    model.position.y = -1.66;
+  }
+  model.traverse((o) => ((o as THREE.Mesh).isMesh ? (o.castShadow = true) : 0));
+  return model;
+}
 
 export class Player {
   group = new THREE.Group();
@@ -241,13 +254,19 @@ export class Player {
       this.hat.remove(c);
       c.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
     }
-    let model = buildHatModel(id);
-    if (!model) {
-      model = buildHat(hatTexture()); // bamboo is authored 1.66 m up in body space
-      model.position.y = -1.66;
-    }
-    model.traverse((o) => ((o as THREE.Mesh).isMesh ? (o.castShadow = true) : 0));
-    this.hat.add(model);
+    this.hat.add(hatModel(id));
+  }
+
+  /** Dress the built-in body as another character (a custom VRM / glTF model stays as it is). */
+  setLook(look: Look) {
+    if (this.vrm || this.mixer) return;
+    this.body.remove(this.avatar);
+    this.avatar.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+    const av = buildAvatar(look);
+    this.avatar = av.body;
+    this.legs = av.legs;
+    this.arms = av.arms;
+    this.body.add(this.avatar);
   }
 
   get position() {
