@@ -12,6 +12,7 @@ import {
   scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost, wetSeconds,
 } from '../data/content';
 import { HATS, HAT_BY_ID } from '../data/hats';
+import { PerkKind, RESIDENTS, RESIDENT_BY_ID, ResidentDef, WANDERER } from '../data/residents';
 import { HULLS, MODULES, SHIP_STYLES, STYLE_BY_ID, ShipPart, StyleSlot, holdSlots, isFreeStyle, shipSpeed } from '../data/ships';
 import {
   BOUND, DEFAULT_STAIR, MAX_DOCK_TILES, dockBoatBonus, dockLuck, dockTileCost, inBounds, inDockBounds, key, landingOf, parseKey, stairCells, tileCost,
@@ -72,6 +73,8 @@ export interface SaveData {
   finds: Record<string, number>;
   foundLog: Record<string, number>;
   player: { x: number; z: number };
+  /** Who you are playing as: 'wanderer', or the id of a resident (data/residents.ts). */
+  char?: string;
   seen: number;
   tips: number;
 }
@@ -172,7 +175,7 @@ export class Store {
   get lureTier() { return LURES[Math.min(this.data.bait, LURES.length) - 1]; }
   get hookTier() { return HOOKS[Math.min(this.data.hook, HOOKS.length) - 1]; }
   get coolerCap() { return Math.min(64, 12 + 3 * this.levels('house') + 2 * this.levels('aquarium')) + holdSlots(this.data.ship.hold); }
-  get sellMult() { return 1 + Math.min(0.9, 0.06 * this.levels('market')); }
+  get sellMult() { return (1 + Math.min(0.9, 0.06 * this.levels('market'))) * (1 + this.perk('sell')); }
   /** Garden beds pay off for the farm specifically. */
   get cropMult() { return this.sellMult * (1 + Math.min(0.6, 0.08 * this.levels('garden'))); }
   /** Id of the hat on the player's head, or null when bare-headed. */
@@ -183,7 +186,31 @@ export class Store {
     return this.lureTier.luck + Math.min(4, 0.35 * this.levels('bait')) + this.aquariumLuck + dockLuck(this.extraDock);
   }
   /** Extra pull the Dragon Shrine gives mythic spawns, on top of normal luck. */
-  get mythicLuck() { return 0.5 * this.levels('shrine'); }
+  get mythicLuck() { return 0.5 * this.levels('shrine') + this.perk('mythic'); }
+
+  // ---------- residents ----------
+  /** Everyone living on the base: the Wanderer, plus a resident for each kind of building you have. */
+  get residents(): ResidentDef[] {
+    return RESIDENTS.filter((r) => !r.building || this.has(r.building));
+  }
+  /** Who you are playing as (back to the Wanderer if their building is gone). */
+  get active(): ResidentDef {
+    const r = RESIDENT_BY_ID[this.data.char ?? 'wanderer'];
+    return r && (!r.building || this.has(r.building)) ? r : WANDERER;
+  }
+  /** The active character's perk of this kind (0 when they don't have it). */
+  perk(kind: PerkKind) {
+    const p = this.active.perk;
+    return p && p.kind === kind ? p.value : 0;
+  }
+  setChar(id: string): Result {
+    const r = RESIDENT_BY_ID[id];
+    if (!r || !this.residents.includes(r)) return fail('They don’t live here yet.');
+    if (this.active === r) return fail(`You are already ${r.name}.`);
+    this.data.char = id;
+    this.emit();
+    return { ok: true, msg: `Playing as ${r.name}` };
+  }
   get hasShrine() { return this.has('shrine'); }
   get boatSlots() { return Math.min(MAX_BOATS, this.levels('boathouse')); }
   /** Boats bring back materials; towers, boathouses and a long dock make each trip richer. */
@@ -303,7 +330,7 @@ export class Store {
         if (s.smelt.q === 0) s.smelt.t = 0;
       }
       if (s.cure) {
-        s.cure.t += dt * rate;
+        s.cure.t += dt * rate * (1 + this.perk('cure'));
         if (s.cure.t >= smokeSeconds(s.level)) {
           const amount = Math.round(s.cure.value * smokeMult(s.level));
           this.data.smoked += amount;
@@ -313,7 +340,7 @@ export class Store {
         }
       }
     }
-    if (boats && this.runBoats(dt * rate, live)) changed = true;
+    if (boats && this.runBoats(dt * rate * (1 + this.perk('ship')), live)) changed = true;
     return changed;
   }
 
@@ -759,8 +786,16 @@ export class Store {
     if (this.data.water < 1) return fail(this.levels('collector') ? 'Out of water — wait for rain.' : 'Build a Rain Collector for water.');
     this.data.water--;
     s.crop.wet = wetSeconds(CROP_BY_ID[s.crop.id]);
+    let more = 0;
+    const reach = this.perk('water');
+    if (reach) for (const b of this.data.structs) {
+      if (b === s || b.type !== 'bed' || !b.crop || b.crop.growth >= 1 || b.crop.wet > 5) continue;
+      if (Math.max(Math.abs(b.i - s.i), Math.abs(b.j - s.j)) > reach) continue;
+      b.crop.wet = wetSeconds(CROP_BY_ID[b.crop.id]);
+      more++;
+    }
     this.emit();
-    return OK;
+    return more ? { ok: true, msg: `${more + 1} beds watered` } : OK;
   }
   harvest(id: string): Result {
     const s = this.structById(id);

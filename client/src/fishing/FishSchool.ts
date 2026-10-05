@@ -73,6 +73,17 @@ interface Fish {
 }
 
 const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const RARE = new Set(['rare', 'epic', 'legendary', 'mythic']);
+
+/** A soft gold ring on the surface over a rare shadow (the Radio Operator's tip-offs). */
+function markerMesh(n: number) {
+  const g = new THREE.RingGeometry(0.62, 0.8, 32).rotateX(-Math.PI / 2);
+  const m = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ color: '#ffe27a', transparent: true, opacity: 0.75, depthWrite: false }), n);
+  m.count = 0;
+  m.frustumCulled = false;
+  m.renderOrder = 3;
+  return m;
+}
 const range = (r: [number, number]) => r[0] + Math.random() * (r[1] - r[0]);
 const sizeIn = (s: Species) => s.size[0] + (s.size[1] - s.size[0]) * Math.pow(Math.random(), 1.6);
 
@@ -92,6 +103,9 @@ export class FishSchool {
   private visitorIdx: number;
   private meshes = new Map<string, { mesh: THREE.InstancedMesh; swim: THREE.InstancedBufferAttribute; n: number }>();
   private uTime = { value: 0 };
+  /** Mark rare shadows with a ring on the surface (set while the Radio Operator is playing). */
+  highlightRare = false;
+  private markers: THREE.InstancedMesh;
   private m = new THREE.Matrix4();
   private q = new THREE.Quaternion();
   private e = new THREE.Euler();
@@ -104,6 +118,8 @@ export class FishSchool {
   constructor(private count = 48, private anchors: () => readonly [number, number][] = () => [], private leash = 0) {
     for (let i = 0; i <= count; i++) this.fish.push(blank());
     this.visitorIdx = count;
+    this.markers = markerMesh(count + 1);
+    this.group.add(this.markers);
     // creature looks (crabs, rays, sharks...) need the model pack; until it arrives they show as fish
     preloadCreatures().then((p) => {
       if (!p) return;
@@ -300,6 +316,17 @@ export class FishSchool {
     f.bait.copy(at);
     f.orbit = Math.atan2(f.pos.x - at.x, f.pos.z - at.z);
     f.lunge = 0;
+  }
+
+  /** Shadows within `r` of a point, nearest first (for naming them). */
+  nearby(at: THREE.Vector3, r: number) {
+    const out: { pos: THREE.Vector3; res: Resident; d: number }[] = [];
+    for (const f of this.fish) {
+      if (!f.res || f.mode === 'hidden') continue;
+      const d = Math.hypot(f.pos.x - at.x, f.pos.z - at.z);
+      if (d < r) out.push({ pos: f.pos, res: f.res, d });
+    }
+    return out.sort((a, b) => a.d - b.d);
   }
 
   resident(i: number): Resident | null {
@@ -507,6 +534,15 @@ export class FishSchool {
       m.mesh.instanceMatrix.needsUpdate = true;
       m.swim.needsUpdate = true;
     }
+    let n = 0;
+    if (this.highlightRare) for (const f of this.fish) {
+      if (!f.res || f.mode === 'hidden' || !RARE.has(f.res.species.rarity)) continue;
+      const pulse = 1 + 0.12 * Math.sin(this.t * 3 + f.phase);
+      this.m.compose(this.s.set(f.pos.x, 0.05, f.pos.z), this.q.identity(), new THREE.Vector3(1, 1, 1).multiplyScalar(Math.max(0.8, f.scale) * pulse));
+      this.markers.setMatrixAt(n++, this.m);
+    }
+    this.markers.count = n;
+    this.markers.instanceMatrix.needsUpdate = true;
   }
 
   /** The instanced mesh drawing a look (made the first time it's needed). */

@@ -275,7 +275,7 @@ export class Fishing {
 
   private startBite() {
     this.phase = 'bite';
-    this.timer = 0.85 + 0.05 * this.store.data.rod;
+    this.timer = (0.85 + 0.05 * this.store.data.rod) * (1 + this.store.perk('strike')); // the Old Angler is never caught napping
     this.dip = 1;
     this.particles.splash(this.bobPos.x, this.bobPos.z, 12, 0.7);
     this.ripples.spawn(this.bobPos.x, this.bobPos.z, 2.2, 0.9, 0.9);
@@ -300,9 +300,10 @@ export class Fishing {
     this.arrived = false;
   }
 
-  /** How far a shadow will come for your bait: better lures draw them from further off. */
+  /** How far a shadow will come for your bait: better lures draw them from further off (and the
+   *  Bait Keeper's mix from further still). */
   private get lureRadius() {
-    return 5 + 0.7 * this.store.data.bait;
+    return 5 + 0.7 * this.store.data.bait + this.store.perk('lure');
   }
 
   /**
@@ -660,7 +661,7 @@ export class Fishing {
       } else this.hooks.hint('Reel! Hold down', 'info');
     }
     if (this.reeling) {
-      this.tension += ((0.28 + (this.surge ? 1.25 : 0)) * pull / lineStrength) * dt;
+      this.tension += ((0.28 + (this.surge ? 1.25 : 0)) * pull / lineStrength) * (1 - 0.4 * this.store.perk('strike')) * dt;
       this.progress += reelSpeed * (this.surge ? 0.25 : 1) * dt;
     } else {
       this.tension -= 0.6 * reel.recover * dt;

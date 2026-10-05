@@ -4,6 +4,8 @@ import * as THREE from 'three';
 import { Base } from '../city/Base';
 import { Birds, Boats } from '../city/Boats';
 import { DebrisField, Drift } from '../city/Debris';
+import { Residents } from '../city/Residents';
+import { RARITY_COLOR } from '../data/content';
 import { CROP_BY_ID, GearKind, Mat, SEA_BOUND, STRUCTS, StructType, seaZone } from '../data/content';
 import { DECK_Y, DOCK_Y, TILE, tileAt } from '../data/grid';
 import { FishSchool } from '../fishing/FishSchool';
@@ -64,6 +66,7 @@ export class Game {
   private fishing!: Fishing;
   private base!: Base;
   private debris!: DebrisField;
+  private residents!: Residents;
   private boats!: Boats;
   private dragons!: DragonSea;
   private birds = new Birds();
@@ -99,7 +102,7 @@ export class Game {
     this.initRenderer();
     this.buildWorld();
     this.initUi();
-    this.player.setHat(this.store.hatWorn);
+    this.player.setHat(this.hatFor());
     loadCustomAvatar().then((a) => {
       if (a?.kind === 'vrm') this.player.useVrm(a.vrm);
       else if (a?.kind === 'glb') this.player.useGlb(a.scene, a.clips);
@@ -120,7 +123,7 @@ export class Game {
     };
     this.store.onChange(() => {
       this.dirty = true;
-      this.player.setHat(this.store.hatWorn);
+      this.player.setHat(this.hatFor());
       this.hud.refresh();
       this.base.sync();
       this.boats.sync();
@@ -214,6 +217,9 @@ export class Game {
     s.add(this.player.group);
     this.school = new FishSchool(48, () => this.base.fishAnchors);
     s.add(this.school.group);
+    this.residents = new Residents(this.store, this.base);
+    s.add(this.residents.group);
+    this.player.setLook(this.store.active.look);
     this.debris = new DebrisField(() => this.base.extent);
     s.add(this.debris.group);
     // the fleet loops further out, clear of your own ship moored alongside
@@ -347,15 +353,50 @@ export class Game {
     if (this.mode === 'build') return this.onBuildTap(x, y);
     if (this.mode === 'sail') return this.onSeaTap(x, y);
     if (!['idle', 'waiting', 'nibble'].includes(this.fishing.phase)) return;
+    const who = this.residents.idFromObject(this.rig.pickObjects(x, y, this.residents.pickables)?.object ?? null);
+    if (who) return this.hud.openSheet('crew', { id: who });
     const hit = this.rig.pickObjects(x, y, [...this.base.pickables, this.base.group, this.voyage.group]);
     for (let o: THREE.Object3D | null = hit?.object ?? null; o; o = o.parent) if (o === this.voyage.group) return this.hud.openSheet('boathouse');
     const s = hit && this.base.structFromObject(hit.object);
-    if (s) return this.interact(s);
-    if (hit && this.base.zoneAt(hit.point.x, hit.point.z) && Math.abs(hit.point.y - this.base.heightAt(hit.point.x, hit.point.z)) < 0.6) return this.walkTo(hit.point);
+    const onFloor = hit && this.base.zoneAt(hit.point.x, hit.point.z) && Math.abs(hit.point.y - this.base.heightAt(hit.point.x, hit.point.z)) < 0.6;
+    // the open ground under an arcade or along a garden path is floor, not the building
+    if (s && !(onFloor && this.base.walkable(hit!.point.x, hit!.point.z))) return this.interact(s);
+    if (onFloor) return this.walkTo(hit!.point);
     const w = this.rig.pick(x, y, 0);
     if (!w) return;
     const d = this.debris.nearest(w, 2.4 + this.store.hookTier.reach);
     this.fishToward(d ? d.pos.clone() : w, d);
+  }
+
+  /** The Wanderer wears your chosen hat; residents keep their own headwear. */
+  private hatFor() {
+    const a = this.store.active;
+    return a.id === 'wanderer' ? this.store.hatWorn : a.look.headwear ?? null;
+  }
+
+  /** Perks that show in the world: rare shadows marked, shadows named, a faster ship. */
+  private applyPerks() {
+    this.school.highlightRare = this.seaSchool.highlightRare = this.store.perk('rare') > 0;
+    this.voyage.speedBoost = this.store.perk('ship');
+    const school = this.mode === 'sail' ? this.seaSchool : this.school;
+    const tags = this.store.perk('names') ? school.nearby(this.player.worldPos(), 12).slice(0, 8).map((e) => ({ world: { x: e.pos.x, y: 0.35, z: e.pos.z }, text: e.res.species.name, color: RARITY_COLOR[e.res.species.rarity] })) : [];
+    this.hud.setTags(tags);
+  }
+
+  /** Become another resident: you take over where they stood, and who you were steps out. */
+  private playAs(id: string) {
+    if (this.mode === 'sail') return this.hud.toast('Switch characters back at the base', 'info');
+    this.stopFishing();
+    const prev = this.store.active;
+    const r = this.store.setChar(id);
+    if (!r.ok) return this.hud.toast(r.msg, 'bad');
+    const where = this.residents.swap(id, prev, this.player.position);
+    if (where) this.player.position.copy(where);
+    this.player.stop();
+    this.player.setLook(this.store.active.look);
+    this.player.setHat(this.hatFor());
+    this.hud.toast(r.msg ?? '', 'good');
+    this.hud.closeSheet();
   }
 
   private stopFishing() {
@@ -406,7 +447,7 @@ export class Game {
           haptic.notify('success');
         } else if (r.ok) {
           for (let i = 0; i < 10; i++) this.particles.emit({ x: c.x + (Math.random() - 0.5), y: c.y + 1.2, z: c.z + (Math.random() - 0.5), vy: -2, life: 0.5, size: 0.12, color: '#7cc8ef', alpha: 0.9 });
-          this.hud.toast(`Watered · ${Math.round(s.crop!.growth * 100)}% grown`, 'good');
+          this.hud.toast(`${r.msg ?? 'Watered'} · ${Math.round(s.crop!.growth * 100)}% grown`, 'good');
           haptic.impact('light');
         } else this.hud.toast(r.msg === 'The soil is still wet.' ? `Growing… ${Math.round(s.crop.growth * 100)}% · soil is wet` : r.msg, r.msg.startsWith('Out') || r.msg.startsWith('Build') ? 'bad' : 'info');
         return;
@@ -565,6 +606,7 @@ export class Game {
         if (r.ok) this.hud.toast(r.msg!, 'good');
         break;
       case 'wearHat': r = s.wearHat(arg || null); break;
+      case 'playAs': return this.playAs(arg ?? '');
       case 'plant':
         r = s.plant(id, arg!);
         if (r.ok) {
@@ -1133,6 +1175,8 @@ export class Game {
     this.islands.update(dt, this.rig.target);
     this.water.update(t, this.rig.target, this.islands.nearest);
     this.school.update(dt);
+    this.residents.update(dt);
+    this.applyPerks();
     this.fishing.update(dt);
     this.debris.update(dt, t);
     this.runNets();

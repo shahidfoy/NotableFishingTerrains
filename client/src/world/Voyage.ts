@@ -63,8 +63,10 @@ export class Voyage {
   get deck(): THREE.Group {
     return this.model!.group;
   }
+  /** Extra speed from whoever is at the helm (the Sailor knows how to trim a sail). */
+  speedBoost = 0;
   get maxSpeed() {
-    return shipSpeed(this.hull, this.engine);
+    return shipSpeed(this.hull, this.engine) * (1 + this.speedBoost);
   }
   get distHome() {
     return Math.hypot(this.pos.x - this.home.x, this.pos.z - this.home.z);

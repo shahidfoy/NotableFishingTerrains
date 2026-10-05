@@ -9,6 +9,7 @@ import {
 } from '../data/content';
 import { MAX_DOCK_TILES, dockBoatBonus as dockBoatOf, dockLuck as dockLuckOf } from '../data/grid';
 import { HATS } from '../data/hats';
+import { RESIDENTS } from '../data/residents';
 import { ENGINES, HOLDS, HULLS, SHIP_STYLES, SONARS, STYLE_SLOTS, ShipPart, holdSlots, sonarRange } from '../data/ships';
 import type { CatchInfo, FightView } from '../fishing/Fishing';
 import { Store } from '../state/Store';
@@ -17,7 +18,7 @@ import { speciesArt } from './fishArt';
 import { icon } from './icons';
 
 export type Mode = 'play' | 'build' | 'sail';
-export type SheetKind = 'shop' | 'bag' | 'journal' | 'tile' | 'expand' | 'struct' | 'bed' | 'craft' | 'smelter' | 'tackle' | 'smoke' | 'help' | 'hats' | 'boathouse';
+export type SheetKind = 'shop' | 'bag' | 'journal' | 'tile' | 'expand' | 'struct' | 'bed' | 'craft' | 'smelter' | 'tackle' | 'smoke' | 'help' | 'hats' | 'boathouse' | 'crew';
 
 /** What the sea controls show while sailing. */
 export interface SeaView {
@@ -458,6 +459,13 @@ export class Hud {
 
   // ------------------------------------------------------------ floaters
   private floaters: { el: HTMLElement; t: number; world: { x: number; y: number; z: number } }[] = [];
+  /** Name tags pinned over things in the world (the Marine Biologist naming shadows). */
+  private tagEls: HTMLElement[] = [];
+  private tagList: { world: { x: number; y: number; z: number }; text: string; color: string }[] = [];
+
+  setTags(list: { world: { x: number; y: number; z: number }; text: string; color: string }[]) {
+    this.tagList = list;
+  }
 
   floatAt(world: { x: number; y: number; z: number }, text: string, cls = 'coin') {
     const el = h(`<div class="floater ${cls}">${text}</div>`);
@@ -466,6 +474,16 @@ export class Hud {
   }
 
   frame(dt: number, project: (p: { x: number; y: number; z: number }) => { x: number; y: number; visible: boolean }) {
+    this.tagList.forEach((t, i) => {
+      let el = this.tagEls[i];
+      if (!el) this.floatLayer.appendChild((el = this.tagEls[i] = h('<div class="tag"></div>')));
+      const s = project(t.world);
+      el.style.display = s.visible ? '' : 'none';
+      if (el.textContent !== t.text) el.textContent = t.text;
+      el.style.borderColor = t.color;
+      el.style.transform = `translate(${s.x}px, ${s.y}px) translate(-50%, -100%)`;
+    });
+    for (let i = this.tagList.length; i < this.tagEls.length; i++) this.tagEls[i].style.display = 'none';
     for (const f of [...this.floaters]) {
       f.t += dt;
       const s = project(f.world);
@@ -544,12 +562,31 @@ export class Hud {
       help: () => ['How to play', this.helpHtml()],
       hats: () => ['Hats', this.hatsHtml()],
       boathouse: () => ['Your Ship', this.boathouseHtml()],
+      crew: () => ['Crew', this.crewHtml()],
     };
     if (!this.open) return;
     const [title, body] = views[this.open]();
     if (!body) return this.closeSheet();
     inner.innerHTML = `<header><h1>${title}</h1><button class="x" data-act="close">${icon.close}</button></header><div class="body">${body}</div>`;
     (inner.querySelector('.body') as HTMLElement).scrollTop = scroll;
+  }
+
+  /** Everyone who lives on the base (and who could): play as any of them for their perk. */
+  private crewHtml() {
+    const s = this.store;
+    const living = s.residents;
+    const order = [...RESIDENTS].sort((a, b) => (a.id === this.ctx.id ? -1 : b.id === this.ctx.id ? 1 : 0));
+    const rows = order.map((r) => {
+      const here = living.includes(r);
+      const you = s.active === r;
+      const btn = you ? '<span class="max">Playing</span>'
+        : here ? `<button class="btn" data-act="playAs" data-arg="${r.id}">Play</button>`
+        : `<span class="need">Build a ${STRUCTS[r.building!].name}</span>`;
+      const perk = r.perk ? r.perk.text : 'No perk — the original';
+      const blurb = r.id === this.ctx.id ? `<small><i>${r.blurb}</i></small>` : '';
+      return `<div class="row ${here ? '' : 'locked'}"><span class="swatch" style="background:linear-gradient(135deg, ${r.look.top} 55%, ${r.look.sash} 55%)"></span><div class="grow"><b>${here ? r.name : '???'} <small>· ${r.title}</small></b><small>${perk}</small>${blurb}</div>${btn}</div>`;
+    });
+    return rows.join('') + '<p class="note">Every building brings a resident. They wander the base; tap one to meet them, and play as anyone for their perk.</p>';
   }
 
   private hatsHtml() {
@@ -757,6 +794,7 @@ export class Hud {
     const seeds = Object.entries(d.seeds).filter(([, n]) => n > 0).map(([id, n]) => `<span class="chip"><i class="ic">${icon.crop(CROP_BY_ID[id]?.color ?? '#999')}</i>${CROP_BY_ID[id]?.name ?? id} ×${n}</span>`).join('');
     return `${rows.join('')}${sell}
       <div class="row"><div class="grow"><b>Materials</b><div class="chips">${this.chips({ ...d.mats })}<span class="chip"><i class="ic">${icon.water}</i>${d.water}/${this.store.waterCap}</span></div></div></div>
+      <div class="row"><span class="swatch" style="background:linear-gradient(135deg, ${this.store.active.look.top} 55%, ${this.store.active.look.sash} 55%)"></span><div class="grow"><b>${this.store.active.name}</b><small>${this.store.active.perk?.text ?? 'The original — no perk'} · ${this.store.residents.length} living here</small></div><button class="btn" data-act="open" data-arg="crew">Crew</button></div>
       <div class="row"><i class="ic big">${icon.hat}</i><div class="grow"><b>${HATS.find((h) => h.id === d.hatId)?.name ?? 'Hat'}</b><small>${d.hat ? 'Wearing it' : 'Hair out'} · ${d.hats.length}/${HATS.length} collected</small></div><button class="btn" data-act="open" data-arg="hats">Hats</button></div>
       <div class="row"><div class="grow"><b>Seeds</b><div class="chips">${seeds || '<small>None — buy some in the Shop.</small>'}</div></div></div>`;
   }
