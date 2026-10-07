@@ -86,6 +86,8 @@ export class Player {
   private hat = new THREE.Group();
   private hatId = '';
   private avatar: THREE.Group;
+  /** The built-in body's height factor (its limbs live inside that scale). */
+  private avScale = 1;
   private vrm: VRM | null = null;
   private mixer: THREE.AnimationMixer | null = null;
   private actions: Partial<Record<'idle' | 'walk' | 'fish', THREE.AnimationAction>> = {};
@@ -117,7 +119,7 @@ export class Player {
     this.legs = av.legs;
     this.arms = av.arms;
     this.body.add(this.avatar);
-    this.hat.position.set(0, 1.66, 0.005);
+    this.fitHat(av.head);
     this.body.add(this.hat);
     this.setHat('bamboo');
 
@@ -239,7 +241,14 @@ export class Player {
    * Two-bone IK in body space: aims the upper arm and bends the elbow so the fist lands on
    * `target`, with the elbow pointing out and down (`side` = +1 for the character's left).
    */
-  private reach(limb: Limb, target: THREE.Vector3, side: number) {
+  /** Sit the hat holder on the built-in head, sized to it. */
+  private fitHat(head: { y: number; z: number; s: number }) {
+    this.hat.position.set(0, head.y, 0.005 + head.z);
+    this.hat.scale.setScalar(head.s);
+  }
+
+  private reach(limb: Limb, body: THREE.Vector3, side: number) {
+    const target = body.divideScalar(this.avScale); // into the scaled figure's own space
     const L1 = 0.29, L2 = 0.285;
     const sh = limb.root.position;
     const d = target.clone().sub(sh);
@@ -280,6 +289,8 @@ export class Player {
     this.avatar.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
     const av = buildAvatar(look);
     this.avatar = av.body;
+    this.avScale = av.scale;
+    this.fitHat(av.head);
     this.legs = av.legs;
     this.arms = av.arms;
     this.body.add(this.avatar);
