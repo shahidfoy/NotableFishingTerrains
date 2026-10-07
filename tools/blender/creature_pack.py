@@ -457,22 +457,39 @@ def make_kraken_parts():
 
     def armcol(co, n):
         c = mul(top, 1 + 0.08 * nz(co.x * 3, co.y * 3, co.z * 3))
+        if nz(co.x * 2.2, co.y * 5, co.z * 2.2) > 0.28:  # dark mottling over the top
+            c = mul(c, 0.7)
         if co.z > 0.25:  # the sucker side faces +z
             c = mix(c, belly, smooth(0.25, 0.7, co.z))
         return c
 
+    def keel(t, ang):
+        """A slightly flattened sucker face (+z) and a ridged back, so arms aren't plain pipes."""
+        return 1.0 - 0.08 * max(0.0, sin(ang)) ** 3 + 0.05 * max(0.0, -sin(ang)) ** 8
+
+    def sucker(a, x, y, z, r, rx):
+        """A cupped sucker: a cream rim round a dark pink hollow, standing off the +z face."""
+        cup = lathe([(0, 0.03), (0.45, 0.06), (0.62, 0.14), (0.95, 0.14), (1.0, 0.05), (0.92, 0.0)], 12)
+        xf(cup, loc=G(x, y, z), rot=(pi / 2 + rx, 0, 0), scale=(r, r, r))
+        a.add(cup, lambda co, n_, r=r: CREAM if sqrt((co.x - x) ** 2 + (co.y + z) ** 2 + (co.z - y) ** 2) > r * 0.6 else hexc('#7a2a3c'))
+
     # one segment: y 0..1, radius 1 at the base tapering to 0.83, suckers on the +z face
     a = Asset('kraken_arm')
-    pts = [G(0, y / 5, 0) for y in range(6)]
-    a.add(tube(pts, lambda t, _a: 1.0 - 0.17 * t, 10, True)[0], gfn(armcol))
-    for y in (0.3, 0.75):
+    pts = [G(0, y / 8, 0) for y in range(9)]
+    a.add(tube(pts, lambda t, _a: 1.0 - 0.17 * t, 18, True, wobble=lambda t, ang, p: keel(t, ang))[0], gfn(armcol))
+    for k, y in enumerate((0.12, 0.37, 0.62, 0.87)):
         r = 1.0 - 0.17 * y
-        # a sucker disc standing out of the +z face (Blender -y)
-        a.add(xf(lathe([(0, 0), (0.32, 0), (0.36, 0.08), (0.2, 0.12), (0, 0.06)], 10), loc=G(0, y, r * 0.92), rot=(pi / 2, 0, 0)), CREAM)
+        side = 0.42 if k % 2 else -0.42
+        sucker(a, sin(side) * r * 0.9, y, cos(side) * r * 0.9, 0.24 - 0.03 * y, -side * 0.4)
     a.finish(ao_strength=0.4, ao_dist=0.6)
     a = Asset('kraken_tip')
-    pts = [G(0, y / 7, -0.25 * (y / 7) ** 2.5) for y in range(8)]
-    a.add(tube(pts, lambda t, _a: 1.0 * (1 - t) + 0.03, 10, True)[0], gfn(armcol))
+    pts = [G(0, y / 12, -0.3 * (y / 12) ** 2.5) for y in range(13)]
+    a.add(tube(pts, lambda t, _a: 1.0 * (1 - t) ** 1.2 + 0.03, 16, True, wobble=lambda t, ang, p: keel(t, ang))[0], gfn(armcol))
+    for k in range(8):
+        t = 0.08 + k * 0.1
+        r = (1 - t) ** 1.2 + 0.03
+        side = 0.4 if k % 2 else -0.4
+        sucker(a, sin(side) * r * 0.85, t, -0.3 * t ** 2.5 + cos(side) * r * 0.85, 0.22 * r + 0.02, -side * 0.4)
     a.finish(ao_strength=0.4, ao_dist=0.6)
 
 # ================================================================ rays
@@ -565,76 +582,162 @@ def make_manta(name, top, belly, patch, glow=None, ribbons=False):
 # ================================================================ whales
 
 
-def flukes(a, z, span, color, y=0.0, sweep=0.12):
-    """Horizontal tail flukes: swept leading edges, broad blades, a notch in the middle."""
-    half = [(span * 0.55, z - sweep * 0.5), (span, z - sweep), (span * 0.9, z - sweep - 0.05), (span * 0.45, z - sweep * 0.55 - 0.08), (0.02, z - 0.075)]
-    pts = [(0, z + 0.02)] + half + [(-x, zz) for (x, zz) in reversed(half)]
-    a.add(slab(pts, y, 0.016), color)
+def flukes(a, z, span, color, y=0.0, sweep=0.12, chord=0.075, notch=0.6):
+    """Horizontal tail flukes lofted across x like a wing: rounded leading edge, swept tips, a
+    curved trailing edge with a notch in the middle, thick at the root and thin at the tips."""
+    secs = []
+    n = 16
+    for i in range(n + 1):
+        x = -span + 2 * span * i / n
+        u = abs(x) / span
+        lead = z + 0.02 - sweep * u ** 1.5
+        c = chord * (1 - u) ** 0.55 * (0.62 + 0.38 * sin(pi * min(1.0, u * 1.25))) + 0.004
+        c *= 1 - (1 - notch) * smooth(0.12, 0.0, u)  # the notch
+        secs.append((x, lead, lead - c, 0.011 * (1 - u) + 0.0018, y + 0.012 * u * u))
+    a.add(wing(secs, 12), color)
+
+
+def paddle(a, s, root, tip, chord0, chord1, thick, color, sweep=0.0, k=7):
+    """A pectoral flipper from `root` out to `tip` (game axes, x outward on side `s`), lofted with
+    an oval cross-section, widest near the root and rounding off at the tip."""
+    secs = []
+    for i in range(k + 1):
+        t = i / k
+        x = s * (root[0] + (tip[0] - root[0]) * t)
+        yc = root[1] + (tip[1] - root[1]) * t
+        zc = root[2] + (tip[2] - root[2]) * t - sweep * t * t
+        c = (chord0 + (chord1 - chord0) * t) * (0.35 + 0.65 * sqrt(max(0.0, 1 - t ** 3))) + 0.003
+        secs.append((x, zc + c * 0.45, zc - c * 0.55, thick * (1 - 0.7 * t) + 0.0015, yc))
+    if s < 0:
+        secs.reverse()
+    a.add(wing(secs, 10), color)
+
+
+def interp(prof, z, j):
+    """Column `j` of a body profile at `z`."""
+    for i in range(len(prof) - 1):
+        if prof[i][0] <= z <= prof[i + 1][0]:
+            t = (z - prof[i][0]) / (prof[i + 1][0] - prof[i][0])
+            return prof[i][j] + (prof[i + 1][j] - prof[i][j]) * t
+    return prof[-1][j] if z > prof[-1][0] else prof[0][j]
+
+
+def harpoon(a, base, d, length):
+    """A broken old harpoon stuck in the hide, iron head buried, a frayed rope end trailing."""
+    dv = V(d).normalized()
+    tip = (base[0] + dv.x * length, base[1] + dv.y * length, base[2] + dv.z * length)
+    a.add(gtube([base, tip], lambda t, _a: 0.0045, 6), hexc('#6f4b31'))
+    a.add(gtube([(base[0] + dv.x * 0.01, base[1] + dv.y * 0.01, base[2] + dv.z * 0.01),
+                 (base[0] + dv.x * 0.03, base[1] + dv.y * 0.03, base[2] + dv.z * 0.03)], 0.007, 6), hexc('#5a4a3e'))
+    rope = [tip, (tip[0] + 0.01, tip[1] - 0.02, tip[2] - 0.04), (tip[0] + 0.02, tip[1] - 0.045, tip[2] - 0.075), (tip[0] + 0.015, tip[1] - 0.06, tip[2] - 0.1)]
+    a.add(gtube(rope, lambda t, _a: 0.0028, 5), ROPE)
 
 
 def make_whitewhale():
+    """The white whale: a sperm whale with the blunt, boxy head over a narrow underslung jaw, the
+    S-shaped blowhole off to the left, a hump and a row of knuckles down the tail stock, wrinkled
+    flanks, old scars, whale lice on the head and a couple of broken harpoons from old fights."""
     a = Asset('whitewhale')
-    white, scar = hexc('#eef0ea'), hexc('#9aa3a3')
+    white, scar = hexc('#eef0ea'), hexc('#a7aeac')
     prof = [(-0.47, 0.018, 0.03, 0.0, 2), (-0.42, 0.025, 0.045, 0.005, 2), (-0.32, 0.05, 0.07, 0.01, 2), (-0.18, 0.085, 0.1, 0.015, 2.1),
-            (-0.04, 0.115, 0.13, 0.01, 2.3), (0.1, 0.13, 0.145, 0.005, 2.8), (0.24, 0.13, 0.15, 0.0, 3.6), (0.36, 0.125, 0.148, 0.0, 4.2),
-            (0.44, 0.115, 0.14, 0.0, 4.2), (0.49, 0.09, 0.115, 0.005, 3.4), (0.505, 0.04, 0.06, 0.01, 2.4), (0.51, 0.005, 0.005, 0.01, 2)]
-    secs = []
-    for i in range(len(prof) - 1):
-        a0, a1 = prof[i], prof[i + 1]
-        for k in range(3):
-            t = k / 3
-            secs.append(tuple(a0[j] + (a1[j] - a0[j]) * t for j in range(5)))
-    secs.append(prof[-1])
-    # wrinkles along the flanks
-    secs = [(z, w * (1 + 0.012 * sin(z * 140)), h, yc, n) for (z, w, h, yc, n) in secs]
+            (-0.04, 0.115, 0.13, 0.01, 2.3), (0.1, 0.13, 0.145, 0.005, 2.8), (0.24, 0.13, 0.145, 0.014, 3.6), (0.36, 0.125, 0.126, 0.04, 4.2),
+            (0.44, 0.115, 0.112, 0.048, 4.2), (0.49, 0.09, 0.092, 0.05, 3.4), (0.505, 0.04, 0.05, 0.05, 2.4), (0.51, 0.005, 0.005, 0.05, 2)]
+    secs = refine(prof, 3)
+    # wrinkles ripple down the flanks behind the head
+    secs = [(z, w * (1 + 0.014 * sin(z * 150) * smooth(0.3, 0.0, z)), h, yc, n) for (z, w, h, yc, n) in secs]
 
     def col(co, n):
-        c = mul(white, 1 - 0.06 * nz(co.x * 6, co.y * 6, co.z * 6))
+        c = mul(white, 1 - 0.08 * nz(co.x * 6, co.y * 6, co.z * 6))
+        c = mix(c, hexc('#c6d0d0'), 0.45 * smooth(0.2, 0.95, n.y) + 0.25 * smooth(-0.1, -0.6, n.y))  # cool grey back
+        if abs(n.x) > 0.35 and co.z < 0.3:  # wrinkle creases down the flanks
+            w = sin(co.y * 120 + nz(co.z * 8, co.x * 3) * 5 + co.z * 24)
+            if w > 0.72:
+                c = mul(c, 0.8)
         r = abs(nz(co.x * 3 + 1, co.y * 3, co.z * 9))
-        if r < 0.035:
-            c = mix(c, scar, 0.8)
+        if r < 0.03:
+            c = mix(c, scar, 0.85)
+        if abs(nz(co.x * 2 + 7, co.y * 9, co.z * 2.5)) < 0.018:  # long rake scars
+            c = mix(c, hexc('#c7cccb'), 0.9)
         if n.y < -0.4:
             c = mix(c, hexc('#e2ddcc'), 0.5)
         return c
 
-    a.add(body(secs, 16), gfn(col))
-    a.add(gtube([(0, -0.115, 0.05), (0, -0.12, 0.25), (0, -0.11, 0.43)], lambda t, _a: 0.028 * (1 - 0.4 * t), 8), gfn(col))
-    for z in (-0.12, -0.2, -0.26, -0.31):
-        a.add(gico(0.03 if z == -0.12 else 0.018, (0, 0.1 + 0.6 * (z + 0.47) * 0.2, z), (0.6, 0.5, 1.2), 1), white)
+    a.add(body(secs, 18), gfn(col))
+    # the narrow lower jaw, tucked under the head, with the dark line of the mouth along it
+    jaw = [(0.02, 0.05, 0.022, -0.126, 2), (0.12, 0.042, 0.019, -0.123, 2), (0.28, 0.033, 0.016, -0.116, 2.2), (0.4, 0.026, 0.014, -0.108, 2.2),
+           (0.45, 0.019, 0.011, -0.104, 2), (0.47, 0.004, 0.004, -0.103, 2)]
+    a.add(body(refine(jaw, 2), 12), gfn(lambda co, n: mix(hexc('#f6f3ea'), hexc('#d9d3c0'), smooth(0.0, -0.8, n.y))))
     for s in (1, -1):
-        a.add(slab([(s * 0.1, 0.16), (s * 0.19, 0.08), (s * 0.2, 0.05), (s * 0.11, 0.1)], -0.07, 0.014), white)
-        eye(a, (s * 0.124, -0.02, 0.27), 0.012)
-    flukes(a, -0.46, 0.17, white, 0.0, 0.12)
+        mouth = [(s * interp(jaw, z, 1) * 0.92, interp(jaw, z, 3) + interp(jaw, z, 2) * 0.55, z) for z in (0.08, 0.2, 0.32, 0.42, 0.46)]
+        a.add(gtube(mouth, 0.0032, 4, False), hexc('#4a4440'))
+        # the eye, low and far back, in a wrinkled socket
+        ex, ey, ez = s * 0.127, -0.048, 0.25
+        a.add(gico(0.019, (ex - s * 0.004, ey, ez), (0.7, 0.75, 1.15), 2), white)
+        arc = [(ex + s * 0.003, ey + 0.019 * sin(t), ez + 0.024 * cos(t)) for t in (0.5, 1.2, 1.9, 2.6)]
+        a.add(gtube(arc, 0.0016, 4, False), mul(white, 0.78))
+        eye(a, (ex + s * 0.009, ey, ez), 0.01)
+        paddle(a, s, (0.115, -0.085, 0.17), (0.23, -0.135, 0.1), 0.075, 0.045, 0.012, gfn(col), sweep=0.03)
+    # S-shaped blowhole on the front-left of the head
+    bh = [(-0.055, 0.137, 0.472), (-0.045, 0.139, 0.462), (-0.05, 0.139, 0.452), (-0.04, 0.138, 0.443)]
+    a.add(gtube(bh, 0.005, 5, False), hexc('#5c5650'))
+    # the dorsal hump and the knuckles down the tail stock, then a keel underneath
+    for z, r in ((-0.11, 0.034), (-0.19, 0.022), (-0.245, 0.018), (-0.29, 0.015), (-0.33, 0.012), (-0.365, 0.009)):
+        top = interp(prof, z, 3) + interp(prof, z, 2)
+        a.add(gico(r, (0, top - r * 0.35, z), (0.7, 0.55, 1.35), 2), gfn(col))
+    a.add(vslab([(-0.24, -0.06), (-0.33, -0.075), (-0.43, -0.03), (-0.43, -0.015), (-0.24, -0.04)], 0, 0.012), gfn(col))
+    # whale lice and barnacles crusting the front of the head
+    rnd = random.Random(5)
+    for _ in range(26):
+        th = rnd.uniform(-1.2, 1.2)
+        z = rnd.uniform(0.38, 0.5)
+        hw, hh, yc = interp(prof, z, 1), interp(prof, z, 2), interp(prof, z, 3)
+        x, y = sin(th) * hw * 0.98, yc + cos(th) * hh * 0.98
+        a.add(gico(rnd.uniform(0.003, 0.0065), (x, y, z + 0.004), (1, 1, 0.6), 1), hexc('#d8cf9e') if rnd.random() < 0.6 else hexc('#b9b39a'))
+    harpoon(a, (0.095, 0.105, -0.02), (0.25, 0.45, -0.85), 0.075)
+    harpoon(a, (-0.118, 0.035, 0.07), (-0.45, 0.3, -0.85), 0.06)
+    flukes(a, -0.455, 0.175, gfn(col), 0.0, 0.11, 0.08, 0.55)
     return a.finish(ao_strength=0.45, ao_dist=0.1, normalize=1.0)
 
 
 def make_narwhal():
+    """The narwhal: a mottled grey-brown back fading to a pale belly, a low dorsal ridge instead
+    of a fin, small upturned flippers, convex flukes, and the long spiralled tusk."""
     a = Asset('narwhal')
     back, belly, dark = hexc('#5d6a72'), hexc('#cfd4d2'), hexc('#2e363c')
-    secs = [(-0.47, 0.014, 0.02, 0, 2), (-0.4, 0.025, 0.035, 0, 2), (-0.28, 0.05, 0.06, 0, 2), (-0.12, 0.08, 0.085, 0, 2),
+    prof = [(-0.47, 0.014, 0.02, 0, 2), (-0.4, 0.025, 0.035, 0, 2), (-0.28, 0.05, 0.06, 0, 2), (-0.12, 0.08, 0.085, 0, 2),
             (0.02, 0.095, 0.1, 0, 2), (0.14, 0.095, 0.1, 0, 2), (0.24, 0.085, 0.09, 0.005, 2), (0.31, 0.07, 0.072, 0.01, 2.1),
             (0.35, 0.05, 0.05, 0.01, 2.1), (0.37, 0.02, 0.02, 0.01, 2), (0.375, 0.003, 0.003, 0.01, 2)]
 
     def col(co, n):
         t = smooth(-0.6, 0.6, n.y)
         c = mix(belly, back, t)
-        if nz(co.x * 30, co.y * 30, co.z * 30) > 0.25:
-            c = mix(c, dark, 0.7 * (0.3 + t))
+        spot = nz(co.x * 32, co.y * 32, co.z * 32)
+        if spot > 0.22:
+            c = mix(c, dark, 0.75 * (0.3 + t))
+        elif spot < -0.35:
+            c = mix(c, belly, 0.35)
+        if co.z > 0.3:  # the head darkens toward the snout
+            c = mix(c, dark, 0.35 * smooth(0.3, 0.37, co.z))
         return c
 
-    a.add(body(secs, 16), gfn(col))
+    a.add(body(refine(prof, 3), 18), gfn(col))
     for s in (1, -1):
-        fl = slab([(s * 0.08, 0.22), (s * 0.15, 0.15), (s * 0.16, 0.12), (s * 0.085, 0.17)], -0.05, 0.012)
-        a.add(fl, gfn(col))
-        eye(a, (s * 0.075, 0.0, 0.29), 0.009)
-    flukes(a, -0.45, 0.13, back, 0.0, 0.05)
+        paddle(a, s, (0.075, -0.05, 0.2), (0.15, -0.065, 0.14), 0.05, 0.03, 0.009, gfn(col), sweep=0.02)
+        eye(a, (s * 0.073, 0.0, 0.29), 0.009)
+        a.add(gtube([(s * 0.035, -0.035, 0.335), (s * 0.05, -0.03, 0.315), (s * 0.062, -0.022, 0.29)], 0.0025, 4, False), hexc('#2a2f33'))
+    for k in range(9):  # the ridge of little bumps where a dorsal fin would be
+        z = -0.02 - k * 0.035
+        top = interp(prof, z, 3) + interp(prof, z, 2)
+        a.add(gico(0.012 - k * 0.0008, (0, top - 0.003, z), (0.6, 0.5, 1.4), 1), gfn(col))
+    a.add(gtube([(0, 0.08, 0.27), (0, 0.082, 0.262)], 0.006, 5, False), dark)  # blowhole
+    flukes(a, -0.455, 0.135, gfn(col), 0.0, 0.035, 0.07, 0.7)
     tusk = [(0.015, 0.012, 0.36), (0.02, 0.016, 0.6), (0.02, 0.02, 0.85), (0.018, 0.022, 1.05)]
 
     def tuskc(co, n):
         ang = atan2(co.y - 0.016, co.x - 0.018)
         return mul(hexc('#efe6cf'), 0.82 if sin(ang + co.z * 120) > 0.3 else 1.0)
 
-    a.add(gtube(tusk, lambda t, _a: 0.016 * (1 - t) + 0.002, 8), gfn(tuskc))
+    a.add(gtube(tusk, lambda t, _a: 0.016 * (1 - t) + 0.002, 10), gfn(tuskc))
     return a.finish(ao_strength=0.45, ao_dist=0.1, normalize=1.0)
 
 # ================================================================ island turtle
@@ -649,25 +752,154 @@ def scute_d(x, z):
     return ds[0], ds[1] - ds[0]
 
 
+def _h3(i, j, k, s):
+    return (sin(i * 127.1 + j * 311.7 + k * 74.7 + s * 19.3) * 43758.5453) % 1.0
+
+
+def cells(x, y, z, f=1.0):
+    """Worley cells: (distance to the nearest point, gap to the second nearest, a random value for
+    that cell), for scale plates."""
+    px, py, pz = x * f, y * f, z * f
+    ix, iy, iz = math.floor(px), math.floor(py), math.floor(pz)
+    d1 = d2 = 9.0
+    own = 0.0
+    for i in (ix - 1, ix, ix + 1):
+        for j in (iy - 1, iy, iy + 1):
+            for k in (iz - 1, iz, iz + 1):
+                d = math.dist((px, py, pz), (i + _h3(i, j, k, 1), j + _h3(i, j, k, 2), k + _h3(i, j, k, 3)))
+                if d < d1:
+                    d1, d2, own = d, d1, _h3(i, j, k, 4)
+                elif d < d2:
+                    d2 = d
+    return d1, d2 - d1, own
+
+
+SKIN, SKIN_D, SKIN_L = hexc('#6f8f4a'), hexc('#4f6a36'), hexc('#d8d6a8')
+
+
+def scaly(freq, belly=True):
+    """Sea-turtle skin: dark plates split by pale seams, paler underneath."""
+    def f(co, n):
+        d1, gap, own = cells(co.x, co.y, co.z, freq)
+        # each plate its own shade, darkening toward its edges, pale skin showing between
+        c = mix(SKIN_D, SKIN, own)
+        c = mix(c, SKIN_L, 0.5 * smooth(0.12, 0.0, gap))
+        if belly and n.y < -0.3:
+            c = mix(c, hexc('#e3dcb0'), 0.65 * smooth(-0.3, -0.8, n.y))
+        return c
+    return f
+
+
+def turtle_head(a, at):
+    """The head: a broad skull narrowing to a hooked horn beak, a lower jaw under it, heavy brows,
+    big gold-ringed eyes, nostrils, and plates over the crown. Lofted forward along +z, then turned
+    to face +x and set at `at` (game axes)."""
+    up = [(0.0, 0.62, 0.55, 0.0, 2), (0.35, 0.78, 0.66, 0.06, 2.2), (0.85, 0.84, 0.7, 0.1, 2.3), (1.3, 0.76, 0.6, 0.08, 2.2),
+          (1.7, 0.56, 0.46, 0.02, 2.1), (1.98, 0.36, 0.32, -0.08, 2), (2.14, 0.16, 0.16, -0.2, 2), (2.2, 0.03, 0.03, -0.3, 2)]
+    lo = [(0.6, 0.62, 0.22, -0.42, 2), (1.2, 0.56, 0.2, -0.42, 2), (1.65, 0.4, 0.16, -0.4, 2), (1.95, 0.2, 0.1, -0.38, 2), (2.05, 0.03, 0.03, -0.36, 2)]
+    turn = Matrix.Rotation(pi / 2, 4, 'Z')
+    place = Matrix.Translation(G(*at)) @ turn
+
+    def put(bm):
+        bmesh.ops.transform(bm, matrix=place, verts=bm.verts)
+        return bm
+
+    horn, horn_l = hexc('#4f4a33'), hexc('#8a8256')
+    skin = scaly(5.0)
+
+    def headc(co, n):
+        fwd = co.x - at[0]
+        if fwd > 1.62:  # the horny beak
+            return mix(horn, horn_l, 0.35 + 0.3 * nz(co.y * 9, co.z * 9))
+        return skin(co, n)
+
+    a.add(put(body(refine(up, 3), 18)), gfn(headc))
+    a.add(put(body(refine(lo, 2), 14)), gfn(headc))
+    for s in (1, -1):
+        # the mouth line, curving down to the hook
+        line = [(s * 0.62, -0.25, 0.75), (s * 0.55, -0.27, 1.3), (s * 0.36, -0.3, 1.72), (s * 0.16, -0.33, 1.98), (0.0, -0.36, 2.08)]
+        a.add(put(gtube(line, 0.035, 5, False)), hexc('#2b2618'))
+        # heavy brow, then the eye under it
+        a.add(put(gico(0.26, (s * 0.62, 0.36, 1.05), (0.75, 0.42, 1.25), 2)), gfn(skin))
+        a.add(put(gico(0.2, (s * 0.7, 0.18, 1.08), (0.6, 0.85, 1.0), 2)), gfn(skin))  # socket
+        eye_bm = gico(0.15, (s * 0.76, 0.2, 1.1), sub=2)
+        a.add(put(eye_bm), (lambda co, n: hexc('#c9a227') if abs(n.x) < 0.75 else INK))
+        a.add(put(gico(0.045, (s * 0.86, 0.27, 1.17), sub=1)), hexc('#ffffff'))
+        a.add(put(gico(0.035, (s * 0.12, 0.08, 2.12), (1, 0.6, 1), 1)), INK)  # nostril
+
+
+def flipper_bm(side):
+    """A paddle flipper reaching out along +z (game) from its root at the origin, swept back, its
+    trailing edge rippled into scalloped scales."""
+    secs = []
+    n = 12
+    for i in range(n + 1):
+        t = i / n
+        zc = 0.15 + 2.5 * t
+        xc = -0.9 * t ** 1.4
+        chord = 0.55 * (1 - t) ** 0.5 * (0.7 + 0.6 * sin(pi * min(1, t * 1.4))) + 0.05
+        th = 0.14 * (1 - t) + 0.02
+        secs.append((xc, zc, chord, th))
+    rings = []
+    k = 14
+    for (xc, zc, chord, th) in secs:
+        ring = []
+        for j in range(k):
+            ang = 2 * pi * j / k
+            c = chord * (1 + (0.06 * sin(zc * 9) if cos(ang) < -0.3 else 0.0))  # scalloped trailing edge
+            ring.append(G(xc + c * cos(ang), th * sin(ang), side * zc))
+        rings.append(ring)
+    bm, _ = loft(rings)
+    return bm
+
+
+flipper_col = scaly(4.2)
+
+
+def flipper(a, side, loc=(0, 0, 0), s=1.0):
+    """A flipper and the hooked claw on its leading edge."""
+    bm = flipper_bm(side)
+    xf(bm, loc=G(*loc), scale=(s, s, s))
+    a.add(bm, gfn(flipper_col))
+    t = 0.32
+    zc, xc = 0.15 + 2.5 * t, -0.9 * t ** 1.4
+    chord = 0.55 * (1 - t) ** 0.5 * (0.7 + 0.6 * sin(pi * min(1, t * 1.4))) + 0.05
+    c = cone(0.07, 0.24, 6)
+    xf(c, loc=G(loc[0] + (xc + chord) * s, loc[1], loc[2] + side * zc * s), rot=(0, pi / 2, 0), scale=(s, s, s))
+    a.add(c, hexc('#3f3a2a'))
+
+
 def turtle_shell_into(a):
-    shell, ridge = hexc('#5f7a4a'), hexc('#3e5530')
-    bm = bmesh.new()
-    bmesh.ops.create_icosphere(bm, subdivisions=4, radius=1.0)
-    for v in bm.verts:
-        x, y, z = gco(v.co)
-        y = max(y, 0.0)
-        x, y, z = x * 4.4, y * 1.5, z * 3.6
-        d1, gap = scute_d(x, z)
-        if y > 0.25:
-            y -= 0.07 * smooth(0.35, 0.0, gap)
-            y += 0.04 * sin(d1 * 9)
-        v.co = G(x, y, z)
+    shell, ridge = hexc('#5f7a4a'), hexc('#2c3f22')
+    # the dome as a dense polar grid over the top only (the plastron closes the underside), fine
+    # enough that the seams between the scutes can be painted and grooved
+    rings = []
+    for i in range(1, 23):
+        r = (i / 22) ** 0.8
+        ring = []
+        for j in range(96):
+            th = 2 * pi * j / 96
+            x, z = cos(th) * 4.4 * r, sin(th) * 3.6 * r
+            y = 1.5 * sqrt(max(0.0, 1 - r * r))
+            d1, gap = scute_d(x, z)
+            if y > 0.25:
+                y -= 0.08 * smooth(0.3, 0.0, gap)
+                y += 0.035 * sin(d1 * 9)
+                y += 0.12 * smooth(0.8, 0.0, abs(z)) * smooth(4.0, 2.0, abs(x))  # the keel down the spine
+            ring.append(G(x, y, z))
+        rings.append(ring)
+    bm, _ = loft(rings, True, False)
 
     def col(co, n):
         d1, gap = scute_d(co.x, co.z)
-        c = mul(shell, 0.92 + 0.12 * nz(round(d1 * 3), co.x * 0.4, co.z * 0.4))
-        c = mul(c, 1 + 0.05 * sin(d1 * 9))
-        if gap < 0.12:
+        own = min(range(len(SCUTES)), key=lambda i: math.hypot(co.x - SCUTES[i][0], (co.z - SCUTES[i][1]) * 1.1))
+        c = mul(shell, 0.72 + 0.45 * ((own * 0.618) % 1.0))  # each scute its own shade
+        c = mix(c, hexc('#a3b067'), 0.4 * smooth(1.0, 0.0, d1))  # paler at the centre
+        c = mul(c, 1 + 0.09 * sin(d1 * 9))  # growth rings
+        c = mul(c, 1 - 0.25 * smooth(0.45, 0.12, gap))  # darkening into the seams
+        if 0.3 < (sin(atan2(co.z, co.x) * 7 + d1 * 4) + 1) / 2 < 0.36:  # radiating streaks
+            c = mul(c, 0.9)
+        if gap < 0.13:
             c = ridge
         if co.y < 0.55:  # weed and barnacles on the old waterline
             c = mix(c, hexc('#4d6b35'), 0.6 * smooth(0.55, 0.15, co.y))
@@ -676,6 +908,27 @@ def turtle_shell_into(a):
         return c
 
     a.add(bm, gfn(col))
+    # the marginal scutes: a scalloped rim round the edge of the carapace
+    rings = []
+    N = 72
+    for i in range(N):
+        th = 2 * pi * i / N
+        sc = abs(sin(th * 12))
+        out = 1.035 + 0.04 * sqrt(sc)
+        prof = [(0.985, 0.32), (out, 0.08), (out - 0.01, -0.02), (0.97, -0.1)]
+        rings.append([G(cos(th) * 4.4 * r, y, sin(th) * 3.6 * r) for (r, y) in prof])
+    rim, _ = loft(rings, False, False, closed_path=True)
+
+    def rimc(co, n):
+        th = atan2(co.z / 3.6, co.x / 4.4)
+        c = mul(shell, 0.95 + 0.1 * nz(th * 4, 2))
+        if abs(sin(th * 12)) < 0.12:
+            c = ridge
+        if n.y < -0.4:
+            c = hexc('#d9c99a')
+        return mix(c, hexc('#4d6b35'), 0.35)
+
+    a.add(rim, gfn(rimc))
     rnd = random.Random(12)
     for _ in range(46):
         th = rnd.uniform(0, 2 * pi)
@@ -688,6 +941,44 @@ def turtle_shell_into(a):
         q = G(*nrm).to_track_quat('Z', 'Y').to_euler()
         xf(b, loc=G(x, y, z), rot=(q.x, q.y, q.z))
         a.add(b, gfn(lambda co, n: mix(hexc('#ddd6c4'), hexc('#a59d88'), 0.5 + nz(co.x * 9, co.z * 9))))
+    # coral heads and starfish on the lower slopes, kelp trailing from the rim
+    for _ in range(9):
+        th = rnd.uniform(0, 2 * pi)
+        y = rnd.uniform(0.35, 0.8)
+        k = sqrt(max(0.0, 1 - (y / 1.5) ** 2))
+        x, z = cos(th) * 4.4 * k, sin(th) * 3.6 * k
+        cc = rnd.choice([hexc('#ef6f8f'), hexc('#f2a65a'), hexc('#c36fd9'), hexc('#ffd166')])
+        for j in range(5):
+            ang = j * 1.26 + rnd.random()
+            tip = (x + cos(ang) * 0.18 + cos(th) * 0.15, y + 0.28 + rnd.uniform(0, 0.12), z + sin(ang) * 0.18 + sin(th) * 0.15)
+            a.add(gtube([(x, y - 0.03, z), ((x + tip[0]) / 2, (y + tip[1]) / 2 + 0.04, (z + tip[2]) / 2), tip], lambda t, _a: 0.05 * (1 - 0.6 * t), 5), cc)
+    for _ in range(4):
+        th = rnd.uniform(0, 2 * pi)
+        y = rnd.uniform(0.5, 0.9)
+        k = sqrt(max(0.0, 1 - (y / 1.5) ** 2))
+        x, z = cos(th) * 4.4 * k, sin(th) * 3.6 * k
+        nrm = V((x / 4.4 ** 2, y / 1.5 ** 2, z / 3.6 ** 2)).normalized()
+        q = G(*nrm).to_track_quat('Z', 'Y').to_euler()
+        star = bmesh.new()
+        ctr = star.verts.new((0, 0, 0.03))
+        ring = []
+        for j in range(10):
+            ang = 2 * pi * j / 10
+            r = 0.24 if j % 2 == 0 else 0.09
+            ring.append(star.verts.new((cos(ang) * r, sin(ang) * r, 0.0)))
+        for j in range(10):
+            star.faces.new((ctr, ring[j], ring[(j + 1) % 10]))
+        xf(star, loc=G(x, y + 0.02, z), rot=(q.x, q.y, q.z))
+        a.add(star, rnd.choice([hexc('#e2743c'), hexc('#d9534f'), hexc('#f2c14e')]))
+    for _ in range(18):
+        th = rnd.uniform(0, 2 * pi)
+        x, z = cos(th) * 4.5, sin(th) * 3.7
+        L = rnd.uniform(0.6, 1.3)
+        pts = [(x, 0.05, z)]
+        for j in range(1, 5):
+            t = j / 4
+            pts.append((x + cos(th) * 0.25 * t + 0.08 * sin(j * 2.1), 0.05 - L * t, z + sin(th) * 0.25 * t + 0.08 * cos(j * 1.7)))
+        a.add(gtube(pts, lambda t, _a: 0.05 * (1 - 0.7 * t), 4), rnd.choice([hexc('#4d6b35'), hexc('#6b7d2f'), hexc('#3f5f3a')]))
     # the little island: a sandy mound, grass and rocks
     sand = lathe([(0.0, -0.1), (2.3, -0.1), (2.2, 0.05), (1.6, 0.18), (0.8, 0.26), (0.0, 0.28)], 20)
     for v in sand.verts:
@@ -707,63 +998,19 @@ def turtle_shell_into(a):
             a.add(g, rnd.choice(LEAF))
     for (x, z, s) in ((1.4, 0.7, 0.35), (-1.2, -0.6, 0.45), (0.3, -1.0, 0.25)):
         a.add(gico(s, (x, 1.55, z), (1.1, 0.7, 0.9), 2, 0.2, x), gfn(lambda co, n: mul(hexc('#a9b1a7'), 1 + 0.1 * nz(co.x * 4, co.z * 4))))
-    # plastron
+    # plastron, with its seams
     pl = lathe([(0.0, -0.25), (3.6, -0.15), (4.0, 0.0), (0.0, 0.0)], 22)
     for v in pl.verts:
         v.co.y *= 3.3 / 4.0
-    a.add(pl, hexc('#d9c99a'))
-    # neck, head and tail
-    skin = hexc('#7a9a5a')
-
-    def skinc(co, n):
-        c = mul(skin, 1 + 0.06 * nz(co.x * 3, co.y * 3, co.z * 3))
-        if nz(co.x * 6, co.y * 6, co.z * 6) > 0.3:
-            c = mix(c, hexc('#a9c27a'), 0.6)
-        if n.y < -0.3:
-            c = mix(c, hexc('#d6d3a0'), 0.6)
-        return c
-
-    a.add(gtube([(3.7, 0.15, 0), (4.4, 0.2, 0), (4.9, 0.18, 0)], lambda t, _a: 0.75 - 0.2 * t, 12), gfn(skinc))
-    a.add(gico(1.0, (5.25, 0.18, 0), (1.15, 0.72, 0.85), 3, 0.04, 2), gfn(skinc))
-    bq = G(1, -0.35, 0).normalized().to_track_quat('Z', 'Y').to_euler()
-    beak = cone(0.36, 0.55, 8)
-    xf(beak, loc=G(6.1, 0.08, 0), rot=(bq.x, bq.y, bq.z))
-    a.add(beak, hexc('#5a5a3a'))
-    for s in (1, -1):
-        a.add(gico(0.2, (5.75, 0.42, s * 0.55), (1, 0.6, 1), 2), hexc('#5f7a4a'))  # heavy brow
-        eye(a, (5.85, 0.36, s * 0.6), 0.14, INK, hexc('#c9a227'))
+    a.add(pl, gfn(lambda co, n: hexc('#b9a978') if min(abs(co.z % 1.3 - 0.65), abs(co.x)) < 0.06 else hexc('#d9c99a')))
+    # a wrinkled neck, the head, and the tail
+    a.add(gtube([(3.6, 0.12, 0), (4.0, 0.16, 0), (4.4, 0.2, 0), (4.75, 0.2, 0)], lambda t, _a: 0.78 - 0.18 * t, 16,
+                wobble=lambda t, _a, p: 1 + 0.05 * sin(t * 26)), gfn(scaly(4.0)))
+    turtle_head(a, (4.55, 0.16, 0.0))
     tq = G(-1, -0.2, 0).normalized().to_track_quat('Z', 'Y').to_euler()
-    tail = cone(0.35, 0.9, 8)
+    tail = cone(0.35, 0.9, 10)
     xf(tail, loc=G(-4.1, 0.0, 0), rot=(tq.x, tq.y, tq.z))
-    a.add(tail, gfn(skinc))
-
-
-def flipper_bm(side):
-    """A paddle flipper reaching out along +z (game) from its root at the origin, swept back."""
-    secs = []
-    n = 9
-    for i in range(n + 1):
-        t = i / n
-        zc = 0.15 + 2.5 * t
-        xc = -0.9 * t ** 1.4
-        chord = 0.55 * (1 - t) ** 0.5 * (0.7 + 0.6 * sin(pi * min(1, t * 1.4))) + 0.05
-        th = 0.14 * (1 - t) + 0.02
-        secs.append((xc, zc, chord, th))
-    rings = []
-    k = 10
-    for (xc, zc, chord, th) in secs:
-        rings.append([G(xc + chord * cos(2 * pi * j / k), th * sin(2 * pi * j / k), side * zc) for j in range(k)])
-    bm, _ = loft(rings)
-    return bm
-
-
-def flipper_col(co, n):
-    c = mul(hexc('#7a9a5a'), 1 + 0.08 * nz(co.x * 4, co.y * 4, co.z * 4))
-    if nz(co.x * 5, co.z * 5, 4) > 0.15:
-        c = mix(c, hexc('#a9c27a'), 0.55)
-    if n.y < -0.3:
-        c = mix(c, hexc('#d6d3a0'), 0.5)
-    return c
+    a.add(tail, gfn(scaly(5.0)))
 
 
 def make_turtle():
@@ -772,15 +1019,13 @@ def make_turtle():
     a.finish(ao_strength=0.5, ao_dist=0.6)
     for side, name in ((1, 'turtle_flipper_r'), (-1, 'turtle_flipper_l')):
         a = Asset(name)
-        a.add(flipper_bm(side), gfn(flipper_col))
+        flipper(a, side)
         a.finish(ao_strength=0.4, ao_dist=0.4)
     # the hooked one: the whole animal turned head-first toward +z
     a = Asset('islandturtle', pre=Matrix.Rotation(-pi / 2, 4, 'Z'))
     turtle_shell_into(a)
     for (fx, fz, s) in ((2.6, 2.4, 1.0), (2.6, -2.4, 1.0), (-2.8, 2.2, 0.65), (-2.8, -2.2, 0.65)):
-        bm = flipper_bm(1 if fz > 0 else -1)
-        xf(bm, loc=G(fx, -0.1, fz), scale=(s, s, s))
-        a.add(bm, gfn(flipper_col))
+        flipper(a, 1 if fz > 0 else -1, (fx, -0.1, fz), s)
     a.finish(ao_strength=0.5, ao_dist=0.08, normalize=1.0)
 
 
