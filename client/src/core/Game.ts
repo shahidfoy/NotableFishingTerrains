@@ -6,7 +6,7 @@ import { Birds, Boats } from '../city/Boats';
 import { DebrisField, Drift } from '../city/Debris';
 import { Residents } from '../city/Residents';
 import { RARITY_COLOR } from '../data/content';
-import { CROP_BY_ID, GearKind, Mat, SEA_BOUND, STRUCTS, StructType, seaZone } from '../data/content';
+import { CROP_BY_ID, GearKind, Mat, SEA_BOUND, STRUCTS, StructType, TREE_LOOT, seaZone } from '../data/content';
 import { DECK_Y, DOCK_Y, TILE, tileAt } from '../data/grid';
 import { FishSchool } from '../fishing/FishSchool';
 import { DragonSea } from '../fishing/Serpent';
@@ -19,7 +19,7 @@ import { haptic } from '../telegram';
 import { Hud, Mode, Pin, SheetKind } from '../ui/Hud';
 import { icon } from '../ui/icons';
 import { Particles, Ripples } from '../world/Effects';
-import { IslandItem, Islands } from '../world/Islands';
+import { IslandItem, IslandTree, Islands } from '../world/Islands';
 import { ISLANDS, generateIslands, islandAt, islandGround, isLand, reach } from '../world/islandField';
 import { SeaLife, Sighting } from '../world/SeaLife';
 import { createDepthTexture, createRocks, createTerrain, groundHeight } from '../world/Terrain';
@@ -89,6 +89,8 @@ export class Game {
   private homeSpot = new THREE.Vector3();
   private seaT = 0;
   private canAshore = false;
+  /** Felling an island tree: strokes landed so far and seconds since the first swing. */
+  private chop: { tree: IslandTree; hits: number; swung: number; t: number } | null = null;
   private wallT = 0;
 
   constructor(private app: HTMLElement) {}
@@ -745,7 +747,7 @@ export class Game {
 
   private seaIdleText() {
     const st = this.voyage.state;
-    if (st === 'ashore') return 'Tap the sand to walk · grab anything that sparkles';
+    if (st === 'ashore') return 'Tap the sand to walk · grab anything that sparkles · tap a tree to chop it for wood';
     if (st === 'anchored') return 'Tap the water to cast · tap the deck to walk';
     return this.voyage.autopilot ? 'Autopilot: heading home…' : 'Tap the water to sail · Drop anchor to fish';
   }
@@ -839,8 +841,11 @@ export class Game {
     for (let o: THREE.Object3D | null = hit?.object ?? null; o; o = o.parent) if (o === v.group) onBoat = true;
     const water = this.rig.pick(x, y, 0);
 
+    this.stopChop();
     if (v.state === 'ashore') {
       if (item) return this.walkIsland(item.pos, () => this.pickUp(item));
+      const tree = hit && !onBoat ? this.islands.treeAt(hit.point) : undefined;
+      if (tree) return this.goChop(tree);
       if (onBoat) return this.board();
       if (hit && isl && isLand(hit.point.x, hit.point.z, 0.15)) return this.walkIsland(hit.point);
       if (!water) return;
@@ -968,6 +973,7 @@ export class Game {
   /** Walk back down the beach and climb aboard at the nearest rail. */
   private board(then?: () => void) {
     const v = this.voyage;
+    this.stopChop();
     if (v.state !== 'ashore') return then?.();
     if (this.fishing.busy) return this.hud.toast('Finish reeling first!');
     this.fishing.reelIn();
@@ -990,6 +996,55 @@ export class Game {
   private walkIsland(p: THREE.Vector3, then?: () => void) {
     if (this.fishing.phase !== 'idle') this.fishing.reelIn();
     this.player.walk([new THREE.Vector3(p.x, 0, p.z)], then);
+  }
+
+  /** Walk up to a tree, stand a pace off its trunk on dry land, and start chopping. */
+  private goChop(tree: IslandTree) {
+    const p = this.player.position;
+    const a0 = Math.atan2(p.z - tree.pos.z, p.x - tree.pos.x);
+    for (let i = 0; i < 8; i++) {
+      const a = a0 + (i % 2 ? 1 : -1) * Math.ceil(i / 2) * (Math.PI / 4);
+      const at = new THREE.Vector3(tree.pos.x + Math.cos(a) * 0.85, 0, tree.pos.z + Math.sin(a) * 0.85);
+      if (!isLand(at.x, at.z, 0.12)) continue;
+      return this.walkIsland(at, () => {
+        if (this.player.position.distanceTo(new THREE.Vector3(at.x, this.player.position.y, at.z)) > 0.6) return this.hud.hint('Can’t reach that tree from here', 'bad');
+        this.player.lookAt(tree.pos.x, tree.pos.z);
+        this.chop = { tree, hits: 0, swung: 0, t: 0 };
+        this.player.swing();
+      });
+    }
+    this.hud.hint('Can’t reach that tree from here', 'bad');
+  }
+
+  private stopChop() {
+    if (!this.chop) return;
+    this.chop = null;
+    this.player.axeOut = false;
+  }
+
+  /** Per frame while chopping: a stroke every 0.7 s, chips on each hit, and down it comes. */
+  private updateChop(dt: number) {
+    const c = this.chop;
+    if (!c) return;
+    const SWING = 0.7, HIT = 0.36;
+    const def = TREE_LOOT[c.tree.kind];
+    if (this.player.input.lengthSq() > 0 || this.store.isChopped(c.tree.isl.key, c.tree.idx)) return this.stopChop();
+    c.t += dt;
+    if (c.swung < def.chops - 1 && c.t >= (c.swung + 1) * SWING) {
+      c.swung++;
+      this.player.swing();
+    }
+    if (c.hits < def.chops && c.t >= c.hits * SWING + HIT) {
+      c.hits++;
+      this.islands.chips(c.tree, this.player.position);
+      haptic.impact(c.hits < def.chops ? 'light' : 'heavy');
+      if (c.hits < def.chops) return;
+      const r = this.store.chopTree(c.tree.isl.key, c.tree.idx, c.tree.kind);
+      this.islands.fell(c.tree, this.player.position);
+      if (r) this.hud.floatAt({ x: c.tree.pos.x, y: c.tree.pos.y + 1.6, z: c.tree.pos.z }, r.text, 'loot');
+      this.chop = null;
+      setTimeout(() => !this.chop && (this.player.axeOut = false), 450);
+    }
   }
 
   private pickUp(it: IslandItem) {
@@ -1045,6 +1100,7 @@ export class Game {
       this.player.update(dt, (x, z) => isLand(x, z, 0.12), (x, z) => Math.max(0.05, this.islands.groundAt(x, z) ?? islandGround(x, z)));
       const p = this.player.position;
       for (const it of this.islands.items) if (Math.hypot(it.pos.x - p.x, it.pos.z - p.z) < 1.0) this.pickUp(it);
+      this.updateChop(dt);
     }
     const p = this.player.worldPos();
     this.rig.goal.set(p.x, p.y * 0.5, p.z);

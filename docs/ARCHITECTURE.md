@@ -13,7 +13,7 @@ the three.js pier reference: stacked concrete buildings, lanterns, radio masts a
 | Renderer | three.js + TypeScript + Vite | Runs in the Telegram WebView. Small bundle (~176 KB gzip today). No engine runtime to download. |
 | Art (Phase 1) | Procedural geometry with vertex colors and custom shaders | Nothing to download and quick to iterate on. Buildings and boats are code, so upgrades and palettes are free. |
 | Art (Phase 3+) | Hand-made glTF (Draco/Meshopt + KTX2) swapped in behind the same generators | This is the only way to reach the hand-authored look of the reference game (see §9). |
-| Base size | **Tile grid, 2.4 m tiles, capped at 11 × 11** (start 3 × 3). 17 structure types (1×1 and 2×2), up to 8 levels, 6 palettes, 4 rotations, max 6 boats, plus a wooden dock of up to 61 tiles that holds buildings too | Stays readable on a phone, and every base's layout ends up different. The grid is also a compact format for sharing and cosmetics. |
+| Base size | **Tile grid, 2.4 m tiles, capped at 11 × 11** (start 3 × 3). 18 structure types (1×1 and 2×2), up to 8 levels, 6 palettes, 4 rotations, max 6 boats, plus a wooden dock of up to 61 tiles that holds buildings too | Stays readable on a phone, and every base's layout ends up different. The grid is also a compact format for sharing and cosmetics. |
 | Backend | Spring Boot 3 (Java 21) + PostgreSQL 16 | Matches your stack. Java 21 is already installed. |
 | Authority | Server-authoritative economy from Phase 2 | Required before any store or leaderboard exists. |
 | Economy | **Coins come mostly from selling what you catch and grow, plus a small passive trickle** (Stilt House rent, Smokehouse trade; also earned at half rate offline). Boats produce materials only, never coins, and only sail while the game is open. Pearls and dragon scales drop only off rare catches | Idle coin taps make every price irrelevant within a day. Tying income to fishing keeps the loop the player enjoys at the centre, and gating the top of each ladder behind drop-only currencies means no amount of grinding shortcuts it. |
@@ -66,7 +66,7 @@ client/src
    n-th tile costs about 25·(n+1)^1.5 coins, so a big base stays a long-term goal). Tap a
    free tile to place structures (1×1: garden bed, rain collector, net, lantern, workbench,
    smelter, sprinkler; 2×2: house, flower garden, market, bait shop, tackle shop, boathouse,
-   smokehouse, radio tower, aquarium, dragon shrine). Structures can be upgraded (most to
+   smokehouse, radio tower, aquarium, coral nursery, dragon shrine). The **Coral Nursery** grows a reef under the base: within `NURSERY_RANGE` of home, rare, epic and legendary fish are likelier (both visible shadows and unseen bites), and every species' offshore gate shrinks a few metres per level, so offshore fish come close enough to reach from the deck (`nurseryRare` / `nurseryReach` in `content.ts`, both capped). Structures can be upgraded (most to
    Lv 5–8), recolored, rotated, and removed. The **wooden dock** is a second tile grid at
    water level built the same way: tap a brown "+" beside it to add a dock tile, tap a dock
    tile to build on it (everything but the stilt house fits) — see loop 6.
@@ -114,7 +114,9 @@ client/src
    feelers for the shallows and a brief reverse if the hull gets wedged. `world/Islands.ts` builds island meshes near the
    camera and drops them again, and scatters **finds** on the beaches (`FINDS` in `content.ts`):
    materials land at once, treasures wait in the Bag and sell like fish — coins still only come
-   from selling. Emptied spots refill after `FIND_RESPAWN_MS`. Eight **ocean legends** (`sea: true`
+   from selling. Palms and broadleaf trees can be **chopped** for wood (palms also give fiber, `TREE_LOOT`): tap one
+   ashore and the character walks up and swings an axe a few times, the tree topples and leaves a stump.
+   Felled trees are saved per island (`sea.chopped`) and grow back after `TREE_REGROW_MS`. Emptied spots refill after `FIND_RESPAWN_MS`. Eight **ocean legends** (`sea: true`
    species, kind `myth`) only bite at sea; `world/SeaLife.ts` surfaces them as sightings (whale
    spouts, kraken arms, the island turtle, the World Serpent as a full serpent) and fishing within
    24 m of one multiplies its odds. A minimap, a home marker and per-sighting markers keep you
@@ -281,7 +283,7 @@ and seeded by plot id. That makes the following cheap:
 
 | Phase | Scope | Exit criteria |
 |---|---|---|
-| **1. Playable prototype** ✅ (this repo) | Sea platform base, tile expansion and a buildable wooden dock, debris hooking and nets, farming (7 crops), fishing (40 species incl. legendaries and dragons), 17 structure types, four gear ladders bought at a Tackle Shop, walkable character, material-gathering boats, offline production, local and CloudStorage saves, Telegram integration | Fun for 20 min on a phone at 60 fps |
+| **1. Playable prototype** ✅ (this repo) | Sea platform base, tile expansion and a buildable wooden dock, debris hooking and nets, farming (7 crops), fishing (40 species incl. legendaries and dragons), 18 structure types, four gear ladders bought at a Tackle Shop, walkable character, material-gathering boats, offline production, local and CloudStorage saves, Telegram integration | Fun for 20 min on a phone at 60 fps |
 | **2. Backend** | Spring Boot and Postgres, initData auth, server-authoritative commands, cast sessions, Flyway, Docker Compose, deployment (for example Fly.io, Railway, or a VPS behind Caddy for HTTPS), bot plus menu button | Two devices share a save and cheating attempts are rejected |
 | **3. Art & feel** | glTF asset pipeline, final character model (see §9), audio (waves, reel, splashes, music), day/night cycle and weather, more species and zones, boat trips or events, tutorial polish, quality tiers | Matches the reference mood and holds 60 fps on mid-range Android |
 | **4. Social** | Visit bases, likes, weekly biggest-fish leaderboards, share cards, referral rewards | A shared link opens the friend's base |

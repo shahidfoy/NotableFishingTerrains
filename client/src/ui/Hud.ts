@@ -712,7 +712,7 @@ export class Hud {
     const head = s.shopTier
       ? `<p class="note">Your Tackle Shop is Lv ${s.shopTier} and stocks gear up to tier ${s.shopTier + 2}. Upgrade it for the rest.</p>`
       : `<p class="note">A <b>Tackle Shop</b> (Build mode · 2×2 · ${this.chips(STRUCTS.tackle.cost)}) stocks the better rods, reels, lures and hooks. The first rungs can be crafted at a Workbench.</p>`;
-    return head + rows + `<p class="note">Luck right now: <b>+${s.luck.toFixed(2)}</b> — lure ${s.lureTier.name}, bait shops, aquarium and dock all add to it. Rarer fish need both luck and the gear to hold them.</p>`;
+    return head + rows + `<p class="note">Luck right now: <b>+${s.luck.toFixed(2)}</b> — lure ${s.lureTier.name}, bait shops, aquarium and dock all add to it. A Coral Nursery draws rare fish in close to the base. Rarer fish need both luck and the gear to hold them.</p>`;
   }
 
   private shopHtml() {
