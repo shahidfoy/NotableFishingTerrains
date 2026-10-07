@@ -33,7 +33,8 @@ export class Figure {
     this.body.add(av.body);
     if (look.headwear) {
       const hat = new THREE.Group();
-      hat.position.set(0, 1.66, 0.005);
+      hat.position.set(0, av.head.y, 0.005 + av.head.z);
+      hat.scale.setScalar(av.head.s);
       hat.add(hatModel(look.headwear));
       this.body.add(hat);
     }
@@ -41,7 +42,7 @@ export class Figure {
     rk.cyl(0.03, 0.035, 0.5, '#6b4a2b', { rx: Math.PI / 2 }, 8);
     rk.cyl(0.018, 0.026, 2.6, '#caa36a', { z: 1.5, rx: Math.PI / 2 }, 6);
     this.rod.add(rk.build());
-    this.rod.position.set(0.05, 1.02, 0.3);
+    this.rod.position.set(0.05, 1.02 * av.scale, 0.3);
     this.rod.rotation.x = -0.55;
     this.rod.visible = false;
     this.body.add(this.rod);
