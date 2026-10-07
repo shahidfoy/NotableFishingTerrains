@@ -136,7 +136,7 @@ export const MAT_NAME: Record<Mat | 'coins', string> = {
 
 export type StructType =
   | 'house' | 'bed' | 'collector' | 'net' | 'lantern' | 'workbench' | 'smelter' | 'sprinkler'
-  | 'market' | 'bait' | 'smoke' | 'boathouse' | 'lighthouse' | 'garden' | 'tackle' | 'aquarium' | 'shrine';
+  | 'market' | 'bait' | 'smoke' | 'boathouse' | 'lighthouse' | 'garden' | 'tackle' | 'aquarium' | 'shrine' | 'nursery';
 
 export interface StructDef {
   name: string;
@@ -156,6 +156,15 @@ export const smokeBatch = (level: number) => 2 + 2 * level;
 export const smokeSeconds = (level: number) => Math.round(300 / (0.6 + 0.4 * level));
 export const smokeMult = (level: number) => 1.5 + 0.12 * level;
 
+/**
+ * The Coral Nursery grows a reef under the base. Within NURSERY_RANGE of home, rare-and-up fish
+ * are likelier (shadows and bites alike), and offshore species venture closer in. Both effects
+ * hang off total nursery levels and are capped, like every other building stat.
+ */
+export const NURSERY_RANGE = 48;
+export const nurseryRare = (levels: number) => Math.min(1.5, 0.3 * levels);
+export const nurseryReach = (levels: number) => Math.min(12, 2.5 * levels);
+
 export const STRUCTS: Record<StructType, StructDef> = {
   house: { name: 'Stilt House', blurb: 'Your home. Upgrades stack new floors on top.', size: 2, cost: { coins: 60, wood: 10, rope: 4 }, maxLevel: 6, deckOnly: true, effect: (l) => `Cooler +${3 * l} slots · rent +${(0.3 * l).toFixed(1)}/s` },
   bed: { name: 'Garden Bed', blurb: 'Soil box for growing vegetables.', size: 1, cost: { coins: 15, wood: 3 }, maxLevel: 1, effect: () => 'Plant seeds, water, harvest' },
@@ -173,12 +182,13 @@ export const STRUCTS: Record<StructType, StructDef> = {
   boathouse: { name: 'Boathouse', blurb: 'Berths for boats. They bring back materials. Happiest on a dock.', size: 2, cost: { coins: 250, wood: 16, rope: 6, metal: 4 }, maxLevel: 6, requires: 'smelter', effect: (l) => `+${l} berth · boat haul +${6 * l}%` },
   lighthouse: { name: 'Radio Tower', blurb: 'Guides your boats to richer salvage grounds.', size: 2, cost: { coins: 500, wood: 10, scrap: 10, metal: 8 }, maxLevel: 8, requires: 'smelter', effect: (l) => `Boat haul +${12 * l}% (cap +120%)` },
   aquarium: { name: 'Aquarium', blurb: 'Show off the species in your journal. Fish come to look.', size: 2, cost: { coins: 2800, wood: 20, metal: 14, rope: 8 }, maxLevel: 5, requires: 'market', effect: (l) => `Luck +0.06 per species found, up to +${(0.3 * l).toFixed(1)}` },
+  nursery: { name: 'Coral Nursery', blurb: 'Grows a reef under the base. Rare fish move in close to feed.', size: 2, cost: { coins: 900, wood: 18, rope: 8, metal: 4, fiber: 12 }, maxLevel: 5, requires: 'bait', effect: (l) => `Rare+ fish ×${(1 + nurseryRare(l)).toFixed(1)} near the base · offshore fish swim ${nurseryReach(l).toFixed(1)} m closer` },
   shrine: { name: 'Dragon Shrine', blurb: 'Old rites for older things. Dragons begin to surface.', size: 2, cost: { coins: 45000, wood: 40, metal: 40, rope: 20, pearl: 12 }, maxLevel: 3, requires: 'aquarium', effect: (l) => `Dragons appear · mythic luck +${(0.5 * l).toFixed(1)}` },
 };
 
 export const STRUCT_ORDER: StructType[] = [
   'bed', 'collector', 'net', 'lantern', 'workbench', 'smelter', 'sprinkler',
-  'house', 'garden', 'market', 'bait', 'tackle', 'boathouse', 'smoke', 'lighthouse', 'aquarium', 'shrine',
+  'house', 'garden', 'market', 'bait', 'nursery', 'tackle', 'boathouse', 'smoke', 'lighthouse', 'aquarium', 'shrine',
 ];
 
 // ---------- crafting (at the Workbench)
@@ -349,5 +359,13 @@ export const FINDS: FindDef[] = [
   { id: 'clam', name: 'Giant clam', info: 'A pearl the size of a marble', weight: 1.2, loot: { pearl: 1 }, minOff: 420 },
 ];
 export const FIND_BY_ID: Record<string, FindDef> = Object.fromEntries(FINDS.map((f) => [f.id, f]));
+/** Island trees you can fell for wood. Palms also give a little fiber from the fronds. */
+export type TreeKind = 'palm' | 'broadleaf';
+export const TREE_LOOT: Record<TreeKind, { name: string; loot: Partial<Record<Mat, number>>; chops: number }> = {
+  palm: { name: 'Palm', loot: { wood: 3, fiber: 2 }, chops: 3 },
+  broadleaf: { name: 'Tree', loot: { wood: 6 }, chops: 4 },
+};
+/** Felled trees grow back this long after the first one on an island comes down. */
+export const TREE_REGROW_MS = 30 * 60 * 1000;
 /** Island loot comes back this long after you clear a spot. */
 export const FIND_RESPAWN_MS = 25 * 60 * 1000;

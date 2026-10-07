@@ -8,8 +8,8 @@
 
 import {
   CROP_BY_ID, Cost, DEBRIS, FIND_BY_ID, FIND_RESPAWN_MS, GEAR, GearKind, HOOKS, LURES, MATS, MAT_NAME, MAX_BOATS, Mat, PALETTES, REELS, RODS, ROPE_RECIPE,
-  SMELT_COST, SMELT_SECONDS, SPECIES, STRUCTS, StructType, boatCost, boatLootPool, boatTripSeconds, boatUpgradeCost, boatYield,
-  scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost, wetSeconds,
+  NURSERY_RANGE, SMELT_COST, SMELT_SECONDS, SPECIES, STRUCTS, StructType, TREE_LOOT, TREE_REGROW_MS, TreeKind, boatCost, boatLootPool, boatTripSeconds, boatUpgradeCost, boatYield,
+  nurseryRare, nurseryReach, scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost, wetSeconds,
 } from '../data/content';
 import { HATS, HAT_BY_ID } from '../data/hats';
 import { PerkKind, RESIDENTS, RESIDENT_BY_ID, ResidentDef, WANDERER } from '../data/residents';
@@ -28,8 +28,9 @@ export type StoreEvent =
   | { kind: 'haul'; id: string; text: string };
 export interface CropState { id: string; growth: number; wet: number } // growth 0..1, wet = seconds of moisture left
 export interface BoatState { id: string; level: number; pal: number; t?: number } // t = seconds into the current trip
-/** looted: island key -> [bitmask of emptied item spots, when the first was taken (ms)]. */
-export interface SeaState { seed: number; charted: string[]; looted: Record<string, [number, number]> }
+/** looted: island key -> [bitmask of emptied item spots, when the first was taken (ms)].
+ *  chopped: island key -> [indices of felled trees, when the first came down (ms)]. */
+export interface SeaState { seed: number; charted: string[]; looted: Record<string, [number, number]>; chopped?: Record<string, [number[], number]> }
 /** Your own ship: hull tier (1-based), module levels, the look, and the finery you own. */
 export interface ShipState {
   hull: number; engine: number; sonar: number; hold: number;
@@ -184,6 +185,14 @@ export class Store {
   get aquariumLuck() { return Math.min(0.3 * this.levels('aquarium'), 0.06 * this.discovered); }
   get luck() {
     return this.lureTier.luck + Math.min(4, 0.35 * this.levels('bait')) + this.aquariumLuck + dockLuck(this.extraDock);
+  }
+  /** How much likelier rare, epic and legendary fish are at a spot `off` metres from home (Coral Nursery). */
+  nurseryRare(off: number, sea: boolean) {
+    return sea || off > NURSERY_RANGE ? 0 : nurseryRare(this.levels('nursery'));
+  }
+  /** Metres the Coral Nursery shaves off every species' offshore gate near the base. */
+  nurseryReach(off: number, sea: boolean) {
+    return sea || off > NURSERY_RANGE ? 0 : nurseryReach(this.levels('nursery'));
   }
   /** Extra pull the Dragon Shrine gives mythic spawns, on top of normal luck. */
   get mythicLuck() { return 0.5 * this.levels('shrine') + this.perk('mythic'); }
@@ -932,6 +941,34 @@ export class Store {
     this.data.foundLog[f.id] = (this.data.foundLog[f.id] ?? 0) + 1;
     this.emit();
     return { text: parts.join(' '), pearl, treasure: !!f.value };
+  }
+
+  /** Has this island tree been felled (and not yet grown back)? */
+  isChopped(island: string, idx: number, now = Date.now()) {
+    const e = this.data.sea.chopped?.[island];
+    if (!e) return false;
+    if (now - e[1] > TREE_REGROW_MS) {
+      delete this.data.sea.chopped![island];
+      return false;
+    }
+    return e[0].includes(idx);
+  }
+  /** Fell an island tree for its wood. */
+  chopTree(island: string, idx: number, kind: TreeKind): { text: string } | null {
+    if (this.isChopped(island, idx)) return null;
+    const chopped = (this.data.sea.chopped ??= {});
+    const e = (chopped[island] ??= [[], Date.now()]);
+    e[0].push(idx);
+    const parts: string[] = [];
+    for (const m of MATS) {
+      const n = TREE_LOOT[kind].loot[m] ?? 0;
+      if (n) {
+        this.data.mats[m] += n;
+        parts.push(`+${n} ${m}`);
+      }
+    }
+    this.emit();
+    return { text: parts.join(' ') };
   }
 
   /** Put on an owned hat, or take it off with null. */

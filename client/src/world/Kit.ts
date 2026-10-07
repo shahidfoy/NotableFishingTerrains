@@ -161,6 +161,21 @@ export class Kit {
     return this.add(g, color, t);
   }
 
+  /** A bookmark into the parts added so far, for `boundsSince`. */
+  mark() {
+    return this.solid.length;
+  }
+  /** The box around every solid part added since `mark` (already in kit space). */
+  boundsSince(mark: number, out = new THREE.Box3()) {
+    out.makeEmpty();
+    for (let i = mark; i < this.solid.length; i++) {
+      const g = this.solid[i];
+      g.computeBoundingBox();
+      out.union(g.boundingBox!);
+    }
+    return out;
+  }
+
   get empty() {
     return this.solid.length === 0 && this.glow.length === 0;
   }

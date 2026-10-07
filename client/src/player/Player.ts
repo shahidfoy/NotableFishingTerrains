@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import type { VRM, VRMHumanBoneName } from '@pixiv/three-vrm';
 import { DECK_Y } from '../data/grid';
-import { clamp, damp } from '../util/math';
+import { clamp, damp, lerp } from '../util/math';
 import { Kit } from '../world/Kit';
 import type { Look } from '../data/residents';
 import { Limb, buildAvatar, buildHat } from './Avatar';
@@ -93,6 +93,11 @@ export class Player {
   private rodPivot = new THREE.Group();
   private rodTipPivot = new THREE.Group();
   private tip = new THREE.Object3D();
+  /** The axe, held in both hands while chopping (see `swing`). */
+  private axePivot = new THREE.Group();
+  /** Out while chopping a tree; `swing()` plays one stroke. */
+  axeOut = false;
+  private swingT = -1;
   rodPitch = -0.55;
   rodYaw = 0;
   bend = 0;
@@ -132,6 +137,17 @@ export class Player {
     this.rodPivot.add(this.rodTipPivot);
     this.rodPivot.visible = false;
     this.body.add(this.rodPivot);
+
+    // axe (hidden unless chopping): the handle runs up local +y from the hands
+    const ak = new Kit();
+    ak.cyl(0.03, 0.035, 0.85, '#8a6a48', { y: 0.3 }, 8);
+    ak.box(0.05, 0.16, 0.1, '#5a6467', { y: 0.66, z: 0.04 });
+    ak.box(0.03, 0.22, 0.16, '#c9ccd1', { y: 0.66, z: 0.15 }); // the bit
+    ak.cyl(0.04, 0.04, 0.06, '#3a3024', { y: -0.1 }, 8);
+    this.axePivot.add(ak.build());
+    this.axePivot.position.set(0.04, 1.08, 0.3);
+    this.axePivot.visible = false;
+    this.body.add(this.axePivot);
 
     this.group.add(this.body);
     this.group.traverse((o) => ((o as THREE.Mesh).isMesh ? ((o.castShadow = true), (o.receiveShadow = true)) : 0));
@@ -326,6 +342,12 @@ export class Player {
     this.onArrive = null;
   }
 
+  /** One chop: wind up over the shoulder, then bring the axe down. */
+  swing() {
+    this.axeOut = true;
+    this.swingT = 0;
+  }
+
   private arrive() {
     const cb = this.onArrive;
     this.onArrive = null;
@@ -385,8 +407,25 @@ export class Player {
       l.joint.rotation.x = Math.max(0, Math.cos(ph)) * amp * 1.3;
     });
     this.rodPivot.visible = this.fishing;
+    this.axePivot.visible = this.axeOut && !this.fishing;
+    if (this.axeOut) {
+      // ready → wind up behind the head → strike forward and down → recover
+      let a = -0.35;
+      if (this.swingT >= 0) {
+        const t = (this.swingT += dt);
+        a = t < 0.28 ? lerp(-0.35, -2.0, Math.sin((t / 0.28) * Math.PI / 2))
+          : t < 0.4 ? lerp(-2.0, 1.25, ((t - 0.28) / 0.12) ** 2)
+            : t < 0.62 ? lerp(1.25, -0.35, (t - 0.4) / 0.22) : -0.35;
+        if (t >= 0.62) this.swingT = -1;
+      }
+      this.axePivot.rotation.set(a, 0, 0);
+    }
     this.rodPivot.rotation.set(this.rodPitch + Math.sin(this.t * 1.1) * 0.015, this.rodYaw, 0, 'YXZ');
-    if (this.fishing) {
+    if (this.axeOut && !this.fishing) {
+      this.axePivot.updateMatrix();
+      this.reach(this.arms[1], V3(0, 0.0, 0).applyMatrix4(this.axePivot.matrix), 1);
+      this.reach(this.arms[0], V3(0, 0.2, 0).applyMatrix4(this.axePivot.matrix), -1);
+    } else if (this.fishing) {
       // both fists on the grip: rear hand by the reel, front hand up the handle
       this.rodPivot.updateMatrix();
       const rear = V3(0, 0, -0.12).applyMatrix4(this.rodPivot.matrix);

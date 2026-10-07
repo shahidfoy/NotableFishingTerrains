@@ -46,6 +46,8 @@ export interface SeaSpot {
 }
 /** How much likelier a sighted legend is to bite when you fish right where it surfaced. */
 const HOTSPOT_BOOST = 22;
+/** The rarities a Coral Nursery draws in close to the base. */
+const NURSERY_DRAWS = new Set<Species['rarity']>(['rare', 'epic', 'legendary']);
 
 /** Is this point over one of the reef shallows (where the reef-only species live)? */
 const overReef = (x: number, z: number) => REEFS.some((r) => Math.hypot(x - r.x, z - r.z) <= r.r + 3);
@@ -386,7 +388,7 @@ export class Fishing {
     const d = this.store.data;
     return SPECIES.filter((s) => {
       if (spot.depth < s.minDepth) return false;
-      if (s.minOff !== undefined && spot.offshore < s.minOff) return false;
+      if (s.minOff !== undefined && spot.offshore + this.store.nurseryReach(spot.offshore, spot.sea) < s.minOff) return false;
       if (s.reef && !spot.reef) return false;
       if (gear && s.minRod !== undefined && d.rod < s.minRod) return false;
       if (gear && s.minLure !== undefined && d.bait < s.minLure) return false;
@@ -411,7 +413,8 @@ export class Fishing {
     const mythic = this.store.mythicLuck + (this.dragons.present ? 2 : 0);
     const opts = this.candidates(spot);
     const pool = opts.length ? opts : [SPECIES[0]];
-    const w = pool.map((s) => s.weight * (1 + luck * RARITY_LUCK[s.rarity]) * (s.rarity === 'mythic' ? 1 + mythic : 1) * (s === spot.hotspot ? HOTSPOT_BOOST : 1));
+    const reef = 1 + this.store.nurseryRare(spot.offshore, spot.sea);
+    const w = pool.map((s) => s.weight * (1 + luck * RARITY_LUCK[s.rarity]) * (s.rarity === 'mythic' ? 1 + mythic : 1) * (s === spot.hotspot ? HOTSPOT_BOOST : 1) * (NURSERY_DRAWS.has(s.rarity) ? reef : 1));
     let r = Math.random() * w.reduce((a, b) => a + b, 0);
     let species = pool[0];
     for (let i = 0; i < pool.length; i++) if ((r -= w[i]) <= 0) { species = pool[i]; break; }
@@ -433,7 +436,8 @@ export class Fishing {
     const luck = this.store.luck;
     const pool = this.candidates(spot, false).filter((s) => s.kind !== 'dragon' && !SIGHTING_IDS.has(s.id) && SEEN[s.rarity] > 0);
     if (!pool.length) return null;
-    const w = pool.map((s) => s.weight * (1 + luck * RARITY_LUCK[s.rarity]) * SEEN[s.rarity]);
+    const reef = 1 + this.store.nurseryRare(spot.offshore, sea);
+    const w = pool.map((s) => s.weight * (1 + luck * RARITY_LUCK[s.rarity]) * SEEN[s.rarity] * (NURSERY_DRAWS.has(s.rarity) ? reef : 1));
     let r = Math.random() * w.reduce((p, q) => p + q, 0);
     let species = pool[0];
     for (let i = 0; i < pool.length; i++) if ((r -= w[i]) <= 0) { species = pool[i]; break; }

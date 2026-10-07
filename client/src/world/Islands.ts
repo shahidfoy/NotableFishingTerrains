@@ -4,7 +4,7 @@
 // the tide brings something new (FIND_RESPAWN_MS).
 
 import * as THREE from 'three';
-import { FINDS, FindDef } from '../data/content';
+import { FINDS, FindDef, TreeKind } from '../data/content';
 import { hull } from '../city/boatModels';
 import { C, barrel, bush, crate } from '../city/props';
 import { Store } from '../state/Store';
@@ -16,7 +16,11 @@ import { Kit, disposeGroup } from './Kit';
 import { loadPack } from './Models';
 
 export interface IslandItem { isl: IslandDef; idx: number; find: FindDef; pos: THREE.Vector3; obj: THREE.Group; phase: number }
-interface Loaded { isl: IslandDef; group: THREE.Group; ground: THREE.Mesh; scenery: THREE.Group; shadows: boolean; surf: Surface; items: IslandItem[] }
+/** A tree you can fell. `x, y, z` is the trunk base in island space, `pos` in the world, `box` its world bounds. */
+export interface IslandTree { isl: IslandDef; idx: number; kind: TreeKind; x: number; y: number; z: number; scale: number; draw: (k: Kit) => void; box: THREE.Box3; pos: THREE.Vector3 }
+interface Loaded { isl: IslandDef; group: THREE.Group; ground: THREE.Mesh; scenery: THREE.Group; trees: IslandTree[]; treeMesh: THREE.Group | null; shadows: boolean; surf: Surface; items: IslandItem[] }
+/** A felled tree on its way down. */
+interface Falling { obj: THREE.Group; t: number; axis: THREE.Vector3 }
 
 const LOAD_R = 230;
 const DROP_R = 280;
@@ -135,6 +139,10 @@ function landSpot(isl: IslandDef, surf: Surface, rng: Rng, f0: number, f1: numbe
 function scenery(isl: IslandDef, surf: Surface) {
   const rng = mulberry32(isl.seed + 11);
   const k = new Kit();
+  // trees are only recorded here: they get their own mesh (treeMesh) so one can come down
+  const trees: IslandTree[] = [];
+  const tree = (kind: TreeKind, x: number, y: number, z: number, scale: number, draw: (k: Kit) => void) =>
+    trees.push({ isl, idx: trees.length, kind, x, y, z, scale, draw, box: new THREE.Box3(), pos: new THREE.Vector3(isl.x + x, y, isl.z + z) });
   const at = (f0: number, f1: number, r: number, fn: (x: number, y: number, z: number, th: number) => unknown) => {
     const p = landSpot(isl, surf, rng, f0, f1, r);
     if (p) fn(p.x, p.h, p.z, p.th);
@@ -144,9 +152,20 @@ function scenery(isl: IslandDef, surf: Surface) {
   const n = (base: number, cap: number) => Math.min(cap, Math.round(base * A * (0.8 + rng() * 0.4)));
   const kind = isl.kind;
   const palms = n(kind === 'palm' ? 4.5 : kind === 'rock' ? 0.8 : 2.5, 24);
-  for (let i = 0; i < palms; i++) at(0.12, 0.85, 0.4, (x, y, z) => y < 6 && islandPalm(k, x, y, z, rng, 0.85 + rng() * 0.45));
-  const trees = n(kind === 'rock' ? 0.8 : kind === 'wreck' ? 0.5 : 1.6, 16);
-  for (let i = 0; i < trees; i++) at(0, 0.7, 1.2, (x, y, z) => broadleafTree(k, x, y, z, rng, 0.9 + rng() * 0.6));
+  for (let i = 0; i < palms; i++) {
+    at(0.12, 0.85, 0.4, (x, y, z) => {
+      if (y >= 6) return;
+      const scale = 0.85 + rng() * 0.45, seed = rng();
+      tree('palm', x, y, z, scale, (kk) => islandPalm(kk, x, y, z, () => seed, scale));
+    });
+  }
+  const broad = n(kind === 'rock' ? 0.8 : kind === 'wreck' ? 0.5 : 1.6, 16);
+  for (let i = 0; i < broad; i++) {
+    at(0, 0.7, 1.2, (x, y, z) => {
+      const scale = 0.9 + rng() * 0.6, seed = Math.floor(rng() * 2 ** 31);
+      tree('broadleaf', x, y, z, scale, (kk) => broadleafTree(kk, x, y, z, mulberry32(seed), scale));
+    });
+  }
   for (let i = 0; i < n(kind === 'palm' ? 5 : 3, 26); i++) at(0.1, 0.85, 0.5, (x, y, z) => fern(k, x, y, z, rng, 0.8 + rng() * 0.5));
   for (let i = 0; i < n(2.5, 18); i++) at(0.1, 0.8, 0.5, (x, y, z) => bush(k, x, y - 0.12, z, rng, 0.8 + rng() * 0.4, rng() < 0.4));
   for (let i = 0; i < n(kind === 'rock' ? 9 : 3, 40); i++) {
@@ -200,6 +219,33 @@ function scenery(isl: IslandDef, surf: Surface) {
       k.box(1.4, 0.7, 1.0, C.stoneDark, { x, y: y0 + 0.15, z, ry: rng() });
       k.box(0.6, 0.9, 0.5, C.stone, { x: x + 0.2, y: y0 + 0.9, z, ry: rng() });
     });
+  }
+  const g = k.build();
+  g.traverse((o) => ((o as THREE.Mesh).isMesh ? (o.castShadow = true) : 0));
+  return { group: g, trees };
+}
+
+/** A sawn stump where a tree stood, its pale cut face up. */
+function stump(k: Kit, t: IslandTree) {
+  const r = (t.kind === 'palm' ? 0.2 : 0.24) * t.scale;
+  k.cyl(r * 0.9, r * 1.25, 0.45, t.kind === 'palm' ? '#8a6a48' : '#7a5c3e', { x: t.x, y: t.y - 0.05, z: t.z }, 10);
+  k.cyl(r * 0.88, r * 0.88, 0.04, '#e3c99a', { x: t.x, y: t.y + 0.19, z: t.z }, 10);
+  k.cyl(r * 0.4, r * 0.4, 0.045, '#c9a877', { x: t.x, y: t.y + 0.19, z: t.z }, 8);
+}
+
+/** An island's standing trees in one mesh (stumps for the felled ones), noting each tree's bounds. */
+function treeMesh(isl: IslandDef, trees: IslandTree[], felled: (idx: number) => boolean) {
+  const k = new Kit();
+  const off = new THREE.Vector3(isl.x, 0, isl.z);
+  for (const t of trees) {
+    if (felled(t.idx)) {
+      stump(k, t);
+      t.box.makeEmpty();
+      continue;
+    }
+    const m = k.mark();
+    t.draw(k);
+    k.boundsSince(m, t.box).translate(off);
   }
   const g = k.build();
   g.traverse((o) => ((o as THREE.Mesh).isMesh ? (o.castShadow = true) : 0));
@@ -290,6 +336,7 @@ function rollFinds(isl: IslandDef, surf: Surface) {
 export class Islands {
   group = new THREE.Group();
   private loaded = new Map<string, Loaded>();
+  private falling: Falling[] = [];
   private t = 0;
   private respawnT = 0;
   /** Islands nearest the camera, for the water shader. */
@@ -302,9 +349,12 @@ export class Islands {
       for (const l of this.loaded.values()) {
         l.group.remove(l.scenery);
         disposeGroup(l.scenery);
-        l.scenery = scenery(l.isl, l.surf);
+        const sc = scenery(l.isl, l.surf);
+        l.scenery = sc.group;
+        l.trees = sc.trees;
         l.scenery.traverse((o) => ((o as THREE.Mesh).isMesh ? (o.castShadow = l.shadows) : 0));
         l.group.add(l.scenery);
+        this.rebuildTrees(l);
       }
     });
   }
@@ -314,14 +364,71 @@ export class Islands {
     for (const l of this.loaded.values()) out.push(...l.items);
     return out;
   }
-  /** Ground meshes and finds that a tap can hit. */
+  /** Ground meshes, trees and finds that a tap can hit. */
   get pickables() {
     const out: THREE.Object3D[] = [];
     for (const l of this.loaded.values()) {
       out.push(l.ground);
+      if (l.treeMesh) out.push(l.treeMesh);
       for (const it of l.items) out.push(it.obj);
     }
     return out;
+  }
+
+  /** The standing tree a tap landed on: one whose crown holds the hit point, or whose trunk is right by it. */
+  treeAt(p: THREE.Vector3): IslandTree | undefined {
+    let best: IslandTree | undefined, bd = Infinity;
+    const box = new THREE.Box3();
+    for (const l of this.loaded.values()) {
+      for (const t of l.trees) {
+        if (t.box.isEmpty()) continue;
+        const d = Math.hypot(p.x - t.pos.x, p.z - t.pos.z);
+        const inCrown = p.y > t.pos.y + 0.6 && box.copy(t.box).expandByScalar(0.2).containsPoint(p);
+        if ((inCrown || d < 1.0) && d < bd) (bd = d), (best = t);
+      }
+    }
+    return best;
+  }
+
+  private rebuildTrees(l: Loaded) {
+    if (l.treeMesh) {
+      l.group.remove(l.treeMesh);
+      disposeGroup(l.treeMesh);
+    }
+    const mesh = treeMesh(l.isl, l.trees, (idx) => this.store.isChopped(l.isl.key, idx));
+    mesh.traverse((o) => ((o as THREE.Mesh).isMesh ? (o.castShadow = l.shadows) : 0));
+    l.group.add(mesh);
+    l.treeMesh = mesh;
+  }
+
+  /** Bring a tree down (the Store has already credited the wood): a stump stays, the rest topples away from `from`. */
+  fell(t: IslandTree, from: THREE.Vector3) {
+    const l = this.loaded.get(t.isl.key);
+    if (!l) return;
+    this.rebuildTrees(l);
+    const k = new Kit();
+    k.with({ x: -t.x, y: -t.y, z: -t.z }, () => t.draw(k));
+    const obj = k.build();
+    obj.traverse((o) => ((o as THREE.Mesh).isMesh ? (o.castShadow = true) : 0));
+    obj.position.set(t.x, t.y, t.z);
+    l.group.add(obj);
+    const away = new THREE.Vector3(t.pos.x - from.x, 0, t.pos.z - from.z);
+    if (away.lengthSq() < 1e-4) away.set(1, 0, 0);
+    away.normalize();
+    // tip about the horizontal axis square to `away`, so the crown swings away from the player
+    this.falling.push({ obj, t: 0, axis: new THREE.Vector3(away.z, 0, -away.x) });
+  }
+
+  /** Wood chips flying off the trunk toward whoever is swinging the axe. */
+  chips(t: IslandTree, toward: THREE.Vector3) {
+    const dx = toward.x - t.pos.x, dz = toward.z - t.pos.z, d = Math.hypot(dx, dz) || 1;
+    for (let i = 0; i < 9; i++) {
+      this.particles.emit({
+        x: t.pos.x + (dx / d) * 0.25, y: t.pos.y + 0.8, z: t.pos.z + (dz / d) * 0.25,
+        vx: (dx / d) * (1 + Math.random() * 2) + (Math.random() - 0.5) * 2, vy: 1.5 + Math.random() * 2.5, vz: (dz / d) * (1 + Math.random() * 2) + (Math.random() - 0.5) * 2,
+        grav: 9, life: 0.7, size: 0.1, color: i % 3 ? '#e3c99a' : '#8a6a48',
+      });
+    }
   }
 
   /** Ground height as rendered at a world point (for feet on the sand), or null off any island. */
@@ -338,7 +445,10 @@ export class Islands {
     return undefined;
   }
   islandFromObject(o: THREE.Object3D | null): IslandDef | undefined {
-    for (const l of this.loaded.values()) if (o === l.ground || this.itemFromObject(o)?.isl === l.isl) return l.isl;
+    for (const l of this.loaded.values()) {
+      if (o === l.ground || this.itemFromObject(o)?.isl === l.isl) return l.isl;
+      for (let c = o; c; c = c.parent) if (c === l.treeMesh) return l.isl;
+    }
     return undefined;
   }
 
@@ -346,9 +456,10 @@ export class Islands {
     const group = new THREE.Group();
     group.position.set(isl.x, 0, isl.z);
     const { mesh: ground, surf } = groundMesh(isl);
-    const props = scenery(isl, surf);
+    const { group: props, trees } = scenery(isl, surf);
     group.add(ground, props);
-    const l: Loaded = { isl, group, ground, scenery: props, shadows: true, surf, items: [] };
+    const l: Loaded = { isl, group, ground, scenery: props, trees, treeMesh: null, shadows: true, surf, items: [] };
+    this.rebuildTrees(l);
     this.spawnItems(l);
     this.group.add(group);
     this.loaded.set(isl.key, l);
@@ -402,8 +513,25 @@ export class Islands {
       if (want !== l.shadows) {
         l.shadows = want;
         l.scenery.traverse((o) => ((o as THREE.Mesh).isMesh ? (o.castShadow = want) : 0));
+        l.treeMesh?.traverse((o) => ((o as THREE.Mesh).isMesh ? (o.castShadow = want) : 0));
       }
     }
+
+    // felled trees: lean slowly, then crash over, then sink into the ground
+    for (const f of this.falling) {
+      f.t += dt;
+      f.obj.quaternion.setFromAxisAngle(f.axis, Math.min(Math.PI / 2 - 0.08, 0.06 + f.t * f.t * 2.2));
+      if (f.t > 1.3) {
+        f.obj.scale.setScalar(Math.max(0.01, 1 - (f.t - 1.3) / 0.7));
+        f.obj.position.y -= dt * 0.8;
+      }
+    }
+    for (const f of this.falling) {
+      if (f.t <= 2.0) continue;
+      f.obj.parent?.remove(f.obj);
+      disposeGroup(f.obj);
+    }
+    this.falling = this.falling.filter((f) => f.t <= 2.0);
 
     // the tide brings new finds to beaches you emptied a while ago
     this.respawnT += dt;
@@ -412,6 +540,8 @@ export class Islands {
       for (const l of this.loaded.values()) {
         const want = rollFinds(l.isl, l.surf).filter((_, idx) => !this.store.isLooted(l.isl.key, idx)).length;
         if (want > l.items.length) this.spawnItems(l);
+        // and felled trees grow back
+        if (l.trees.some((t) => t.box.isEmpty() && !this.store.isChopped(l.isl.key, t.idx))) this.rebuildTrees(l);
       }
     }
 
