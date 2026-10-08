@@ -121,6 +121,7 @@ export class Hud {
       <div class="sidebtns">
         <button class="roundbtn" data-act="camRotate" aria-label="Rotate camera 90°"><i class="ic">${icon.rotate}</i></button>
         <button class="roundbtn" data-act="open" data-arg="help" aria-label="How to play"><b>?</b></button>
+        <button class="roundbtn savebtn" data-act="saveNow" aria-label="Save game"><i class="ic">${icon.save}</i></button>
       </div>
       <div class="floaters"></div>
       <div class="pins"></div>
@@ -447,6 +448,11 @@ export class Hud {
       c.classList.add('out');
       setTimeout(() => c.classList.add('hidden'), 320);
     }, 300);
+  }
+
+  /** Spin the save button's check badge while a manual save is in flight. */
+  saving(on: boolean) {
+    this.q('.savebtn').classList.toggle('busy', on);
   }
 
   toast(msg: string, tone: 'good' | 'bad' | 'info' = 'info') {
