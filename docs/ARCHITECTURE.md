@@ -37,7 +37,7 @@ client/src
 │                flora (palms, broadleaf trees, ferns, stones), Voyage (your ship: steering,
 │                avoidance, autopilot, mooring), SeaLife (legend sightings)
 │                city/shipModels.ts builds the ship; data/ships.ts holds hulls, modules, styles
-├── state/       Store (all game commands), SaveService (localStorage + Telegram CloudStorage)
+├── state/       Store (all game commands), SaveService (localStorage + Telegram CloudStorage, queued writes, HUD Save button)
 ├── data/        content.ts (species, structures, crops, debris, gear ladders, costs),
 │                grid.ts (tile grid rules, tile + dock costs), dragons.ts (dragon designs,
 │                shared by the 3D serpent and the journal art)

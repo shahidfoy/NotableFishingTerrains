@@ -13,7 +13,7 @@ import { DragonSea } from '../fishing/Serpent';
 import { Fishing } from '../fishing/Fishing';
 import { Player } from '../player/Player';
 import { loadCustomAvatar } from '../player/Vrm';
-import { createSaveService } from '../state/SaveService';
+import { createSaveService, saveOk } from '../state/SaveService';
 import { Store, Structure, defaultSave } from '../state/Store';
 import { haptic } from '../telegram';
 import { Hud, Mode, Pin, SheetKind } from '../ui/Hud';
@@ -74,6 +74,7 @@ export class Game {
   private save = createSaveService();
   private saveTimer = 0;
   private dirty = false;
+  private failedSaves = 0;
   private clock = new THREE.Clock();
   private elapsed = 0;
   private hauled: Drift | null = null;
@@ -148,6 +149,9 @@ export class Game {
     window.addEventListener('resize', () => this.onResize());
     document.addEventListener('visibilitychange', () => document.hidden && this.persist());
     window.addEventListener('pagehide', () => this.persist());
+    // mobile webviews can be killed without a pagehide: also save when the page freezes or loses focus
+    document.addEventListener('freeze', () => this.persist());
+    window.addEventListener('blur', () => this.dirty && this.persist());
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();
       if (k === 'r' && !e.repeat) this.rig.rotate90();
@@ -531,6 +535,9 @@ export class Game {
       case 'camRotate':
         this.rig.rotate90();
         return;
+      case 'saveNow':
+        this.persist(true);
+        return;
       case 'anchor': return this.toggleAnchor();
       case 'autopilot': return this.toggleAutopilot();
       case 'ashore': return this.goAshore();
@@ -634,14 +641,27 @@ export class Game {
     this.particles.setViewport(h * this.renderer.getPixelRatio(), this.rig.fov);
   }
 
-  private persist() {
+  private persist(manual = false) {
     this.store.data.seen = Date.now();
     // out at sea, the save keeps you on the base: a reload always starts you at home
     const at = this.mode === 'sail' ? this.homeSpot : this.player.position;
     this.store.data.player = { x: at.x, z: at.z };
-    this.save.save(this.store.data);
     this.dirty = false;
     this.saveTimer = 0;
+    if (manual) this.hud.saving(true);
+    this.save.save(this.store.data).then((r) => {
+      if (manual) this.hud.saving(false);
+      if (saveOk(r)) {
+        this.failedSaves = 0;
+        const partial = r.local === false || r.cloud === false;
+        if (manual) this.hud.toast(partial ? 'Saved (one copy failed, will retry)' : 'Game saved', partial ? 'info' : 'good');
+        return; // a copy that failed is rewritten by the next periodic save
+      }
+      // nothing took: keep the changes marked unsaved so the next tick retries, and tell the player
+      this.dirty = true;
+      this.failedSaves++;
+      if (manual || this.failedSaves === 3) this.hud.toast('Could not save! Check storage space or connection.', 'bad');
+    });
   }
 
   // ------------------------------------------------------------------ the open sea
@@ -1200,7 +1220,7 @@ export class Game {
 
     this.store.tick(dt);
     this.saveTimer += dt;
-    if ((this.dirty && this.saveTimer > 3) || this.saveTimer > 20) this.persist();
+    if ((this.dirty && this.saveTimer > 1.5) || this.saveTimer > 20) this.persist();
 
     if (this.mode === 'sail') this.updateSea(dt);
     else {
