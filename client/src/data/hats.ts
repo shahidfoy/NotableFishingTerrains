@@ -1,4 +1,5 @@
-// Hat catalogue. Hats are either bought with coins or unlocked for free by catching a species.
+// Hat catalogue. Hats are bought with coins, unlocked for free by catching a species, or (one)
+// bought with GRAM in the web version's shop.
 // Ids are saved, so keep them stable. The 3D models live in player/Hats.ts.
 
 import type { Cost } from './content';
@@ -15,6 +16,8 @@ export interface HatDef {
   unlock?: string[];
   /** Shown in the list while locked, e.g. "Catch a Rock Crab". */
   hint?: string;
+  /** Sold in the GRAM shop under this externalProductId (data/gram.ts), never for coins. */
+  gram?: string;
 }
 
 export const HATS: HatDef[] = [
@@ -40,6 +43,8 @@ export const HATS: HatDef[] = [
   { id: 'swordfish', name: 'Swordfish Cap', info: 'A very long, very pointy bill', color: '#4a6f8f', unlock: ['swordfish', 'marlin'], hint: 'Catch a Swordfish' },
   { id: 'koi', name: 'Koi Crown', info: 'Two golden koi, forever circling', color: '#f2b43c', unlock: ['koi'], hint: 'Catch a Golden Koi' },
   { id: 'dragon', name: 'Dragon Helm', info: 'Horned, scaled, unreasonable', color: '#c0442f', unlock: ['reefdragon', 'stormdragon', 'abyssdragon', 'tidedragon'], hint: 'Catch a sea dragon' },
+  // ---- GRAM shop (web version)
+  { id: 'kitsune', name: 'Kitsune Kasa', info: 'Red-lacquered straw hat with a fox charm', color: '#c8323a', gram: 'kitsune_kasa', hint: 'Sold in the GRAM shop' },
 ];
 
 export const HAT_BY_ID: Record<string, HatDef> = Object.fromEntries(HATS.map((h) => [h.id, h]));

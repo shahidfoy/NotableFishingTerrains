@@ -44,8 +44,13 @@ client/src
 ├── ui/          Hud (resources, sheets: shop/tackle/bag/journal/build/structure/seeds/
 │                smelter/smokehouse/dock), fishArt (a hand-built SVG illustration per species),
 │                styles, icons
+├── shop/        GramShop: the GRAM shop client (web only, lazy-loads @tamamo/sdk + TON Connect);
+│                data/gram.ts says what each item gives, Store.deliverGram applies it once per payment
 └── telegram.ts  SDK wrapper: expand, disableVerticalSwipes, haptics, BackButton, CloudStorage
 ```
+
+`server/` (optional) is the GRAM shop backend: it creates Tamamo payments for a player, verifies
+Tamamo's signed webhooks and lists what each player has paid for. See `docs/GRAM_SHOP.md`.
 
 **Core loops**
 
@@ -287,7 +292,7 @@ and seeded by plot id. That makes the following cheap:
 | **2. Backend** | Spring Boot and Postgres, initData auth, server-authoritative commands, cast sessions, Flyway, Docker Compose, deployment (for example Fly.io, Railway, or a VPS behind Caddy for HTTPS), bot plus menu button | Two devices share a save and cheating attempts are rejected |
 | **3. Art & feel** | glTF asset pipeline, final character model (see §9), audio (waves, reel, splashes, music), day/night cycle and weather, more species and zones, boat trips or events, tutorial polish, quality tiers | Matches the reference mood and holds 60 fps on mid-range Android |
 | **4. Social** | Visit bases, likes, weekly biggest-fish leaderboards, share cards, referral rewards | A shared link opens the friend's base |
-| **5. Store** | Telegram Stars for cosmetics only (building skins, boat liveries, hats, decorations), no pay-to-win | Purchases verified by the webhook, idempotent grants |
+| **5. Store** | Telegram Stars for cosmetics only (building skins, boat liveries, hats, decorations), no pay-to-win. **Started on the web:** a GRAM shop via Tamamo Payments (`server/`, `docs/GRAM_SHOP.md`), hidden inside Telegram | Purchases verified by the webhook, idempotent grants |
 
 ## 6. Performance budget (Telegram WebView)
 - Draw calls under 80, triangles under 300k, textures under 32 MB. Every building and

@@ -8,10 +8,13 @@ import {
   STRUCT_ORDER, Species, boatCost, boatTripSeconds, boatUpgradeCost, scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost,
 } from '../data/content';
 import { MAX_DOCK_TILES, dockBoatBonus as dockBoatOf, dockLuck as dockLuckOf } from '../data/grid';
-import { HATS } from '../data/hats';
+import { GRAM_ITEMS } from '../data/gram';
+import { HATS, HatDef } from '../data/hats';
+import { ROD_SKIN_BY_ID } from '../data/rodSkins';
 import { RESIDENTS } from '../data/residents';
 import { ENGINES, HOLDS, HULLS, SHIP_STYLES, SONARS, STYLE_SLOTS, ShipPart, holdSlots, sonarRange } from '../data/ships';
 import type { CatchInfo, FightView } from '../fishing/Fishing';
+import { GramShop, ShopStage } from '../shop/GramShop';
 import { Store } from '../state/Store';
 import { backButton } from '../telegram';
 import { speciesArt } from './fishArt';
@@ -66,6 +69,10 @@ const ICON_OF: Record<string, string> = {
   metal: icon.metal, pearl: icon.pearl, scale: icon.scale,
 };
 const GEAR_ICON: Record<GearKind, string> = { rod: icon.rod, reel: icon.reel, lure: icon.lure, hook: icon.anvil };
+/** For text that comes from outside the game (Tamamo product names and descriptions). */
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+/** GRAM-shop hats only exist where the shop does: hidden in Telegram and in builds without one. */
+const hatShown = (hat: HatDef, owned: string[]) => !hat.gram || GramShop.available || owned.includes(hat.id);
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 /** Every species has its own illustration (see fishArt.ts). */
 const art = (s: Species) => speciesArt(s);
@@ -93,13 +100,13 @@ export class Hud {
   private toastEl: HTMLElement;
   private floatLayer: HTMLElement;
   private open: SheetKind | null = null;
-  private shopTab: 'gear' | 'seeds' | 'boats' | 'dock' | 'hats' = 'gear';
+  private shopTab: 'gear' | 'seeds' | 'boats' | 'dock' | 'hats' | 'gram' = 'gear';
   private shipTab: 'ship' | 'style' | 'fleet' = 'ship';
   /** Sheet context: the tapped tile or structure. */
   ctx: { i?: number; j?: number; id?: string; dock?: boolean } = {};
   mode: Mode = 'play';
 
-  constructor(app: HTMLElement, private store: Store, private hd: HudHandlers) {
+  constructor(app: HTMLElement, private store: Store, private hd: HudHandlers, private gram: GramShop | null = null) {
     this.el = h(`<div class="hud">
       <div class="topbar">
         <div class="stack">
@@ -178,7 +185,13 @@ export class Hud {
       }
       if (act === 'tab') {
         this.shopTab = arg as typeof this.shopTab;
+        if (this.shopTab === 'gram') this.gram?.open();
         return this.renderSheet();
+      }
+      if (act === 'gramShop') {
+        this.shopTab = 'gram';
+        this.gram?.open();
+        return this.openSheet('shop');
       }
       this.hd.act(act, arg);
     });
@@ -606,7 +619,7 @@ export class Hud {
   private hatsHtml() {
     const d = this.store.data;
     const bare = `<div class="row"><span class="swatch" style="background:transparent"></span><div class="grow"><b>No hat</b><small>Let the breeze through</small></div>${d.hat ? '<button class="btn" data-act="wearHat" data-arg="">Wear</button>' : '<span class="max">Wearing</span>'}</div>`;
-    const rows = HATS.map((h) => {
+    const rows = HATS.filter((h) => hatShown(h, d.hats)).map((h) => {
       const owned = d.hats.includes(h.id);
       const worn = owned && d.hat && d.hatId === h.id;
       let btn: string;
@@ -615,13 +628,65 @@ export class Hud {
       else if (owned) btn = `<button class="btn" data-act="wearHat" data-arg="${h.id}">Wear</button>`;
       else if (h.cost) {
         btn = `<button class="btn buy" data-act="buyHat" data-arg="${h.id}" ${this.store.canAfford(h.cost) ? '' : 'disabled'}>${this.chips(h.cost)}</button>`;
+      } else if (h.gram) {
+        btn = '<button class="btn buy" data-act="gramShop">GRAM shop</button>';
       } else {
         btn = '<span class="need">Locked</span>';
         sub = h.hint ?? h.info;
       }
-      return `<div class="row"><span class="swatch" style="background:${h.color}"></span><div class="grow"><b>${owned || h.cost ? h.name : '???'}</b><small>${owned || h.cost ? sub : h.hint}</small></div>${btn}</div>`;
+      const known = owned || h.cost || h.gram;
+      return `<div class="row"><span class="swatch" style="background:${h.color}"></span><div class="grow"><b>${known ? h.name : '???'}</b><small>${known ? sub : h.hint}</small></div>${btn}</div>`;
     });
     return bare + rows.join('') + '<p class="note">Some hats can only be earned by landing the right fish.</p>';
+  }
+
+  /** Owned rod finishes, once there is more than the classic one to choose from. */
+  private rodSkinHtml() {
+    const d = this.store.data;
+    if (d.rodSkins.length < 2) return '';
+    const btns = d.rodSkins.map((id) => d.rodSkin === id
+      ? `<span class="max">${ROD_SKIN_BY_ID[id]?.name ?? id}</span>`
+      : `<button class="btn" data-act="rodSkin" data-arg="${id}">${ROD_SKIN_BY_ID[id]?.name ?? id}</button>`).join('');
+    return `<div class="row"><i class="ic big">${icon.rod}</i><div class="grow"><b>Rod finish</b><small>Looks only — your ${this.store.rodTier.name} fishes the same in any finish</small><div class="chips">${btns}</div></div></div>`;
+  }
+
+  /** The GRAM shop (web only): items paid with Tamamo, delivered by the shop server. */
+  private gramHtml(gram: GramShop) {
+    const v = gram.view;
+    const intro = `<p class="note">Support the game with <b>GRAM</b>, TON's coin. You pay from your own TON wallet and the item arrives a few seconds later.${v.mode === 'test' ? ' <b>Test mode:</b> pay with free testnet GRAM.' : ''}</p>`;
+    if (v.status === 'idle' || v.status === 'loading') return intro + '<p class="note">Opening the shop…</p>';
+    if (v.status === 'closed') return intro + `<p class="note">${esc(v.note)}</p><button class="btn wide" data-act="gramRetry">Try again</button>`;
+    const busy = v.busy;
+    // each step is lit from one stage and ticked from a later one; a connected wallet skips the first
+    const order: ShopStage[] = ['creating_payment', 'connecting_wallet', 'awaiting_wallet_confirmation', 'processing', 'confirmed', 'delivering', 'pending', 'delivered'];
+    const steps: [string, ShopStage, ShopStage][] = [
+      ['Connect wallet', 'connecting_wallet', 'awaiting_wallet_confirmation'],
+      ['Approve', 'awaiting_wallet_confirmation', 'processing'],
+      ['Verify', 'processing', 'confirmed'],
+      ['Delivered', 'delivering', 'delivered'],
+    ];
+    const at = busy ? order.indexOf(busy.stage) : -1;
+    const panel = busy ? `<div class="row gram-busy ${busy.stage === 'error' ? 'bad' : busy.stage === 'delivered' ? 'good' : ''}"><div class="grow">
+        <b>${esc(v.products.find((p) => p.externalProductId === busy.item)?.name ?? busy.item)}</b>
+        <small>${esc(busy.text)}</small>
+        ${busy.stage === 'error' ? '' : `<ol class="steps">${steps.map(([label, from, done]) => {
+          const state = at >= order.indexOf(done) ? 'done' : at >= order.indexOf(from) ? 'on' : '';
+          return `<li class="${state}">${state === 'done' ? '✓' : '•'} ${label}</li>`;
+        }).join('')}</ol>`}
+      </div>${busy.done ? '<button class="btn" data-act="gramDismiss">OK</button>' : ''}</div>` : '';
+    const rows = v.products.map((p) => {
+      const id = p.externalProductId;
+      const owned = v.owned.has(id) || this.store.ownsGram(id);
+      const right = owned ? '<span class="max">Owned</span>'
+        : `<button class="btn buy" data-act="gramBuy" data-arg="${esc(id)}" ${busy && !busy.done ? 'disabled' : ''}>${esc(p.priceGram)} GRAM</button>`;
+      // the picture uploaded to Tamamo if there is one, else the item's own kind of icon
+      const kind = GRAM_ITEMS[id];
+      const pic = p.imageUrl ? `<img class="gram-pic" src="${esc(p.imageUrl)}" alt="" />`
+        : `<i class="ic big">${kind?.hat ? icon.hat : kind?.rodSkin ? icon.rod : icon.bag}</i>`;
+      return `<div class="row">${pic}<div class="grow"><b>${esc(p.name)}</b><small>${esc(p.description ?? '')}</small></div>${right}</div>`;
+    }).join('');
+    return intro + panel + (rows || '<p class="note">Nothing on the shelves right now.</p>')
+      + '<p class="note">Payments by Tamamo. Coins, pearls and dragon scales are never for sale — those come from fishing.</p>';
   }
 
   private boathouseHtml() {
@@ -732,8 +797,9 @@ export class Hud {
   private shopHtml() {
     const d = this.store.data;
     const tab = (id: string, label: string) => `<button data-act="tab" data-arg="${id}" class="${this.shopTab === id ? 'on' : ''}">${label}</button>`;
-    const tabs = `<div class="tabs">${tab('gear', 'Gear')}${tab('seeds', 'Seeds')}${tab('boats', 'Boats')}${tab('dock', 'Dock')}${tab('hats', 'Hats')}</div>`;
+    const tabs = `<div class="tabs">${tab('gear', 'Gear')}${tab('seeds', 'Seeds')}${tab('boats', 'Boats')}${tab('dock', 'Dock')}${tab('hats', 'Hats')}${this.gram ? tab('gram', 'GRAM') : ''}</div>`;
     if (this.shopTab === 'gear') return tabs + this.gearHtml();
+    if (this.shopTab === 'gram' && this.gram) return tabs + this.gramHtml(this.gram);
     if (this.shopTab === 'seeds') {
       return tabs + CROPS.map((c) => `<div class="row"><i class="ic big">${icon.crop(c.color)}</i><div class="grow"><b>${c.name} seeds <small>(have ${d.seeds[c.id] ?? 0})</small></b><small>Grows in ${Math.round(c.grow / 60)} min · sells for ${fmt(c.price)}</small></div>
         ${this.costBtn('seed', { coins: c.seed }, '+1', c.id)}${this.costBtn('seed5', { coins: c.seed * 5 }, '+5', c.id)}</div>`).join('');
@@ -809,7 +875,8 @@ export class Hud {
     return `${rows.join('')}${sell}
       <div class="row"><div class="grow"><b>Materials</b><div class="chips">${this.chips({ ...d.mats })}<span class="chip"><i class="ic">${icon.water}</i>${d.water}/${this.store.waterCap}</span></div></div></div>
       <div class="row"><span class="swatch" style="background:linear-gradient(135deg, ${this.store.active.look.top} 55%, ${this.store.active.look.sash} 55%)"></span><div class="grow"><b>${this.store.active.name}</b><small>${this.store.active.perk?.text ?? 'The original — no perk'} · ${this.store.residents.length} living here</small></div><button class="btn" data-act="open" data-arg="crew">Crew</button></div>
-      <div class="row"><i class="ic big">${icon.hat}</i><div class="grow"><b>${HATS.find((h) => h.id === d.hatId)?.name ?? 'Hat'}</b><small>${d.hat ? 'Wearing it' : 'Hair out'} · ${d.hats.length}/${HATS.length} collected</small></div><button class="btn" data-act="open" data-arg="hats">Hats</button></div>
+      <div class="row"><i class="ic big">${icon.hat}</i><div class="grow"><b>${HATS.find((h) => h.id === d.hatId)?.name ?? 'Hat'}</b><small>${d.hat ? 'Wearing it' : 'Hair out'} · ${d.hats.length}/${HATS.filter((x) => hatShown(x, d.hats)).length} collected</small></div><button class="btn" data-act="open" data-arg="hats">Hats</button></div>
+      ${this.rodSkinHtml()}
       <div class="row"><div class="grow"><b>Seeds</b><div class="chips">${seeds || '<small>None — buy some in the Shop.</small>'}</div></div></div>`;
   }
 

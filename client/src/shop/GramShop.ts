@@ -1,0 +1,185 @@
+// The GRAM shop: sells a few items for GRAM with Tamamo Payments, on the web version of the game.
+//
+// Who is trusted for what:
+//   1. The shop server (server/) creates the payment for this player with its secret key and
+//      hands back only { id, clientSecret }. Prices come from Tamamo, never from this file.
+//   2. @tamamo/sdk walks the player through it: connect a TON wallet, approve one transfer.
+//   3. Tamamo verifies the transfer on chain and sends the server a signed webhook.
+//   4. The server records the purchase. The game asks it what this player owns and delivers that
+//      (Store.deliverGram). `purchase()` resolving only means "go and ask the server".
+//
+// Off unless VITE_GRAM_SHOP_API is set at build time, and always off inside Telegram: Telegram
+// requires digital goods sold in a Mini App to be paid in Stars. The SDK and TON Connect are
+// loaded on first use, so the game's own bundle (and every Telegram player) never downloads them.
+
+import type { Product, PurchaseStage, Tamamo, TamamoError as TamamoErrorType } from '@tamamo/sdk';
+import type { GramGrant } from '../data/gram';
+import { tg } from '../telegram';
+
+/** Where the shop server is mounted, e.g. "/api" (same origin, so its cookie just works). */
+const API = (import.meta.env.VITE_GRAM_SHOP_API as string | undefined)?.replace(/\/$/, '');
+
+/** The SDK's stages, then ours: waiting for the server to list it, it arrived, still on its way, or it failed. */
+export type ShopStage = PurchaseStage | 'delivering' | 'delivered' | 'pending' | 'error';
+
+/** Everything the HUD needs to draw the shop. The HUD only reads it. */
+export interface ShopView {
+  status: 'idle' | 'loading' | 'ready' | 'closed';
+  /** Why the shop is closed, for the player. */
+  note: string;
+  mode: 'test' | 'live' | null;
+  /** Products from Tamamo that this build knows how to deliver. */
+  products: Product[];
+  /** Item ids the server says this player has paid for. */
+  owned: Set<string>;
+  /** The purchase in progress (or just finished), one at a time. */
+  busy: { item: string; stage: ShopStage; text: string; done: boolean } | null;
+}
+
+interface ShopConfig {
+  enabled: boolean;
+  publishableKey: string;
+  projectId: string;
+  apiBaseUrl: string;
+  manifestUrl: string;
+  items: string[];
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export class GramShop {
+  /** Built with a shop server, and not running inside Telegram. */
+  static readonly available = !!API && !tg;
+
+  readonly view: ShopView = { status: 'idle', note: '', mode: null, products: [], owned: new Set(), busy: null };
+  /** The view changed: redraw. */
+  onChange: () => void = () => {};
+  /** The server listed purchases: deliver whichever this save has not had yet. */
+  onGrants: (grants: GramGrant[]) => void = () => {};
+
+  private config: ShopConfig | null = null;
+  private sdk: Promise<{ tamamo: Tamamo; TamamoError: typeof TamamoErrorType; stageLabel: (s: PurchaseStage) => string }> | null = null;
+  private syncing: Promise<GramGrant[]> | null = null;
+
+  /**
+   * Ask the server what this player has paid for and hand it to the game. Cheap and idempotent:
+   * called on launch, when the tab comes back (the player may have paid on their phone), and
+   * after every purchase. Returns the grants, or [] when the server is unreachable.
+   */
+  sync(): Promise<GramGrant[]> {
+    if (!GramShop.available) return Promise.resolve([]);
+    this.syncing ??= (async () => {
+      try {
+        const res = await fetch(`${API}/shop/inventory`, { credentials: 'same-origin' });
+        if (!res.ok) return [];
+        const { items } = (await res.json()) as { items: GramGrant[] };
+        this.view.owned = new Set(items.map((g) => g.item));
+        this.onGrants(items);
+        this.onChange();
+        return items;
+      } catch {
+        return []; // offline, or no shop server deployed: try again next time
+      } finally {
+        this.syncing = null;
+      }
+    })();
+    return this.syncing;
+  }
+
+  /** Load the catalogue the first time the shop is opened. */
+  async open() {
+    if (this.view.status === 'loading' || this.view.status === 'ready') return;
+    this.set({ status: 'loading', note: '' });
+    try {
+      const res = await fetch(`${API}/shop/config`, { credentials: 'same-origin' });
+      if (!res.ok) throw new Error(`shop config: HTTP ${res.status}`);
+      this.config = (await res.json()) as ShopConfig;
+      if (!this.config.enabled) return this.set({ status: 'closed', note: 'The GRAM shop is not open yet. Check back soon!' });
+      const { tamamo } = await this.loadSdk();
+      const products = await tamamo.getProducts();
+      const known = new Set(this.config.items);
+      this.set({ status: 'ready', mode: tamamo.mode, products: products.filter((p) => known.has(p.externalProductId)) });
+      this.sync();
+    } catch (err) {
+      console.warn('GRAM shop unavailable', err);
+      this.set({ status: 'closed', note: "Couldn't reach the shop. Check your connection and try again." });
+    }
+  }
+
+  /** Let the shop try loading again after a failure. */
+  retry() {
+    if (this.view.status === 'closed') this.view.status = 'idle';
+    return this.open();
+  }
+
+  /** Buy one item: the whole flow, reported through `view.busy`. Never throws. */
+  async buy(item: string) {
+    if (this.view.busy && !this.view.busy.done) return;
+    const { tamamo, TamamoError, stageLabel } = await this.loadSdk();
+    const stage = (s: ShopStage, text: string, done = false) => this.set({ busy: { item, stage: s, text, done } });
+    stage('creating_payment', stageLabel('creating_payment'));
+    // one id per attempt: if the request is retried, the server returns the same payment
+    // (getRandomValues, not randomUUID, which is missing on plain-http LAN dev servers)
+    const attempt = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+    try {
+      const result = await tamamo.purchase({
+        createPayment: async () => {
+          const res = await fetch(`${API}/shop/buy`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json', 'Idempotency-Key': attempt },
+            body: JSON.stringify({ productId: item }),
+          });
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok) throw new TamamoError(body.error ?? 'INTERNAL_ERROR', body.message ?? `HTTP ${res.status}`, res.status);
+          return body as { id: string; clientSecret: string };
+        },
+        onStage: (s) => stage(s, stageLabel(s)),
+      });
+      // Paid. The item itself comes from the server, which hears from Tamamo within seconds.
+      stage('delivering', 'Payment confirmed ✓ Bringing it aboard…');
+      for (let i = 0; i < 12; i++) {
+        const grants = await this.sync();
+        if (grants.some((g) => g.paymentId === result.paymentId)) return stage('delivered', 'Delivered! Enjoy ✨', true);
+        await sleep(1500);
+      }
+      stage('pending', 'Payment confirmed ✓ Your item will arrive in a moment — no need to buy again.', true);
+    } catch (err) {
+      const code = err instanceof TamamoError ? err.code : '';
+      const text = code === 'ALREADY_OWNED' ? 'You already own this one.'
+        : code === 'SHOP_NOT_CONFIGURED' ? 'The shop is closed right now. Nothing was charged.'
+        : err instanceof TamamoError ? err.playerMessage
+        : 'Something went wrong. Nothing was charged — please try again.';
+      if (!(err instanceof TamamoError)) console.error(err);
+      stage('error', text, true);
+      if (code === 'ALREADY_OWNED') this.sync();
+    }
+  }
+
+  /** Close the finished purchase panel. */
+  dismiss() {
+    if (this.view.busy?.done) this.set({ busy: null });
+  }
+
+  private loadSdk() {
+    const config = this.config!;
+    this.sdk ??= Promise.all([import('@tamamo/sdk'), import('@tonconnect/ui')]).then(([sdk, ton]) => {
+      // TON Connect draws its own wallet picker above the canvas; the SDK opens it when needed.
+      const tonConnectUI = new ton.TonConnectUI({ manifestUrl: config.manifestUrl });
+      const tamamo = new sdk.Tamamo({
+        publishableKey: config.publishableKey,
+        projectId: config.projectId || undefined,
+        apiBaseUrl: config.apiBaseUrl,
+        tonConnectUI,
+      });
+      return { tamamo, TamamoError: sdk.TamamoError, stageLabel: sdk.stageLabel };
+    });
+    this.sdk.catch(() => (this.sdk = null)); // a failed download can be retried
+    return this.sdk;
+  }
+
+  private set(patch: Partial<ShopView>) {
+    Object.assign(this.view, patch);
+    this.onChange();
+  }
+}

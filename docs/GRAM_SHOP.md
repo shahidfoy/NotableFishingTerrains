@@ -1,0 +1,102 @@
+# The GRAM shop: a reference integration of Tamamo Payments
+
+Notable Fishing Terrains sells three items for **GRAM** (TON's coin) with
+[Tamamo Payments](https://tamamogram.com/docs/payments). It is written to be copied: if your game
+is a browser game with a client-side save (three.js, Phaser, PixiJS, a canvas engine) this is the
+whole pattern, end to end, in about 600 lines across both sides.
+
+| Item | externalProductId | Price | Kind of item it demonstrates |
+|---|---|---|---|
+| Starter Kit | `starter_kit` | 1 GRAM | A bundle of consumables, applied once per payment |
+| Kitsune Kasa | `kitsune_kasa` | 3 GRAM | A cosmetic you own for good (a hat) |
+| Tidecaller Rod | `tidecaller_rod` | 5 GRAM | A cosmetic upgrade to existing gear (a rod finish, looks only) |
+
+To run it, see [`server/README.md`](../server/README.md).
+
+## The one idea
+
+**The browser never decides that something was paid for.** It asks the shop server to start a
+payment, lets the player approve it in their own wallet, and then asks the server what the player
+owns. The server only believes Tamamo: a webhook signed with a secret only Tamamo and the server
+know, or Tamamo's own entitlement records read with the secret key.
+
+```
+player taps "3 GRAM"
+  → server creates the payment (secret key, player from its cookie)  → { id, clientSecret }
+  → @tamamo/sdk: connect TON wallet, approve one transfer
+  → Tamamo verifies the transfer on chain → signed webhook → server records it once
+  → game asks GET /api/shop/inventory → delivers what it has not delivered yet
+```
+
+## File map
+
+Read them in this order.
+
+| File | What it shows |
+|---|---|
+| `server/src/catalog.js` | The ids the server sells, and "one per player". Prices are set in Tamamo, not here. |
+| `server/src/app.js` `/api/shop/buy` | Creating a payment for an identified player with `TamamoServer.payments.create`, an idempotency key per attempt, refusing items the player already owns. |
+| `server/src/app.js` `/api/tamamo/webhook` | Raw body + `constructWebhookEvent`; 400 on a bad signature; 200 for everything verified, including events that deliver nothing. |
+| `server/src/ledger.js` | Idempotent recording: one row per event id, one grant per payment id, written together. The SQL it maps to is in its header. |
+| `server/src/app.js` `inventory()` | Restoring from `tamamo.entitlements.list({ playerId })`, so a lost or late webhook never loses a purchase. |
+| `server/test/shop.test.js` | Every rule above as a test, against a fake Tamamo API. |
+| `client/src/shop/GramShop.ts` | The client: lazy-loads `@tamamo/sdk` and `@tonconnect/ui`, `tamamo.getProducts()` for names and prices, `tamamo.purchase({ createPayment, onStage })`, then polls the server until the payment shows up. |
+| `client/src/data/gram.ts` | externalProductId → what the item gives in the game. The only game-specific table. |
+| `client/src/state/Store.ts` `deliverGram` | Applying server-listed purchases to the save exactly once per payment id. |
+| `client/src/ui/Hud.ts` `gramHtml` | The shop tab: player-friendly stage text, error messages from `error.playerMessage`, "Owned" from the server. |
+
+## Decisions, and why
+
+**A server, even though the game has none yet.** Creating a payment needs the secret key, and
+deciding that a payment was made needs the webhook secret. Neither can be in a browser. The server
+here is the smallest thing that can hold them: three routes and a webhook, no framework.
+
+**Payments created server-side, not with the publishable key.** The SDK can create payments from the
+client, but then `playerId` is whatever the browser claims. Created on the server, the player id
+comes from the server's own session, so the webhook says truthfully who paid.
+
+**An anonymous cookie as the player.** The game has no accounts. The server issues a random id in an
+`HttpOnly`, `SameSite=Lax` cookie on first contact. Swap `player()` in `app.js` for your real login
+and every purchase follows the player to any device (the entitlements call restores them).
+
+**One origin for the game and the shop.** The game is served statically and the server is mounted
+on `/api` of the same domain (Vite's proxy in development, an App Platform route in production). No
+CORS, and the cookie is first-party.
+
+**Delivery into a client-side save.** In Phase 1 the save lives in the browser, so the server can
+only say "this player paid for these payments". The game applies each payment id to the save once
+(`data.gram`). A fresh save gets its purchases back, and syncing twice never doubles a crate. When
+the save moves server-side (Phase 2), the webhook writes into it directly and this step disappears.
+Until then the save can be edited like any local save; what the payment flow guarantees is that no
+one receives a GRAM item without paying, and that everyone who paid receives it.
+
+**Prices from Tamamo.** The shop lists `tamamo.getProducts()` filtered to the ids this build can
+deliver. Change a price in the dashboard and every player sees it; the client never sends a price.
+
+**Nothing pay-to-win.** Cosmetics, plus one early crate of common materials. Coins, pearls and dragon
+scales stay drop-only, as `ARCHITECTURE.md` §5 promises, and the rod finish changes how the rod
+looks, never how it fishes.
+
+**Never inside Telegram.** Telegram requires digital goods sold in a Mini App to be paid with
+Telegram Stars. `GramShop.available` is false when the game runs in Telegram, so the GRAM tab, the
+GRAM-only hat and every request to the shop are absent there. The SDK would refuse with
+`TELEGRAM_STARS_REQUIRED` anyway.
+
+**Off unless configured.** Without `VITE_GRAM_SHOP_API` at build time the game is exactly the static
+site it was: the SDK and TON Connect sit in lazy chunks that are never fetched.
+
+## Adapting it to your game
+
+1. Copy `server/` and replace `catalog.js` with your items. Run `npm run setup-products` once.
+2. Replace `player()` in `app.js` with your authentication, if you have one.
+3. Replace `Ledger` with your database (two tables, unique keys on event id and payment id).
+4. Copy `client/src/shop/GramShop.ts` as is; write your own `data/gram.ts` and a `deliverGram` that
+   applies an item to your save, once per payment id.
+5. Draw `GramShop.view` in your UI: the product list, `busy.text` while a purchase runs, and
+   `Owned` for what the server lists.
+6. Register `<your origin>/api/tamamo/webhook` in the dashboard, and test with test keys,
+   **Simulate → Confirm**, and a testnet wallet before switching to live keys.
+
+The full rules for integrations are in Tamamo's
+[guide for AI coding agents](https://tamamogram.com/docs/ai-integration.md), which applies just as
+well to people.

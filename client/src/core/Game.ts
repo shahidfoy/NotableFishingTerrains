@@ -13,6 +13,7 @@ import { DragonSea } from '../fishing/Serpent';
 import { Fishing } from '../fishing/Fishing';
 import { Player } from '../player/Player';
 import { loadCustomAvatar } from '../player/Vrm';
+import { GramShop } from '../shop/GramShop';
 import { createSaveService, saveOk } from '../state/SaveService';
 import { Store, Structure, defaultSave } from '../state/Store';
 import { haptic } from '../telegram';
@@ -58,6 +59,9 @@ export class Game {
   private sun!: THREE.DirectionalLight;
   private store!: Store;
   private hud!: Hud;
+  /** The GRAM shop, on web builds that have a shop server (null otherwise, and in Telegram). */
+  private gram = GramShop.available ? new GramShop() : null;
+  private gramSyncedAt = 0;
   private water!: Water;
   private particles = new Particles();
   private ripples = new Ripples();
@@ -106,6 +110,7 @@ export class Game {
     this.buildWorld();
     this.initUi();
     this.player.setHat(this.hatFor());
+    this.player.setRodSkin(this.store.data.rodSkin);
     loadCustomAvatar().then((a) => {
       if (a?.kind === 'vrm') this.player.useVrm(a.vrm);
       else if (a?.kind === 'glb') this.player.useGlb(a.scene, a.clips);
@@ -127,6 +132,7 @@ export class Game {
     this.store.onChange(() => {
       this.dirty = true;
       this.player.setHat(this.hatFor());
+      this.player.setRodSkin(this.store.data.rodSkin);
       this.hud.refresh();
       this.base.sync();
       this.boats.sync();
@@ -147,7 +153,7 @@ export class Game {
     // keyboard), which moves #app without always firing a window resize — so watch the element.
     new ResizeObserver(() => this.onResize()).observe(this.app);
     window.addEventListener('resize', () => this.onResize());
-    document.addEventListener('visibilitychange', () => document.hidden && this.persist());
+    document.addEventListener('visibilitychange', () => (document.hidden ? this.persist() : this.syncGram()));
     window.addEventListener('pagehide', () => this.persist());
     // mobile webviews can be killed without a pagehide: also save when the page freezes or loses focus
     document.addEventListener('freeze', () => this.persist());
@@ -170,6 +176,32 @@ export class Game {
     }
     if (!this.store.hasTip(4)) this.hud.hint('Tap drifting debris to hook wood & rope', 'good');
     this.welcomeBack(offline);
+    this.initGram();
+  }
+
+  /**
+   * GRAM purchases arrive from the shop server, never from the purchase flow itself: whatever it
+   * lists that this save has not had yet is delivered here, whether it was bought a second ago,
+   * on another tab, or before the save was reset.
+   */
+  private initGram() {
+    const gram = this.gram;
+    if (!gram) return;
+    gram.onChange = () => this.hud.refresh();
+    gram.onGrants = (grants) => {
+      const got = this.store.deliverGram(grants);
+      if (!got.length) return;
+      this.hud.toast(`Delivered: ${got.join(', ')}! ✨`, 'good');
+      haptic.notify('success');
+    };
+    this.syncGram();
+  }
+
+  /** Check for purchases again, at most every 10 s (the player may have paid from their phone). */
+  private syncGram() {
+    if (!this.gram || Date.now() - this.gramSyncedAt < 10_000) return;
+    this.gramSyncedAt = Date.now();
+    this.gram.sync();
   }
 
   /** Nothing earns coins while you are away — but boats and smokers keep working. */
@@ -254,8 +286,11 @@ export class Game {
       act: (a, arg) => this.onAct(a, arg),
       actionDown: () => this.fishing.actionDown(),
       actionUp: () => this.fishing.pointerUp(),
-      closed: (k: SheetKind) => k !== 'shop' && k !== 'bag' && k !== 'journal' && this.base.select(null),
-    });
+      closed: (k: SheetKind) => {
+        if (k === 'shop') this.gram?.dismiss();
+        if (k !== 'shop' && k !== 'bag' && k !== 'journal') this.base.select(null);
+      },
+    }, this.gram);
     this.fishing = new Fishing(this.scene, this.store, this.player, this.school, this.particles, this.ripples, {
       hint: (t, tone) => this.hud.hint(t, tone),
       action: (l) => this.hud.action(l),
@@ -615,6 +650,10 @@ export class Game {
         if (r.ok) this.hud.toast(r.msg!, 'good');
         break;
       case 'wearHat': r = s.wearHat(arg || null); break;
+      case 'rodSkin': r = s.setRodSkin(arg!); break;
+      case 'gramBuy': this.gram?.buy(arg!); haptic.impact('light'); return;
+      case 'gramDismiss': this.gram?.dismiss(); return;
+      case 'gramRetry': this.gram?.retry(); return;
       case 'playAs': return this.playAs(arg ?? '');
       case 'plant':
         r = s.plant(id, arg!);

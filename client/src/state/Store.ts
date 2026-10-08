@@ -11,7 +11,9 @@ import {
   NURSERY_RANGE, SMELT_COST, SMELT_SECONDS, SPECIES, STRUCTS, StructType, TREE_LOOT, TREE_REGROW_MS, TreeKind, boatCost, boatLootPool, boatTripSeconds, boatUpgradeCost, boatYield,
   nurseryRare, nurseryReach, scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost, wetSeconds,
 } from '../data/content';
+import { GRAM_ITEMS, GramGrant } from '../data/gram';
 import { HATS, HAT_BY_ID } from '../data/hats';
+import { ROD_SKIN_BY_ID } from '../data/rodSkins';
 import { PerkKind, RESIDENTS, RESIDENT_BY_ID, ResidentDef, WANDERER } from '../data/residents';
 import { HULLS, MODULES, SHIP_STYLES, STYLE_BY_ID, ShipPart, StyleSlot, holdSlots, isFreeStyle, shipSpeed } from '../data/ships';
 import {
@@ -61,6 +63,10 @@ export interface SaveData {
   hat: boolean; // wearing a hat at all
   hatId: string; // which one
   hats: string[]; // owned (bought or unlocked)
+  rodSkin: string; // the rod finish fitted (data/rodSkins.ts); looks only
+  rodSkins: string[]; // finishes owned
+  /** GRAM purchases already delivered into this save, by Tamamo payment id (see deliverGram). */
+  gram: string[];
   cooler: CatchEntry[];
   tiles: string[];
   structs: Structure[];
@@ -103,6 +109,9 @@ export const defaultSave = (): SaveData => ({
   hat: true,
   hatId: 'bamboo',
   hats: ['bamboo'],
+  rodSkin: 'classic',
+  rodSkins: ['classic'],
+  gram: [],
   cooler: [],
   tiles: START_TILES,
   structs: [{ id: 'home', type: 'house', i: -1, j: -1, level: 1, rot: 0, pal: 0 }],
@@ -145,6 +154,9 @@ export class Store {
     data.hat ??= true;
     data.hatId ??= 'bamboo';
     data.hats ??= ['bamboo'];
+    data.rodSkin ??= 'classic';
+    data.rodSkins ??= ['classic'];
+    data.gram ??= [];
     data.sea ??= newSea();
     data.ship ??= newShip();
     for (const st of SHIP_STYLES) if (st.unlock?.some((id) => data.journal[id]) && !data.ship.owned.includes(st.id)) data.ship.owned.push(st.id);
@@ -992,6 +1004,54 @@ export class Store {
     this.data.hat = true;
     this.emit();
     return { ok: true, msg: `${h.name} bought — wearing it!` };
+  }
+
+  /** Fit an owned rod finish. */
+  setRodSkin(id: string): Result {
+    if (!this.data.rodSkins.includes(id)) return fail('You do not own that finish.');
+    this.data.rodSkin = id;
+    this.emit();
+    return { ok: true, msg: `${ROD_SKIN_BY_ID[id]?.name ?? 'Rod'} fitted` };
+  }
+
+  /**
+   * Hand out GRAM purchases the shop server has confirmed (it only lists a purchase after Tamamo's
+   * signed webhook, or Tamamo's own entitlement record, says it was paid). Each payment is
+   * delivered into a save exactly once, so syncing again — or on every launch — never doubles a
+   * crate. A brand-new save gets everything it paid for back, which is the point.
+   * Returns the names of what arrived, for the toast.
+   */
+  deliverGram(grants: GramGrant[]): string[] {
+    const got: string[] = [];
+    for (const g of grants) {
+      const item = GRAM_ITEMS[g.item];
+      // an id this client does not know yet (an older build): leave it undelivered for a newer one
+      if (!item || this.data.gram.includes(g.paymentId)) continue;
+      for (const [m, n] of Object.entries(item.mats ?? {})) this.data.mats[m as Mat] += n ?? 0;
+      for (const [c, n] of Object.entries(item.seeds ?? {})) this.data.seeds[c] = (this.data.seeds[c] ?? 0) + n;
+      if (item.hat && HAT_BY_ID[item.hat]) {
+        if (!this.data.hats.includes(item.hat)) this.data.hats.push(item.hat);
+        this.data.hatId = item.hat;
+        this.data.hat = true;
+      }
+      if (item.rodSkin && ROD_SKIN_BY_ID[item.rodSkin]) {
+        if (!this.data.rodSkins.includes(item.rodSkin)) this.data.rodSkins.push(item.rodSkin);
+        this.data.rodSkin = item.rodSkin;
+      }
+      this.data.gram.push(g.paymentId);
+      got.push(item.label);
+    }
+    if (got.length) this.emit();
+    return got;
+  }
+
+  /** Does this save hold a GRAM item for good (a hat or rod finish)? Crates are never "owned". */
+  ownsGram(itemId: string) {
+    const item = GRAM_ITEMS[itemId];
+    if (!item) return false;
+    if (item.hat) return this.data.hats.includes(item.hat);
+    if (item.rodSkin) return this.data.rodSkins.includes(item.rodSkin);
+    return false;
   }
 
   setTip(bit: number) { this.data.tips |= bit; }
