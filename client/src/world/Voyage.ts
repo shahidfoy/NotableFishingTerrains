@@ -249,7 +249,7 @@ export class Voyage {
         this.target = null;
         this.autopilot = false;
         desired = Math.atan2(this.steer.x, this.steer.y);
-        throttle = 1;
+        throttle = Math.min(1, this.steer.length()); // analog stick pushes part way: half speed
       } else if (goal) {
         const dist = Math.hypot(goal.x - this.pos.x, goal.z - this.pos.z);
         if (dist < (this.autopilot ? 6 : 3)) this.arrive();

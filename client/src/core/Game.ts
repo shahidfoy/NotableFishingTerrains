@@ -1101,6 +1101,11 @@ export class Game {
     if (k.has('s') || k.has('arrowdown')) fz += 1;
     if (k.has('a') || k.has('arrowleft')) fx -= 1;
     if (k.has('d') || k.has('arrowright')) fx += 1;
+    // the on-screen stick adds an analog push (its length is the throttle); keys stay full speed
+    const stick = this.hud.stick;
+    if (stick.active) (fx += stick.x), (fz += stick.y);
+    const mag = Math.hypot(fx, fz);
+    if (mag > 1) (fx /= mag), (fz /= mag);
     const cy = Math.cos(this.rig.yaw), sy = Math.sin(this.rig.yaw);
     const wx = fx * cy + fz * sy, wz = -fx * sy + fz * cy;
     const moving = !!(fx || fz) && !this.fishing.busy;

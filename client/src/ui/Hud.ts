@@ -16,6 +16,7 @@ import { Store } from '../state/Store';
 import { backButton } from '../telegram';
 import { speciesArt } from './fishArt';
 import { icon } from './icons';
+import { Joystick } from './Joystick';
 
 export type Mode = 'play' | 'build' | 'sail';
 export type SheetKind = 'shop' | 'bag' | 'journal' | 'tile' | 'expand' | 'struct' | 'bed' | 'craft' | 'smelter' | 'tackle' | 'smoke' | 'help' | 'hats' | 'boathouse' | 'crew';
@@ -81,6 +82,8 @@ function requirement(s: Species) {
 }
 
 export class Hud {
+  /** Analog steering stick, shown while sailing. */
+  readonly stick = new Joystick();
   private el: HTMLElement;
   private q = (s: string) => this.el.querySelector(s) as HTMLElement;
   private hintEl: HTMLElement;
@@ -126,6 +129,7 @@ export class Hud {
       <div class="floaters"></div>
       <div class="pins"></div>
       <div class="seamap hidden"><canvas width="224" height="224"></canvas><div class="seaname"><b data-zone></b><small data-home></small></div></div>
+      <div class="stickslot"></div>
       <div class="curtain hidden"></div>
       <div class="bottom">
         <div class="hintrow"><div class="hint"></div><button class="actionbtn hidden"></button></div>
@@ -155,6 +159,7 @@ export class Hud {
     this.fightEl = this.q('.fight');
     this.sheet = this.q('.sheet');
     this.toastEl = this.q('.toast');
+    this.q('.stickslot').append(this.stick.el);
     this.floatLayer = this.q('.floaters');
     // Fight meter / toasts sit just below the top bar, whose height varies (resources wrap on narrow phones).
     const topbar = this.q('.topbar');
@@ -228,7 +233,10 @@ export class Hud {
     this.el.classList.toggle('sail', m === 'sail');
     this.q('.seabar').classList.toggle('hidden', m !== 'sail');
     this.q('.seamap').classList.toggle('hidden', m !== 'sail');
-    if (m !== 'sail') this.pins([]);
+    if (m !== 'sail') {
+      this.pins([]);
+      this.stick.reset();
+    }
     this.refresh();
   }
 

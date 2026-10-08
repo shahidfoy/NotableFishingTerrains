@@ -252,3 +252,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .curtain.in { opacity: 1; }
 .curtain.out { opacity: 0; }
 @media (max-width: 420px) { .seabtn { font-size: 13px; padding: 5px 10px 5px 6px; } .seamap canvas { width: 96px; height: 96px; } }
+
+/* analog steering stick (sail mode only) */
+.stickslot { display: none; position: absolute; left: 16px; bottom: calc(var(--safe-bottom) + 176px); pointer-events: none; }
+.hud.sail .stickslot { display: block; }
+.stick { position: relative; width: 112px; height: 112px; border-radius: 50%; background: rgba(246, 236, 210, 0.55); border: 2.5px solid var(--ink); box-shadow: var(--shadow); touch-action: none; pointer-events: auto; user-select: none; -webkit-user-select: none; }
+.stick .knob { position: absolute; left: 50%; top: 50%; width: 52px; height: 52px; margin: -26px 0 0 -26px; border-radius: 50%; background: var(--cream); border: 2.5px solid var(--ink); box-shadow: var(--shadow); }
+.stick.held { background: rgba(246, 236, 210, 0.8); }
+.stick.held .knob { background: var(--gold); }
+@media (max-width: 420px) { .stick { width: 100px; height: 100px; } }
