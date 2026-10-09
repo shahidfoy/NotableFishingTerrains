@@ -9,6 +9,7 @@ import { DECK_Y } from '../data/grid';
 import { clamp, damp, lerp } from '../util/math';
 import { Kit } from '../world/Kit';
 import type { Look } from '../data/residents';
+import { ROD_SKINS, ROD_SKIN_BY_ID } from '../data/rodSkins';
 import { Limb, buildAvatar, buildHat } from './Avatar';
 import { buildHatModel } from './Hats';
 
@@ -94,6 +95,10 @@ export class Player {
   private current: THREE.AnimationAction | null = null;
   private rodPivot = new THREE.Group();
   private rodTipPivot = new THREE.Group();
+  /** The rod's meshes, rebuilt by setRodSkin: the butt and blank, and the tip section that bends. */
+  private rodBody: THREE.Object3D | null = null;
+  private rodTipBody: THREE.Object3D | null = null;
+  private rodSkin = '';
   private tip = new THREE.Object3D();
   /** The axe, held in both hands while chopping (see `swing`). */
   private axePivot = new THREE.Group();
@@ -123,17 +128,10 @@ export class Player {
     this.body.add(this.hat);
     this.setHat('bamboo');
 
-    // rod (hidden unless fishing)
-    const rk = new Kit();
-    rk.cyl(0.03, 0.035, 0.5, '#6b4a2b', { rx: Math.PI / 2 }, 8);
-    rk.cyl(0.055, 0.055, 0.07, '#3a3f44', { y: -0.06, z: 0.08, rz: Math.PI / 2 }, 12);
-    rk.cyl(0.02, 0.028, 1.6, '#caa36a', { z: 1.0, rx: Math.PI / 2 }, 8);
-    this.rodPivot.add(rk.build());
+    // rod (hidden unless fishing): the butt and blank on rodPivot, the bending tip on rodTipPivot
     this.rodPivot.position.set(0.1, 1.04, 0.28);
     this.rodTipPivot.position.set(0, 0, 1.8);
-    const tk = new Kit();
-    tk.cyl(0.009, 0.02, 1.4, '#d9b77a', { z: 0.7, rx: Math.PI / 2 }, 6);
-    this.rodTipPivot.add(tk.build());
+    this.setRodSkin('classic');
     this.tip.position.set(0, 0, 1.4);
     this.rodTipPivot.add(this.tip);
     this.rodPivot.add(this.rodTipPivot);
@@ -280,6 +278,31 @@ export class Player {
       c.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
     }
     this.hat.add(hatModel(id));
+  }
+
+  /** Fit a rod finish by id (data/rodSkins.ts). Looks only: the rod tier decides how it fishes. */
+  setRodSkin(id: string) {
+    const skin = ROD_SKIN_BY_ID[id] ?? ROD_SKINS[0];
+    if (skin.id === this.rodSkin) return;
+    this.rodSkin = skin.id;
+    const rk = new Kit();
+    rk.cyl(0.03, 0.035, 0.5, skin.handle, { rx: Math.PI / 2 }, 8);
+    rk.cyl(0.055, 0.055, 0.07, skin.reel, { y: -0.06, z: 0.08, rz: Math.PI / 2 }, 12);
+    rk.cyl(0.02, 0.028, 1.6, skin.blank, { z: 1.0, rx: Math.PI / 2 }, 8);
+    const tk = new Kit();
+    tk.cyl(0.009, 0.02, 1.4, skin.tip, { z: 0.7, rx: Math.PI / 2 }, 6);
+    if (skin.glow) tk.sphere(0.022, skin.glow, { z: 1.4 }, 8, 6, true);
+    const swap = (parent: THREE.Object3D, old: THREE.Object3D | null, next: THREE.Object3D) => {
+      if (old) {
+        parent.remove(old);
+        old.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
+      }
+      next.traverse((o) => (o as THREE.Mesh).isMesh && (o.castShadow = true));
+      parent.add(next);
+      return next;
+    };
+    this.rodBody = swap(this.rodPivot, this.rodBody, rk.build());
+    this.rodTipBody = swap(this.rodTipPivot, this.rodTipBody, tk.build());
   }
 
   /** Dress the built-in body as another character (a custom VRM / glTF model stays as it is). */
@@ -456,6 +479,6 @@ export class Player {
     if (!this.fishing || walking) this.legs.forEach((l) => (l.root.rotation.z = 0));
     this.rodTipPivot.rotation.x = this.bend * 0.5;
     this.tip.position.set(0, -Math.sin(this.bend * 0.35) * 1.4, Math.cos(this.bend * 0.35) * 1.4);
-    (this.rodTipPivot.children[0] as THREE.Object3D).rotation.x = this.bend * 0.35;
+    this.rodTipBody!.rotation.x = this.bend * 0.35;
   }
 }

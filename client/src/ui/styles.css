@@ -261,3 +261,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .stick.held { background: rgba(246, 236, 210, 0.8); }
 .stick.held .knob { background: var(--gold); }
 @media (max-width: 420px) { .stick { width: 100px; height: 100px; } }
+
+/* GRAM shop (shop/GramShop.ts): the purchase in progress, and product pictures from Tamamo */
+.gram-busy { background: #eef8f5; border-color: var(--teal); }
+.gram-busy.good { background: #e4f6e0; }
+.gram-busy.bad { background: #ffe6df; border-color: var(--red); }
+.steps { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 4px 0 0; padding: 0; list-style: none; font-size: 12.5px; color: var(--ink-soft); }
+.steps li.on { color: var(--ink); font-weight: 700; }
+.steps li.done { color: var(--teal); font-weight: 600; }
+.gram-pic { width: 40px; height: 40px; flex: none; border-radius: 10px; border: 2px solid var(--ink); object-fit: cover; }

@@ -10,7 +10,9 @@ gear ladder need **pearls** and **dragon scales**, which drop only off legendary
 four dragons living far offshore.
 
 - `client/`: the game (three.js + TypeScript + Vite), Phase 1 prototype, runs standalone
+- `server/`: the optional **GRAM shop** backend (Node, `@tamamo/sdk`, Postgres): three items sold with Tamamo Payments
 - `docs/ARCHITECTURE.md`: system design, data model, API, and the phase plan (backend is Phase 2)
+- `docs/GRAM_SHOP.md`: how the GRAM shop works, written as a reference for adding Tamamo Payments to any web game
 
 ## Run
 
@@ -33,7 +35,8 @@ This prototype is a static Vite site; it does not need an app server or environm
 3. Deploy. DigitalOcean will provide an HTTPS URL; add a custom domain in the app's **Settings** if desired.
 4. For Telegram, set the Mini App URL in BotFather to the deployed HTTPS URL.
 
-Every push to the selected branch will trigger a new build and deployment. Optional custom avatars belong in `client/public/models/`; they are copied into the published site automatically.
+The GRAM shop is off in this setup: it needs the small `server/` component on the same app (see
+[GRAM shop](#gram-shop-web-version) below). Every push to the selected branch will trigger a new build and deployment. Optional custom avatars belong in `client/public/models/`; they are copied into the published site automatically.
 
 **Controls (Play mode):**
 - Tap the deck to walk there (or use WASD/arrow keys).
@@ -68,6 +71,33 @@ which tiers it carries. Dragons need a Dragon Shrine, a Lv 7–8 rod and lure, a
 long way from the base. Eight **ocean legends** (Sunfire Koi, Siren Ray, Ghost Marlin, Narwhal,
 White Whale, Kraken, Island Turtle and the World Serpent) live only out on the open ocean, each
 further from home than the last.
+
+## GRAM shop
+
+The web version sells three items for **GRAM** (TON's coin) through [Tamamo Payments](https://tamamogram.com/docs/payments):
+a **Starter Kit** of early materials and seeds (1 GRAM), the **Kitsune Kasa** hat (3 GRAM), and the
+**Tidecaller Rod** finish (5 GRAM, looks only). Nothing sold changes fishing odds; coins, pearls and
+dragon scales are never for sale.
+
+The player pays from their own TON wallet; Tamamo verifies the transfer on chain and tells the
+`server/` with a signed webhook; the game then delivers what the server lists, once per payment.
+Purchases are recorded in Postgres (`DATABASE_URL`), against the player's Telegram account when they
+buy inside the Mini App. The shop is built in only when `VITE_GRAM_SHOP_API` is set
+(`client/.env.example`). Inside Telegram it is off unless you set `VITE_GRAM_SHOP_IN_TELEGRAM=true`
+and, on the server, `TELEGRAM_PURCHASES=true` with `TELEGRAM_BOT_TOKEN`; Telegram's terms ask for
+Stars for digital goods in Mini Apps, so that is a deliberate choice (see `docs/GRAM_SHOP.md`).
+
+```bash
+# terminal 1: the shop server, with a local Postgres
+cd server && docker compose up -d && cp .env.example .env   # then set DATABASE_URL and the TAMAMO_ keys in .env
+npm install && npm run setup-products && npm run dev
+
+# terminal 2: the game
+cd client && cp .env.example .env.local && npm run dev     # Shop → GRAM
+```
+
+Setup, test-mode purchases and deployment: [`server/README.md`](server/README.md). How it is built and
+how to reuse it in another game: [`docs/GRAM_SHOP.md`](docs/GRAM_SHOP.md).
 
 ## Test inside Telegram
 1. Create a bot with @BotFather, then run `/newapp` (or set the menu button URL).

@@ -1,0 +1,62 @@
+# DigitalOcean App Platform spec for notable-fishing-terrains: the static game plus the GRAM shop
+# backend on /api. Secrets are NOT stored here: every "SET_IN_DASHBOARD" value must be filled in
+# under App > Settings > shop > Environment Variables (marked Encrypted) after you apply this spec.
+# See docs/DEPLOY.md.
+alerts:
+- rule: DEPLOYMENT_FAILED
+- rule: DOMAIN_FAILED
+features:
+- buildpack-stack=ubuntu-22
+ingress:
+  rules:
+  # /api first: the more specific prefix must be listed before the catch-all "/".
+  - component:
+      name: shop
+    match:
+      path:
+        prefix: /api
+  - component:
+      name: notablefishingterrains-client
+    match:
+      authority:
+        exact: ""
+      path:
+        prefix: /
+name: notable-fishing-terrains
+region: nyc
+services:
+- name: shop
+  environment_slug: node-js
+  github:
+    branch: main
+    deploy_on_push: true
+    repo: shahidfoy/NotableFishingTerrains
+  source_dir: server
+  run_command: npm start
+  http_port: 8787
+  instance_count: 1
+  instance_size_slug: apps-s-1vcpu-0.5gb
+  envs:
+  - { key: PUBLIC_URL, scope: RUN_TIME, value: "${APP_URL}" }   # change to your custom domain if you add one
+  - { key: DATABASE_SCHEMA, scope: RUN_TIME, value: fishing_terrains }
+  - { key: DATABASE_URL, scope: RUN_TIME, type: SECRET, value: SET_IN_DASHBOARD }
+  - { key: DATABASE_CA_CERT, scope: RUN_TIME, type: SECRET, value: SET_IN_DASHBOARD }
+  - { key: TAMAMO_PROJECT_ID, scope: RUN_TIME, value: SET_IN_DASHBOARD }
+  - { key: TAMAMO_PUBLISHABLE_KEY, scope: RUN_TIME, value: SET_IN_DASHBOARD }
+  - { key: TAMAMO_SECRET_KEY, scope: RUN_TIME, type: SECRET, value: SET_IN_DASHBOARD }
+  - { key: TAMAMO_WEBHOOK_SECRET, scope: RUN_TIME, type: SECRET, value: SET_IN_DASHBOARD }
+  - { key: TONCONNECT_ICON_URL, scope: RUN_TIME, value: "${APP_URL}/icon-512.png" }
+  - { key: TELEGRAM_PURCHASES, scope: RUN_TIME, value: "false" }
+static_sites:
+- build_command: npm run build
+  environment_slug: node-js
+  github:
+    branch: main
+    deploy_on_push: true
+    repo: shahidfoy/NotableFishingTerrains
+  name: notablefishingterrains-client
+  output_dir: dist
+  source_dir: client
+  envs:
+  - { key: VITE_GRAM_SHOP_API, scope: BUILD_TIME, value: /api }
+  - { key: VITE_GRAM_SHOP_IN_TELEGRAM, scope: BUILD_TIME, value: "false" }

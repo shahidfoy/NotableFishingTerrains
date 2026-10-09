@@ -1,0 +1,15 @@
+# A local Postgres for the shop server: `docker compose up -d`, then in .env
+#   DATABASE_URL=postgres://shop:shop@localhost:5432/shop
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: shop
+      POSTGRES_DB: shop
+    ports:
+      - "5432:5432"
+    volumes:
+      - shop-db:/var/lib/postgresql/data
+volumes:
+  shop-db:

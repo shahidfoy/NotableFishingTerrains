@@ -1,0 +1,37 @@
+# Template for the DigitalOcean App Platform spec. Don't paste real secrets here: add the SECRET
+# values in the dashboard (App > Settings > shop > Environment Variables) or fill a private copy.
+# See docs/DEPLOY.md. Merge this into your existing app's spec rather than creating a second app,
+# so the game and /api share one origin.
+name: REPLACE_WITH_YOUR_EXISTING_APP_NAME
+region: REPLACE_WITH_YOUR_REGION   # keep whatever the existing app uses
+
+static_sites:
+  - name: game                      # keep the name of your existing static site component
+    github: { repo: shahidfoy/NotableFishingTerrains, branch: main, deploy_on_push: true }
+    source_dir: client
+    build_command: npm ci && npm run build
+    output_dir: dist
+    envs:
+      - { key: VITE_GRAM_SHOP_API, value: /api, scope: BUILD_TIME }
+      - { key: VITE_GRAM_SHOP_IN_TELEGRAM, value: "false", scope: BUILD_TIME }
+
+services:
+  - name: shop
+    github: { repo: shahidfoy/NotableFishingTerrains, branch: main, deploy_on_push: true }
+    source_dir: server
+    run_command: npm start
+    http_port: 8787
+    instance_count: 1
+    instance_size_slug: apps-s-1vcpu-0.5gb
+    routes:
+      - { path: /api, preserve_path_prefix: true }
+    envs:
+      - { key: PUBLIC_URL, value: "${APP_URL}" }
+      - { key: DATABASE_SCHEMA, value: fishing_terrains }
+      - { key: DATABASE_URL, type: SECRET, value: "REPLACE: connection string of the dedicated DB user" }
+      - { key: DATABASE_CA_CERT, type: SECRET, value: "REPLACE: CA certificate from the DB cluster page" }
+      - { key: TAMAMO_PROJECT_ID, value: "REPLACE" }
+      - { key: TAMAMO_PUBLISHABLE_KEY, value: "REPLACE" }
+      - { key: TAMAMO_SECRET_KEY, type: SECRET, value: "REPLACE" }
+      - { key: TAMAMO_WEBHOOK_SECRET, type: SECRET, value: "REPLACE" }
+      - { key: TELEGRAM_PURCHASES, value: "false" }

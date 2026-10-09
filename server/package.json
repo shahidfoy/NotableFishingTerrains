@@ -1,0 +1,20 @@
+{
+  "name": "notable-fishing-terrains-shop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "The GRAM shop backend for Notable Fishing Terrains: creates Tamamo payments for players (web or Telegram), verifies signed webhooks and records each purchase exactly once in Postgres.",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/index.js",
+    "dev": "node --watch --env-file-if-exists=.env src/index.js",
+    "setup-products": "node --env-file-if-exists=.env scripts/setup-products.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@tamamo/sdk": "^1.0.0",
+    "pg": "^8.23.1"
+  }
+}

@@ -53,6 +53,7 @@ const FIT: Record<string, { s: number; dy: number }> = {
   viking: { s: 2.0, dy: -0.04 },
   crown: { s: 2.0, dy: -0.09 },
   koi: { s: 2.0, dy: -0.12 },
+  kitsune: { s: 1.9, dy: -0.06 },
 };
 
 type Builder = (k: Kit) => void;
@@ -136,6 +137,28 @@ const MODELS: Record<string, Builder> = {
     };
     fish(0.085, 0.0, -0.5, '#f08a2c');
     fish(-0.085, -0.02, PI + 0.5, '#e8452f');
+  },
+
+  kitsune: (k) => {
+    const RED = '#c8323a';
+    // a shallow lacquered cone: apex at y 0.205, brim at y 0.095 and r 0.24
+    k.cyl(0.11, 0.12, 0.04, '#5a1f22', { y: 0.11 }, 20); // the head ring it sits on
+    k.cone(0.24, 0.11, RED, { y: 0.15 }, 28);
+    k.add(new THREE.TorusGeometry(0.24, 0.008, 6, 40), GOLD, { y: 0.096, rx: PI / 2 });
+    k.add(new THREE.TorusGeometry(0.12, 0.006, 6, 28), GOLD, { y: 0.152, rx: PI / 2 });
+    k.sphere(0.02, INK, { y: 0.205 });
+    // a white fox-mask charm on a red cord, hanging off the right of the brim
+    k.with({ x: 0.2, y: 0.03, z: 0.08, ry: 0.9 }, () => {
+      k.cyl(0.003, 0.003, 0.05, RED, { y: 0.058 }, 5);
+      k.sphere(0.034, WHITE, { sz: 0.55, sy: 1.05 });
+      both((s) => {
+        k.cone(0.013, 0.03, WHITE, { x: s * 0.02, y: 0.035, rz: -s * 0.35 }, 6);
+        k.cone(0.007, 0.018, RED, { x: s * 0.02, y: 0.033, z: 0.006, rz: -s * 0.35 }, 5);
+        k.box(0.016, 0.004, 0.004, RED, { x: s * 0.013, y: 0.004, z: 0.019, rz: s * 0.4 }); // slanted eyes
+        k.cone(0.006, 0.03, RED, { x: s * 0.008, y: -0.05, rx: PI }, 5); // tassels
+      });
+      k.sphere(0.005, INK, { y: -0.012, z: 0.02 });
+    });
   },
 
   // ------------------------------------------------------------ mascot hoods (replace the head)
