@@ -111,7 +111,7 @@ export function pgOptions(env) {
   try {
     url = new URL(env.DATABASE_URL);
   } catch {
-    throw new Error('DATABASE_URL is not a valid connection string (expected postgresql://user:password@host:port/dbname). Check the shop component's environment variables.');
+    throw new Error('DATABASE_URL is not a valid connection string (expected postgresql://user:password@host:port/dbname). Check the environment variables of the shop component.');
   }
   const hadSslMode = url.searchParams.has('sslmode');
   url.searchParams.delete('sslmode');
