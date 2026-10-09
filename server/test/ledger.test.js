@@ -17,7 +17,7 @@ const implementations = {
   postgres: async () => {
     const ledger = new PgLedger({ connectionString: DATABASE_URL });
     await ledger.ready;
-    await ledger.pool.query('truncate tamamo_events, purchases');
+    await ledger.pool.query('truncate fishing_terrains.tamamo_events, fishing_terrains.purchases');
     return ledger;
   },
 };
@@ -86,7 +86,7 @@ test('postgres ledger: the same event delivered concurrently is recorded exactly
     assert.equal(outcomes.filter((o) => o === 'duplicate_event').length, 7);
     const client = new pg.Client({ connectionString: DATABASE_URL });
     await client.connect();
-    const { rows } = await client.query('select player_id, item, amount::text, mode, source from purchases');
+    const { rows } = await client.query('select player_id, item, amount::text, mode, source from fishing_terrains.purchases');
     await client.end();
     assert.deepEqual(rows, [{ player_id: 'tg_1001', item: 'kitsune_kasa', amount: '3000000000', mode: 'test', source: 'webhook' }]);
   } finally {

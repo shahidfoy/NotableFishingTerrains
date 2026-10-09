@@ -1,5 +1,6 @@
 -- The GRAM shop's purchase ledger. Applied by the server on start (src/pg-ledger.js); every
--- statement is idempotent, so running it again is a no-op.
+-- statement is idempotent, so running it again is a no-op. {{schema}} is replaced with the schema
+-- named by DATABASE_SCHEMA (default fishing_terrains), so the game never touches the public schema.
 --
 -- Two tables, two rules:
 --   tamamo_events  one row per Tamamo webhook event id: a redelivered event is recognised and ignored.
@@ -9,7 +10,9 @@
 -- A player is a text id: 'tg_<telegram user id>' inside the Telegram Mini App (verified from the
 -- signed initData), or the anonymous 'p_<random>' cookie id on the web.
 
-create table if not exists tamamo_events (
+create schema if not exists {{schema}};
+
+create table if not exists {{schema}}.tamamo_events (
   event_id     text primary key,
   event_type   text not null,
   payment_id   text,
@@ -17,7 +20,7 @@ create table if not exists tamamo_events (
   received_at  timestamptz not null default now()
 );
 
-create table if not exists purchases (
+create table if not exists {{schema}}.purchases (
   payment_id     text primary key,
   player_id      text not null,
   item           text not null,                 -- the Tamamo externalProductId
@@ -29,4 +32,4 @@ create table if not exists purchases (
   granted_at     timestamptz not null default now()
 );
 
-create index if not exists purchases_by_player on purchases (player_id, granted_at);
+create index if not exists purchases_by_player on {{schema}}.purchases (player_id, granted_at);
