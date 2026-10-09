@@ -2,6 +2,10 @@
 # backend on /api. Secrets are NOT stored here: every "SET_IN_DASHBOARD" value must be filled in
 # under App > Settings > shop > Environment Variables (marked Encrypted) after you apply this spec.
 # See docs/DEPLOY.md.
+#
+# WARNING: do NOT paste this whole file into App Settings > App Spec on a running app. It would reset
+# every SET_IN_DASHBOARD value below (database URL, CA cert, Tamamo keys) to that literal text and the
+# shop would crash on start. To change routing or build settings, edit just those lines in the live spec.
 alerts:
 - rule: DEPLOYMENT_FAILED
 - rule: DOMAIN_FAILED
@@ -12,6 +16,8 @@ ingress:
   # /api first: the more specific prefix must be listed before the catch-all "/".
   - component:
       name: shop
+      # Without this App Platform strips "/api" and the server sees /shop/config, which it 404s.
+      preserve_path_prefix: true
     match:
       path:
         prefix: /api

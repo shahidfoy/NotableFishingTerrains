@@ -107,7 +107,12 @@ export class PgLedger {
  * discard the CA certificate and fail verification against DigitalOcean's own CA.
  */
 export function pgOptions(env) {
-  const url = new URL(env.DATABASE_URL);
+  let url;
+  try {
+    url = new URL(env.DATABASE_URL);
+  } catch {
+    throw new Error('DATABASE_URL is not a valid connection string (expected postgresql://user:password@host:port/dbname). Check the shop component's environment variables.');
+  }
   const hadSslMode = url.searchParams.has('sslmode');
   url.searchParams.delete('sslmode');
   const options = { connectionString: url.toString(), schema: env.DATABASE_SCHEMA || DEFAULT_SCHEMA };
