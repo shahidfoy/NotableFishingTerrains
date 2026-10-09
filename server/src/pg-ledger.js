@@ -22,7 +22,11 @@ export class PgLedger {
     this.pool = new pg.Pool({ max: 5, ...options });
     // Create the schema and tables on first use; every statement in schema.sql is idempotent.
     this.ready = this.pool.query(SCHEMA_SQL.replaceAll('{{schema}}', schema));
-    this.ready.catch(() => {}); // surfaced by the first call that awaits it
+    // Also awaited by every call (which then fails), but log it now so a bad DATABASE_URL, CA cert or
+    // missing privilege shows in the deploy logs instead of waiting for the first request.
+    this.ready.then(
+      () => console.log(`Postgres ready: tables are in schema "${schema}".`),
+      (error) => console.error(`Postgres setup FAILED (schema "${schema}"): ${error.message}`));
   }
 
   /** Apply a VERIFIED Tamamo webhook event. Never call this with an unchecked body. */
@@ -97,9 +101,17 @@ export class PgLedger {
   }
 }
 
-/** Pool options from the environment. DATABASE_CA_CERT is the PEM a managed database gives you. */
+/**
+ * Pool options from the environment. DATABASE_CA_CERT is the PEM a managed database gives you.
+ * An `sslmode=` in the URL is dropped: pg lets URL settings override the `ssl` option, which would
+ * discard the CA certificate and fail verification against DigitalOcean's own CA.
+ */
 export function pgOptions(env) {
-  const options = { connectionString: env.DATABASE_URL, schema: env.DATABASE_SCHEMA || DEFAULT_SCHEMA };
+  const url = new URL(env.DATABASE_URL);
+  const hadSslMode = url.searchParams.has('sslmode');
+  url.searchParams.delete('sslmode');
+  const options = { connectionString: url.toString(), schema: env.DATABASE_SCHEMA || DEFAULT_SCHEMA };
   if (env.DATABASE_CA_CERT) options.ssl = { ca: env.DATABASE_CA_CERT.replace(/\\n/g, '\n'), rejectUnauthorized: true };
+  else if (hadSslMode) options.ssl = true;
   return options;
 }
