@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { signWebhookPayload } from '@tamamo/sdk/server';
 import { createApp } from '../src/app.js';
-import { Ledger } from '../src/ledger.js';
+import { FileLedger } from '../src/ledger.js';
+import { signInitData } from '../src/telegram.js';
 
 const WEBHOOK_SECRET = 'whsec_shop_test_secret';
 const SECRET_KEY = 'tm_test_sk_' + 'a'.repeat(43);
@@ -25,8 +26,10 @@ function fakeTamamo(routes = {}) {
   return { fetch, calls };
 }
 
-async function start(routes) {
-  const ledger = new Ledger(join(mkdtempSync(join(tmpdir(), 'nft-shop-')), 'shop.json'));
+const BOT_TOKEN = '123456:test-bot-token';
+
+async function start(routes, env = {}) {
+  const ledger = new FileLedger(join(mkdtempSync(join(tmpdir(), 'nft-shop-')), 'shop.json'));
   const tamamo = fakeTamamo({ 'GET /api/v1/entitlements': { object: 'list', data: [], hasMore: false, total: 0 }, ...routes });
   const server = createApp({
     TAMAMO_WEBHOOK_SECRET: WEBHOOK_SECRET,
@@ -34,6 +37,7 @@ async function start(routes) {
     TAMAMO_PUBLISHABLE_KEY: 'tm_test_pk_' + 'b'.repeat(43),
     TAMAMO_API_URL: 'https://tamamo.test',
     PUBLIC_URL: 'https://fish.example',
+    ...env,
   }, { ledger, fetch: tamamo.fetch, log: quiet });
   await new Promise((resolve) => server.listen(0, resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -69,7 +73,7 @@ test('a verified payment.confirmed records the purchase for that player', async 
     const response = await deliver(app.base, confirmed());
     assert.equal(response.status, 200);
     assert.equal((await response.json()).outcome, 'granted');
-    assert.deepEqual(app.ledger.grantsFor('p_player_a').map((g) => [g.paymentId, g.item]), [['pay_1', 'kitsune_kasa']]);
+    assert.deepEqual((await app.ledger.grantsFor('p_player_a')).map((g) => [g.paymentId, g.item]), [['pay_1', 'kitsune_kasa']]);
   } finally {
     await app.close();
   }
@@ -82,7 +86,7 @@ test('the same event delivered twice is recorded once', async () => {
     const again = await deliver(app.base, confirmed());
     assert.equal(again.status, 200);
     assert.equal((await again.json()).outcome, 'duplicate_event');
-    assert.equal(app.ledger.grantsFor('p_player_a').length, 1);
+    assert.equal((await app.ledger.grantsFor('p_player_a')).length, 1);
   } finally {
     await app.close();
   }
@@ -94,7 +98,7 @@ test('a second event for an already-recorded payment delivers nothing', async ()
     await deliver(app.base, confirmed());
     const other = await deliver(app.base, confirmed({ id: 'evt_2' }));
     assert.equal((await other.json()).outcome, 'duplicate_payment');
-    assert.equal(app.ledger.grantsFor('p_player_a').length, 1);
+    assert.equal((await app.ledger.grantsFor('p_player_a')).length, 1);
   } finally {
     await app.close();
   }
@@ -106,7 +110,7 @@ test('a bad or missing signature is rejected and records nothing', async () => {
     assert.equal((await deliver(app.base, confirmed(), 'whsec_wrong')).status, 400);
     const unsigned = await fetch(`${app.base}/api/tamamo/webhook`, { method: 'POST', body: JSON.stringify(confirmed()) });
     assert.equal(unsigned.status, 400);
-    assert.equal(app.ledger.grantsFor('p_player_a').length, 0);
+    assert.equal((await app.ledger.grantsFor('p_player_a')).length, 0);
   } finally {
     await app.close();
   }
@@ -119,7 +123,7 @@ test('failed, expired and test events deliver nothing', async () => {
     await deliver(app.base, confirmed({ id: 'evt_e', event: 'payment.expired', paymentId: 'pay_2' }));
     const ping = await deliver(app.base, { id: 'evt_t', event: 'webhook.test' });
     assert.equal(ping.status, 200);
-    assert.equal(app.ledger.grantsFor('p_player_a').length, 0);
+    assert.equal((await app.ledger.grantsFor('p_player_a')).length, 0);
   } finally {
     await app.close();
   }
@@ -131,7 +135,7 @@ test('a confirmed payment for an item this build does not sell is acknowledged, 
     const response = await deliver(app.base, confirmed({ externalProductId: 'golden_rod' }));
     assert.equal(response.status, 200); // a retry would not help, so do not ask for one
     assert.equal((await response.json()).outcome, 'unknown_product');
-    assert.equal(app.ledger.grantsFor('p_player_a').length, 0);
+    assert.equal((await app.ledger.grantsFor('p_player_a')).length, 0);
   } finally {
     await app.close();
   }
@@ -257,6 +261,72 @@ test('config and the manifest never carry a secret', async () => {
     const text = JSON.stringify(config) + (await (await fetch(config.manifestUrl.replace('https://fish.example', app.base))).text());
     assert.ok(!text.includes('tm_test_sk_'), 'the secret key must never reach the browser');
     assert.ok(!text.includes('whsec_'), 'the webhook secret must never reach the browser');
+  } finally {
+    await app.close();
+  }
+});
+
+/** initData as the Mini App would send it for Telegram user `id`, signed with `token`. */
+function initData(id, { token = BOT_TOKEN, age = 60 } = {}) {
+  const authDate = String(Math.floor(Date.now() / 1000) - age);
+  return signInitData({ auth_date: authDate, query_id: 'AAE1', user: JSON.stringify({ id, first_name: 'Ann' }) }, token);
+}
+
+test('inside Telegram the player is their Telegram account, proven by signed initData', async () => {
+  const app = await start({ 'POST /api/v1/payments': { id: 'pay_t', clientSecret: 's' } }, { TELEGRAM_BOT_TOKEN: BOT_TOKEN, TELEGRAM_PURCHASES: 'true' });
+  try {
+    const headers = { 'X-Telegram-Init-Data': initData(777) };
+    const inventory = await fetch(`${app.base}/api/shop/inventory`, { headers });
+    assert.equal((await inventory.json()).playerId, 'tg_777');
+    assert.equal(inventory.headers.get('set-cookie'), null, 'no cookie: the Telegram account is the identity');
+    const buy = await fetch(`${app.base}/api/shop/buy`, {
+      method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ productId: 'kitsune_kasa' }),
+    });
+    assert.equal(buy.status, 200);
+    const create = app.calls.find((c) => c.key === 'POST /api/v1/payments');
+    assert.equal(JSON.parse(create.init.body).playerId, 'tg_777');
+    assert.equal((await (await fetch(`${app.base}/api/shop/config`)).json()).telegram, true);
+  } finally {
+    await app.close();
+  }
+});
+
+test('forged, expired or unverifiable Telegram initData is refused, never downgraded to a cookie', async () => {
+  const app = await start({}, { TELEGRAM_BOT_TOKEN: BOT_TOKEN, TELEGRAM_PURCHASES: 'true' });
+  try {
+    const status = async (data) => (await fetch(`${app.base}/api/shop/inventory`, { headers: { 'X-Telegram-Init-Data': data } })).status;
+    assert.equal(await status(initData(777, { token: '999:someone-elses-bot' })), 401);
+    assert.equal(await status(initData(777, { age: 2 * 86400 })), 401);
+    assert.equal(await status(initData(777).replace('777', '778')), 401); // tampered after signing
+    assert.equal(await status('user=%7B%22id%22%3A1%7D'), 401); // unsigned
+  } finally {
+    await app.close();
+  }
+  const noToken = await start(); // a server without TELEGRAM_BOT_TOKEN cannot vouch for anyone
+  try {
+    const res = await fetch(`${noToken.base}/api/shop/inventory`, { headers: { 'X-Telegram-Init-Data': initData(777) } });
+    assert.equal(res.status, 401);
+    assert.equal((await (await fetch(`${noToken.base}/api/shop/config`)).json()).telegram, false);
+  } finally {
+    await noToken.close();
+  }
+});
+
+test('with TELEGRAM_PURCHASES off, Telegram players cannot buy but still receive what they paid for', async () => {
+  const app = await start({ 'POST /api/v1/payments': { id: 'pay_t', clientSecret: 's' } }, { TELEGRAM_BOT_TOKEN: BOT_TOKEN });
+  try {
+    const headers = { 'X-Telegram-Init-Data': initData(42) };
+    assert.equal((await (await fetch(`${app.base}/api/shop/config`)).json()).telegram, false);
+    const buy = await fetch(`${app.base}/api/shop/buy`, {
+      method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ productId: 'starter_kit' }),
+    });
+    assert.equal(buy.status, 403);
+    assert.equal((await buy.json()).error, 'TELEGRAM_PURCHASES_DISABLED');
+    assert.equal(app.calls.filter((c) => c.key === 'POST /api/v1/payments').length, 0);
+    // bought while sales were on: still listed, so the game still delivers it
+    await deliver(app.base, confirmed({ playerId: 'tg_42' }));
+    const inventory = await (await fetch(`${app.base}/api/shop/inventory`, { headers })).json();
+    assert.deepEqual(inventory.items.map((g) => g.item), ['kitsune_kasa']);
   } finally {
     await app.close();
   }

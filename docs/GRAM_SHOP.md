@@ -2,8 +2,8 @@
 
 Notable Fishing Terrains sells three items for **GRAM** (TON's coin) with
 [Tamamo Payments](https://tamamogram.com/docs/payments). It is written to be copied: if your game
-is a browser game with a client-side save (three.js, Phaser, PixiJS, a canvas engine) this is the
-whole pattern, end to end, in about 600 lines across both sides.
+is a browser game with a client-side save (three.js, Phaser, PixiJS, a canvas engine), on the web
+or as a Telegram Mini App, this is the whole pattern end to end.
 
 | Item | externalProductId | Price | Kind of item it demonstrates |
 |---|---|---|---|
@@ -22,7 +22,7 @@ know, or Tamamo's own entitlement records read with the secret key.
 
 ```
 player taps "3 GRAM"
-  → server creates the payment (secret key, player from its cookie)  → { id, clientSecret }
+  → server creates the payment (secret key, player = Telegram account or cookie)  → { id, clientSecret }
   → @tamamo/sdk: connect TON wallet, approve one transfer
   → Tamamo verifies the transfer on chain → signed webhook → server records it once
   → game asks GET /api/shop/inventory → delivers what it has not delivered yet
@@ -37,9 +37,11 @@ Read them in this order.
 | `server/src/catalog.js` | The ids the server sells, and "one per player". Prices are set in Tamamo, not here. |
 | `server/src/app.js` `/api/shop/buy` | Creating a payment for an identified player with `TamamoServer.payments.create`, an idempotency key per attempt, refusing items the player already owns. |
 | `server/src/app.js` `/api/tamamo/webhook` | Raw body + `constructWebhookEvent`; 400 on a bad signature; 200 for everything verified, including events that deliver nothing. |
-| `server/src/ledger.js` | Idempotent recording: one row per event id, one grant per payment id, written together. The SQL it maps to is in its header. |
+| `server/db/schema.sql` | The purchase ledger: one row per Tamamo event id, one per payment id. |
+| `server/src/pg-ledger.js` | Idempotent recording in Postgres: claim the event id, insert the purchase, in one transaction; unique keys absorb duplicates and races. (`src/ledger.js` is the same contract over a JSON file, for local runs.) |
+| `server/src/telegram.js` | Verifying a Telegram Mini App's signed `initData`, so a Telegram player is their account. |
 | `server/src/app.js` `inventory()` | Restoring from `tamamo.entitlements.list({ playerId })`, so a lost or late webhook never loses a purchase. |
-| `server/test/shop.test.js` | Every rule above as a test, against a fake Tamamo API. |
+| `server/test/shop.test.js`, `ledger.test.js` | Every rule above as a test, against a fake Tamamo API and (with `TEST_DATABASE_URL`) real Postgres. |
 | `client/src/shop/GramShop.ts` | The client: lazy-loads `@tamamo/sdk` and `@tonconnect/ui`, `tamamo.getProducts()` for names and prices, `tamamo.purchase({ createPayment, onStage })`, then polls the server until the payment shows up. |
 | `client/src/data/gram.ts` | externalProductId → what the item gives in the game. The only game-specific table. |
 | `client/src/state/Store.ts` `deliverGram` | Applying server-listed purchases to the save exactly once per payment id. |
@@ -55,9 +57,19 @@ here is the smallest thing that can hold them: three routes and a webhook, no fr
 client, but then `playerId` is whatever the browser claims. Created on the server, the player id
 comes from the server's own session, so the webhook says truthfully who paid.
 
-**An anonymous cookie as the player.** The game has no accounts. The server issues a random id in an
-`HttpOnly`, `SameSite=Lax` cookie on first contact. Swap `player()` in `app.js` for your real login
-and every purchase follows the player to any device (the entitlements call restores them).
+**The Telegram account as the player, in Telegram.** Inside the Mini App every shop request carries
+`Telegram.WebApp.initData`, which Telegram signs with a key derived from the bot token. The server
+checks the signature and freshness and uses `tg_<user id>`, so purchases are stored against the
+Telegram account and follow it to every device; a forged or stale initData gets a 401, never a
+fallback identity.
+
+**An anonymous cookie as the player, on the web.** The web version has no accounts, so the server
+issues a random id in an `HttpOnly`, `SameSite=Lax` cookie on first contact. Swap `player()` in
+`app.js` for your real login and every purchase follows the player to any device.
+
+**Postgres for the record of purchases.** Two tables with unique keys on event id and payment id do
+all the deduplication, so any number of server instances can take webhooks at once, and nothing is
+lost when a host replaces its disk. Tamamo's entitlements remain the backstop either way.
 
 **One origin for the game and the shop.** The game is served statically and the server is mounted
 on `/api` of the same domain (Vite's proxy in development, an App Platform route in production). No
@@ -77,10 +89,13 @@ deliver. Change a price in the dashboard and every player sees it; the client ne
 scales stay drop-only, as `ARCHITECTURE.md` §5 promises, and the rod finish changes how the rod
 looks, never how it fishes.
 
-**Never inside Telegram.** Telegram requires digital goods sold in a Mini App to be paid with
-Telegram Stars. `GramShop.available` is false when the game runs in Telegram, so the GRAM tab, the
-GRAM-only hat and every request to the shop are absent there. The SDK would refuse with
-`TELEGRAM_STARS_REQUIRED` anyway.
+**Inside Telegram only when you opt in.** Telegram's developer terms say digital goods sold inside a
+Mini App must be paid with Telegram Stars (and that anything sold elsewhere should also be buyable
+with Stars there). Many TON games sell for TON in their Mini Apps regardless, so this is a choice for
+the game's owner, made with two flags: `VITE_GRAM_SHOP_IN_TELEGRAM` in the build and
+`TELEGRAM_PURCHASES` on the server. With either off, the GRAM tab, the GRAM-only hat and every shop
+request are absent in Telegram; with both on, the game passes `allowInsideTelegramMiniApp` to the
+SDK, which otherwise refuses with `TELEGRAM_STARS_REQUIRED`.
 
 **Off unless configured.** Without `VITE_GRAM_SHOP_API` at build time the game is exactly the static
 site it was: the SDK and TON Connect sit in lazy chunks that are never fetched.
@@ -89,7 +104,8 @@ site it was: the SDK and TON Connect sit in lazy chunks that are never fetched.
 
 1. Copy `server/` and replace `catalog.js` with your items. Run `npm run setup-products` once.
 2. Replace `player()` in `app.js` with your authentication, if you have one.
-3. Replace `Ledger` with your database (two tables, unique keys on event id and payment id).
+3. Point `DATABASE_URL` at your Postgres (or port `PgLedger` to your database: two tables, unique
+   keys on event id and payment id).
 4. Copy `client/src/shop/GramShop.ts` as is; write your own `data/gram.ts` and a `deliverGram` that
    applies an item to your save, once per payment id.
 5. Draw `GramShop.view` in your UI: the product list, `busy.text` while a purchase runs, and

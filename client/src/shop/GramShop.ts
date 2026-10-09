@@ -1,4 +1,4 @@
-// The GRAM shop: sells a few items for GRAM with Tamamo Payments, on the web version of the game.
+// The GRAM shop: sells a few items for GRAM with Tamamo Payments.
 //
 // Who is trusted for what:
 //   1. The shop server (server/) creates the payment for this player with its secret key and
@@ -8,9 +8,12 @@
 //   4. The server records the purchase. The game asks it what this player owns and delivers that
 //      (Store.deliverGram). `purchase()` resolving only means "go and ask the server".
 //
-// Off unless VITE_GRAM_SHOP_API is set at build time, and always off inside Telegram: Telegram
-// requires digital goods sold in a Mini App to be paid in Stars. The SDK and TON Connect are
-// loaded on first use, so the game's own bundle (and every Telegram player) never downloads them.
+// Off unless VITE_GRAM_SHOP_API is set at build time. Inside the Telegram Mini App it also needs
+// VITE_GRAM_SHOP_IN_TELEGRAM=true here and TELEGRAM_PURCHASES=true on the server: Telegram's terms
+// ask for Stars for digital goods sold in Mini Apps, so selling for GRAM there is an explicit
+// choice (docs/GRAM_SHOP.md). In Telegram the player is their Telegram account: every request
+// carries the Mini App's signed initData, which the server verifies.
+// The SDK and TON Connect are loaded on first use, so the game's own bundle never includes them.
 
 import type { Product, PurchaseStage, Tamamo, TamamoError as TamamoErrorType } from '@tamamo/sdk';
 import type { GramGrant } from '../data/gram';
@@ -18,6 +21,13 @@ import { tg } from '../telegram';
 
 /** Where the shop server is mounted, e.g. "/api" (same origin, so its cookie just works). */
 const API = (import.meta.env.VITE_GRAM_SHOP_API as string | undefined)?.replace(/\/$/, '');
+/** Sell inside the Telegram Mini App too (off by default; the server must agree, see open()). */
+const IN_TELEGRAM = import.meta.env.VITE_GRAM_SHOP_IN_TELEGRAM === 'true';
+/** The Mini App's t.me link, so a wallet app sends the player back into Telegram after approving. */
+const TELEGRAM_APP_URL = import.meta.env.VITE_TELEGRAM_APP_URL as `${string}://${string}` | undefined;
+
+/** Who the player is, for the shop server: Telegram's signed initData inside the Mini App, else the cookie. */
+const identity = (): Record<string, string> => (tg?.initData ? { 'X-Telegram-Init-Data': tg.initData } : {});
 
 /** The SDK's stages, then ours: waiting for the server to list it, it arrived, still on its way, or it failed. */
 export type ShopStage = PurchaseStage | 'delivering' | 'delivered' | 'pending' | 'error';
@@ -43,13 +53,15 @@ interface ShopConfig {
   apiBaseUrl: string;
   manifestUrl: string;
   items: string[];
+  /** The server sells to Telegram players (TELEGRAM_PURCHASES and a bot token). */
+  telegram: boolean;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class GramShop {
-  /** Built with a shop server, and not running inside Telegram. */
-  static readonly available = !!API && !tg;
+  /** Built with a shop server, and (inside Telegram) built to sell there too. */
+  static readonly available = !!API && (!tg || IN_TELEGRAM);
 
   readonly view: ShopView = { status: 'idle', note: '', mode: null, products: [], owned: new Set(), busy: null };
   /** The view changed: redraw. */
@@ -70,7 +82,7 @@ export class GramShop {
     if (!GramShop.available) return Promise.resolve([]);
     this.syncing ??= (async () => {
       try {
-        const res = await fetch(`${API}/shop/inventory`, { credentials: 'same-origin' });
+        const res = await fetch(`${API}/shop/inventory`, { credentials: 'same-origin', headers: identity() });
         if (!res.ok) return [];
         const { items } = (await res.json()) as { items: GramGrant[] };
         this.view.owned = new Set(items.map((g) => g.item));
@@ -94,7 +106,9 @@ export class GramShop {
       const res = await fetch(`${API}/shop/config`, { credentials: 'same-origin' });
       if (!res.ok) throw new Error(`shop config: HTTP ${res.status}`);
       this.config = (await res.json()) as ShopConfig;
-      if (!this.config.enabled) return this.set({ status: 'closed', note: 'The GRAM shop is not open yet. Check back soon!' });
+      if (!this.config.enabled || (tg && !this.config.telegram)) {
+        return this.set({ status: 'closed', note: 'The GRAM shop is not open yet. Check back soon!' });
+      }
       const { tamamo } = await this.loadSdk();
       const products = await tamamo.getProducts();
       const known = new Set(this.config.items);
@@ -127,7 +141,7 @@ export class GramShop {
           const res = await fetch(`${API}/shop/buy`, {
             method: 'POST',
             credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json', 'Idempotency-Key': attempt },
+            headers: { ...identity(), 'Content-Type': 'application/json', 'Idempotency-Key': attempt },
             body: JSON.stringify({ productId: item }),
           });
           const body = await res.json().catch(() => ({}));
@@ -147,7 +161,8 @@ export class GramShop {
     } catch (err) {
       const code = err instanceof TamamoError ? err.code : '';
       const text = code === 'ALREADY_OWNED' ? 'You already own this one.'
-        : code === 'SHOP_NOT_CONFIGURED' ? 'The shop is closed right now. Nothing was charged.'
+        : code === 'SHOP_NOT_CONFIGURED' || code === 'TELEGRAM_PURCHASES_DISABLED' ? 'The shop is closed right now. Nothing was charged.'
+        : code === 'AUTHENTICATION_REQUIRED' ? 'We could not confirm your Telegram account. Reopen the game and try again.'
         : err instanceof TamamoError ? err.playerMessage
         : 'Something went wrong. Nothing was charged — please try again.';
       if (!(err instanceof TamamoError)) console.error(err);
@@ -165,12 +180,18 @@ export class GramShop {
     const config = this.config!;
     this.sdk ??= Promise.all([import('@tamamo/sdk'), import('@tonconnect/ui')]).then(([sdk, ton]) => {
       // TON Connect draws its own wallet picker above the canvas; the SDK opens it when needed.
-      const tonConnectUI = new ton.TonConnectUI({ manifestUrl: config.manifestUrl });
+      const tonConnectUI = new ton.TonConnectUI({
+        manifestUrl: config.manifestUrl,
+        ...(tg && TELEGRAM_APP_URL ? { actionsConfiguration: { twaReturnUrl: TELEGRAM_APP_URL } } : {}),
+      });
       const tamamo = new sdk.Tamamo({
         publishableKey: config.publishableKey,
         projectId: config.projectId || undefined,
         apiBaseUrl: config.apiBaseUrl,
         tonConnectUI,
+        // The SDK refuses inside a Mini App unless told otherwise. We only get here when both the
+        // build (VITE_GRAM_SHOP_IN_TELEGRAM) and the server (TELEGRAM_PURCHASES) opted in.
+        allowInsideTelegramMiniApp: !!tg,
       });
       return { tamamo, TamamoError: sdk.TamamoError, stageLabel: sdk.stageLabel };
     });

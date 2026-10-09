@@ -71,7 +71,7 @@ const ICON_OF: Record<string, string> = {
 const GEAR_ICON: Record<GearKind, string> = { rod: icon.rod, reel: icon.reel, lure: icon.lure, hook: icon.anvil };
 /** For text that comes from outside the game (Tamamo product names and descriptions). */
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-/** GRAM-shop hats only exist where the shop does: hidden in Telegram and in builds without one. */
+/** GRAM-shop hats only exist where the shop does: hidden in builds without one, and in Telegram unless it sells there. */
 const hatShown = (hat: HatDef, owned: string[]) => !hat.gram || GramShop.available || owned.includes(hat.id);
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 /** Every species has its own illustration (see fishArt.ts). */

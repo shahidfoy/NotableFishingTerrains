@@ -2,7 +2,9 @@ import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { TamamoServer, TamamoError, constructWebhookEvent } from '@tamamo/sdk/server';
 import { CATALOG, isItem } from './catalog.js';
-import { Ledger } from './ledger.js';
+import { FileLedger } from './ledger.js';
+import { PgLedger, pgOptions } from './pg-ledger.js';
+import { telegramUserId } from './telegram.js';
 
 /**
  * The GRAM shop backend. Plain node:http, so there is nothing to read but the payment flow:
@@ -25,21 +27,35 @@ export function createApp(env = process.env, options = {}) {
     apiBaseUrl: env.TAMAMO_API_URL || 'https://tamamogram.com',
     publicUrl: (env.PUBLIC_URL || 'http://localhost:5173').replace(/\/$/, ''),
     iconUrl: env.TONCONNECT_ICON_URL || 'https://tamamogram.com/tamamo-icon-512.png',
+    // Selling inside the Telegram Mini App: off unless TELEGRAM_PURCHASES=true, and it needs the bot
+    // token, which is how the server checks who a Telegram player is.
+    botToken: env.TELEGRAM_BOT_TOKEN ?? '',
+    telegramPurchases: env.TELEGRAM_PURCHASES === 'true',
   };
   const secure = config.publicUrl.startsWith('https://');
-  const ledger = options.ledger ?? new Ledger(env.DATA_FILE || 'data/shop.json');
+  // Postgres when DATABASE_URL is set (production); otherwise a JSON file, for local development.
+  const ledger = options.ledger
+    ?? (env.DATABASE_URL ? new PgLedger(pgOptions(env)) : new FileLedger(env.DATA_FILE || 'data/shop.json'));
   const tamamo = config.secretKey
     ? new TamamoServer({ secretKey: config.secretKey, apiBaseUrl: config.apiBaseUrl, fetch: options.fetch })
     : null;
   const log = options.log ?? console;
 
   /**
-   * Who is buying. The game has no accounts yet, so a player is an anonymous id in an HttpOnly
-   * cookie, issued on first contact. Tamamo only needs a stable id it can hand back in the webhook:
-   * a game with real sign-in passes its own user id here instead, and gets restore-on-any-device
-   * for free from the entitlements call below.
+   * Who is buying, or null when the request claims an identity it cannot prove (answer 401).
+   *
+   * Tamamo only needs a stable id it can hand back in the webhook. Inside Telegram that is the
+   * player's Telegram account, proven by the Mini App's signed initData, so purchases follow them
+   * to every device. On the web the game has no accounts yet, so a player is an anonymous id in an
+   * HttpOnly cookie, issued on first contact. A game with real sign-in passes its own user id here
+   * instead, and gets restore-on-any-device for free from the entitlements call below.
    */
   function player(req, res) {
+    const initData = req.headers['x-telegram-init-data'];
+    if (initData) {
+      const id = telegramUserId(String(initData), config.botToken);
+      return id === null ? null : `tg_${id}`;
+    }
     const existing = cookie(req, 'nft_player');
     if (existing && /^p_[A-Za-z0-9_-]{22}$/.test(existing)) return existing;
     const id = `p_${randomBytes(16).toString('base64url')}`;
@@ -58,7 +74,7 @@ export function createApp(env = process.env, options = {}) {
     if (tamamo) {
       try {
         for (const entitlement of await tamamo.entitlements.list({ playerId })) {
-          if (ledger.restore(entitlement)) {
+          if (await ledger.restore(entitlement)) {
             log.info(`Delivered ${entitlement.paymentId} (${entitlement.externalProductId}) from Tamamo's entitlements; the webhook has not arrived yet`);
           }
         }
@@ -82,7 +98,8 @@ export function createApp(env = process.env, options = {}) {
           log.warn(`Rejected webhook: ${error.message}`);
           return send(res, 400, { error: 'invalid signature' });
         }
-        const outcome = ledger.applyEvent(event);
+        // If the ledger throws (database down), the 500 below makes Tamamo retry the delivery later.
+        const outcome = await ledger.applyEvent(event);
         log.info(`Webhook ${event.id} ${event.event} ${event.paymentId ?? ''} -> ${outcome}`);
         if (outcome === 'unknown_product' || outcome === 'no_player') {
           // Paid, but not deliverable by this build. Still answer 200 (a retry cannot fix it), and
@@ -101,6 +118,8 @@ export function createApp(env = process.env, options = {}) {
           projectId: config.projectId,
           apiBaseUrl: config.apiBaseUrl,
           manifestUrl: `${config.publicUrl}/api/shop/tonconnect-manifest.json`,
+          // whether this server sells to Telegram players; without it the Mini App keeps the shop closed
+          telegram: config.telegramPurchases && Boolean(config.botToken),
           items: Object.keys(CATALOG),
         });
       }
@@ -111,6 +130,7 @@ export function createApp(env = process.env, options = {}) {
 
       if (req.method === 'GET' && url.pathname === '/api/shop/inventory') {
         const playerId = player(req, res);
+        if (!playerId) return send(res, 401, { error: 'AUTHENTICATION_REQUIRED', message: 'Telegram sign-in could not be verified' });
         return send(res, 200, { playerId, items: await inventory(playerId) });
       }
 
@@ -122,6 +142,11 @@ export function createApp(env = process.env, options = {}) {
           return send(res, 415, { error: 'INVALID_REQUEST', message: 'Send JSON' });
         }
         const playerId = player(req, res);
+        if (!playerId) return send(res, 401, { error: 'AUTHENTICATION_REQUIRED', message: 'Telegram sign-in could not be verified' });
+        // Inventory stays open to Telegram players either way, so turning sales off never strands a purchase.
+        if (playerId.startsWith('tg_') && !config.telegramPurchases) {
+          return send(res, 403, { error: 'TELEGRAM_PURCHASES_DISABLED', message: 'GRAM purchases are not enabled inside Telegram' });
+        }
         let body;
         try {
           body = JSON.parse((await readBody(req)) || '{}');
@@ -130,7 +155,7 @@ export function createApp(env = process.env, options = {}) {
         }
         const productId = body.productId;
         if (!isItem(productId)) return send(res, 400, { error: 'INVALID_PRODUCT', message: 'Unknown item' });
-        if (CATALOG[productId].once && ledger.owns(playerId, productId)) {
+        if (CATALOG[productId].once && await ledger.owns(playerId, productId)) {
           return send(res, 409, { error: 'ALREADY_OWNED', message: 'You already own this item' });
         }
         // The client sends a fresh id per purchase attempt; scoping it to the player means a retried

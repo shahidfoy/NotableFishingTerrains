@@ -1,9 +1,9 @@
 # GRAM shop server
 
 The small backend behind the game's **GRAM** tab. It sells three items with
-[Tamamo Payments](https://tamamogram.com/docs/payments) and is meant to be read and copied: about
-300 lines of plain `node:http`, one dependency (`@tamamo/sdk`), and a test for every rule that keeps
-money safe.
+[Tamamo Payments](https://tamamogram.com/docs/payments), on the web and (opt-in) inside the Telegram
+Mini App, and records every purchase in Postgres. It is meant to be read and copied: plain
+`node:http`, two dependencies (`@tamamo/sdk`, `pg`), and a test for every rule that keeps money safe.
 
 | externalProductId | Item | Price | What the player gets |
 |---|---|---|---|
@@ -21,7 +21,7 @@ scales are never for sale (see `docs/ARCHITECTURE.md` §5: no pay-to-win).
  ─────────────────────────────────            ─────────────────────────              ──────
  tap "3 GRAM"
    tamamo.purchase({ createPayment }) ──────▶ POST /api/shop/buy
-                                               player from the cookie
+                                               player: Telegram account or cookie
                                                tamamo.payments.create(...) ─────────▶ payment
                        { id, clientSecret } ◀─
    TON Connect: connect, approve ───────────────────────────────────────────────────▶ verifies the
@@ -38,10 +38,11 @@ Three things carry the weight:
 
 1. **The server creates the payment** (`src/app.js`, `/api/shop/buy`) for the player it identified.
    The secret key never leaves it; the browser gets the payment's `id` and `clientSecret` and nothing
-   else. The player id comes from the cookie, never from the request body.
+   else. The player id is never taken from the request body: inside Telegram it is the player's
+   Telegram account (`tg_<user id>`, from initData signed by Telegram), on the web an anonymous cookie.
 2. **Only a verified webhook (or Tamamo's own record) delivers.** `constructWebhookEvent` checks the
-   signature against the *raw* body. `src/ledger.js` records each event id and each payment id once,
-   so a retried or replayed webhook never delivers twice. The game delivers what the server lists,
+   signature against the *raw* body. The ledger (`purchases` in Postgres) records each event id and
+   each payment id once, so a retried, replayed or concurrent webhook never delivers twice. The game delivers what the server lists,
    never what the purchase flow said in the browser.
 3. **Delivery cannot get lost.** `/api/shop/inventory` merges the ledger with
    `tamamo.entitlements.list({ playerId })`. A webhook that is misconfigured, still retrying, or that
@@ -83,8 +84,49 @@ once, keyed by payment id, and `client/src/data/gram.ts` says what each item giv
    **Simulate → Confirm**. The item appears in the game within a few seconds either way.
 
 ```bash
-npm test    # webhook signatures, duplicates, failed/expired events, restore, no secrets in /config
+npm test    # webhook signatures, duplicates, failed/expired events, restore, Telegram identity, no secrets in /config
+TEST_DATABASE_URL=postgres://shop:shop@localhost:5432/shop npm test   # also runs the ledger tests against Postgres
 ```
+
+## Purchases database (Postgres)
+
+Set `DATABASE_URL` and the server records purchases in Postgres, creating its two tables on start
+from [`db/schema.sql`](db/schema.sql) (idempotent, so restarts and extra instances are fine):
+
+| Table | One row per | Why |
+|---|---|---|
+| `tamamo_events` | Tamamo webhook event id | A redelivered event is recognised and ignored |
+| `purchases` | Tamamo payment id | `player_id`, `item`, `amount` (nanograms), `mode`, `source`, `granted_at`: one payment can never deliver twice |
+
+A Telegram player's purchases are rows with `player_id = 'tg_<telegram user id>'`, so they follow the
+account to every device; a quick look at what someone owns is
+`select item, granted_at from purchases where player_id = 'tg_123456789'`.
+
+Locally, `docker compose up -d` in this folder starts Postgres 16 and
+`DATABASE_URL=postgres://shop:shop@localhost:5432/shop` points at it. Without `DATABASE_URL` the server
+falls back to a JSON file (`DATA_FILE`), which is only for local development on one instance.
+
+## Selling inside the Telegram Mini App (opt-in)
+
+Off by default, and it takes three settings:
+
+| Where | Setting |
+|---|---|
+| Client build | `VITE_GRAM_SHOP_IN_TELEGRAM=true` (and optionally `VITE_TELEGRAM_APP_URL=https://t.me/<bot>/<app>`, so external wallet apps send the player back into Telegram) |
+| Server | `TELEGRAM_PURCHASES=true` |
+| Server | `TELEGRAM_BOT_TOKEN` (from @BotFather) |
+
+Inside Telegram every shop request carries `Telegram.WebApp.initData`. The server checks its
+signature with the bot token (`src/telegram.js`) and refuses anything forged, tampered with or older
+than a day, so nobody can buy as, or read the purchases of, another Telegram account. If either flag
+is off the shop shows as closed in Telegram; turning `TELEGRAM_PURCHASES` off later never strands a
+purchase, because the inventory stays readable.
+
+**Know the trade-off.** Telegram's developer terms still say digital goods sold inside Mini Apps must
+be paid with Telegram Stars, and that items sold elsewhere should also be buyable with Stars in the
+Mini App. Plenty of TON games sell for TON anyway, and Telegram mandates TON Connect for crypto in
+Mini Apps, but the written rule is there and enforcement is Telegram's call, which is why this is a
+flag and not the default.
 
 ## Configuration
 
@@ -97,11 +139,16 @@ npm test    # webhook signatures, duplicates, failed/expired events, restore, no
 | `PUBLIC_URL` | no | The https origin the game is served from. Used for the TON Connect manifest and the `Secure` cookie flag. |
 | `TONCONNECT_ICON_URL` | no | The icon wallets show; defaults to Tamamo's. |
 | `TAMAMO_API_URL` | no | Defaults to `https://tamamogram.com`. |
-| `DATA_FILE` | no | Where the ledger is written. Default `data/shop.json`. |
+| `DATABASE_URL` | **yes** | Postgres connection string. Set it in production. |
+| `DATABASE_CA_CERT` | no | The managed database's CA certificate (PEM), to verify its TLS. |
+| `DATA_FILE` | no | Without `DATABASE_URL`: the JSON file purchases go to. Default `data/shop.json`. |
+| `TELEGRAM_PURCHASES` | no | `true` to sell inside the Telegram Mini App. Default off. |
+| `TELEGRAM_BOT_TOKEN` | **yes** | Verifies Telegram players' initData. Needed for Telegram sales. |
 | `PORT` | no | Default 8787. |
 
-The game itself only needs `VITE_GRAM_SHOP_API` at build time (`client/.env.example`). Without it the
-shop is not built in: no requests, no GRAM tab.
+The game itself only needs `VITE_GRAM_SHOP_API` at build time (`client/.env.example`), plus
+`VITE_GRAM_SHOP_IN_TELEGRAM` to sell inside Telegram. Without `VITE_GRAM_SHOP_API` the shop is not
+built in: no requests, no GRAM tab.
 
 ## Deploy (DigitalOcean App Platform)
 
@@ -126,18 +173,26 @@ services:
       - { path: /api, preserve_path_prefix: true }
     envs:
       - { key: PUBLIC_URL, value: "${APP_URL}" }
+      - { key: DATABASE_URL, value: "${shop-db.DATABASE_URL}" }
+      - { key: DATABASE_CA_CERT, value: "${shop-db.CA_CERT}" }
       - { key: TAMAMO_PUBLISHABLE_KEY, value: tm_test_pk_... }
       - { key: TAMAMO_SECRET_KEY, type: SECRET, value: tm_test_sk_... }
       - { key: TAMAMO_WEBHOOK_SECRET, type: SECRET, value: whsec_... }
+      # only to sell inside Telegram (and VITE_GRAM_SHOP_IN_TELEGRAM=true on the static site)
+      - { key: TELEGRAM_PURCHASES, value: "false" }
+      - { key: TELEGRAM_BOT_TOKEN, type: SECRET, value: "123456:..." }
+databases:
+  - name: shop-db
+    engine: PG
+    production: true   # a managed cluster; a dev database is fine for testing
 ```
 
 Then register `https://<your app>/api/tamamo/webhook` in the dashboard (test and live separately).
 
-**The ledger file and production.** App Platform's disk is wiped on every deploy. Purchases survive
-that anyway (the inventory endpoint re-reads them from Tamamo's entitlements), but run exactly one
-instance of this service, and before going live replace `Ledger` with a real database: the two
-tables are in the comment at the top of `src/ledger.js`. When the game gains a server-side save
-(Phase 2), deliver into it straight from the webhook and drop the client-side `deliverGram` step.
+With `DATABASE_URL` set the service can run any number of instances. (Without it, App Platform's
+disk is wiped on every deploy; purchases still survive because the inventory endpoint re-reads them
+from Tamamo's entitlements, but use the database.) When the game gains a server-side save (Phase 2),
+deliver into it straight from the webhook and drop the client-side `deliverGram` step.
 
 ## Going live
 
@@ -153,9 +208,10 @@ tables are in the comment at the top of `src/ledger.js`. When the game gains a s
 - Items are delivered only for a verified `payment.confirmed` (or an un-revoked Tamamo entitlement),
   idempotently on the event id *and* the payment id.
 - Prices are whatever Tamamo says. The client never computes or sends one.
-- **No GRAM purchases inside Telegram.** Telegram requires digital goods sold in a Mini App to be paid
-  with Telegram Stars, so the game hides the GRAM shop there entirely (and the SDK refuses with
-  `TELEGRAM_STARS_REQUIRED` as a backstop). GRAM is for the web version.
+- **Inside Telegram only on purpose.** The shop is hidden in the Mini App unless both the build and
+  the server opt in (above), and the SDK refuses with `TELEGRAM_STARS_REQUIRED` unless the game
+  passes `allowInsideTelegramMiniApp`. A Telegram player is who Telegram's signature says, never who
+  the request claims.
 
 More: [integration guide for agents](https://tamamogram.com/docs/ai-integration.md) ·
 [webhooks](https://tamamogram.com/docs/payments/webhooks.md) ·
