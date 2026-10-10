@@ -1,5 +1,7 @@
-// Player-owned boats working salvage loops around the base (the visual side of the material
-// hauls they bring home), plus a few seagulls for life.
+// Player-owned boats roaming the waters around the base (the visual side of the material hauls
+// they bring home), plus a few seagulls for life. Each boat steers like a little autonomous
+// vessel: it picks a spot out on the water, sails there with a limited turn rate, keeps clear of
+// the base, and gives way to the other boats (turning to starboard and easing off when one is ahead).
 
 import * as THREE from 'three';
 import { Store } from '../state/Store';
@@ -7,22 +9,44 @@ import { Particles } from '../world/Effects';
 import { Kit, disposeGroup } from '../world/Kit';
 import { buildBoat } from './boatModels';
 
-interface Sailing { id: string; key: string; obj: THREE.Group; length: number; radius: number; speed: number; lane: number; angle: number; wobble: number; wakeT: number }
+interface Sailing {
+  id: string;
+  key: string;
+  obj: THREE.Group;
+  length: number;
+  x: number;
+  z: number;
+  /** Direction of travel on the water: forward is (cos dir, sin dir) in x/z. */
+  dir: number;
+  /** Current and cruising speed, m/s. */
+  speed: number;
+  cruise: number;
+  /** Where it is heading, and how long it has been trying to get there. */
+  goalX: number;
+  goalZ: number;
+  goalT: number;
+  /** Smoothed turn rate, for leaning into turns. */
+  yawRate: number;
+  wobble: number;
+  wakeT: number;
+}
 
-const ROUTES = [26, 32, 38, 44, 50, 56];
+/** How far past the base's keep-out ring the boats roam. */
+const ROAM = 42;
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 
 export class Boats {
   group = new THREE.Group();
   private list: Sailing[] = [];
 
-  /** `extent` is how far the base (docks included) reaches, so boats loop outside all of it. */
+  /** `extent` is how far the base (docks and moored ship included) reaches; boats stay outside it. */
   constructor(private store: Store, private particles: Particles, private extent: () => number) {
     this.sync();
   }
 
-  /** Radius of a boat's loop: its usual lane, or just outside the base when a dock reaches further. */
-  private laneRadius(lane: number) {
-    return Math.max(ROUTES[lane % ROUTES.length], this.extent() + 7 + (lane % ROUTES.length) * 3);
+  /** Closest a boat's hull should come to the base centre. */
+  private get inner() {
+    return Math.max(24, this.extent() + 4);
   }
 
   /** Where a boat currently is, so its haul can float above it. */
@@ -52,31 +76,136 @@ export class Boats {
         s.key = key;
         s.length = model.length;
       } else {
-        s = { id: b.id, key, obj: model.group, length: model.length, radius: this.laneRadius(i), lane: i, speed: 0, angle: Math.PI / 2 + i * 1.7, wobble: Math.random() * 10, wakeT: 0 };
+        // spread new boats around the base, each already under way on a tangent
+        const a = Math.PI / 2 + i * 2.4;
+        const r = this.inner + 6 + (i % 4) * 7;
+        s = { id: b.id, key, obj: model.group, length: model.length, x: Math.cos(a) * r, z: Math.sin(a) * r, dir: a + Math.PI / 2, speed: 0, cruise: 0, goalX: 0, goalZ: 0, goalT: 0, yawRate: 0, wobble: Math.random() * 10, wakeT: 0 };
+        this.pickGoal(s);
         this.list.push(s);
       }
-      s.speed = (3.2 + b.level * 0.35) * (i % 2 ? -1 : 1); // metres per second along the loop
+      s.cruise = 3.2 + b.level * 0.35;
       this.group.add(s.obj);
     });
   }
 
+  /** A fresh spot on the water, roughly ahead and out of the base's way, so routes wander naturally. */
+  private pickGoal(s: Sailing) {
+    const inner = this.inner;
+    const here = Math.atan2(s.z, s.x);
+    // carry on around in whichever way the boat is already going, with plenty of variety
+    const around = Math.sign(Math.sin(s.dir - here)) || 1;
+    const a = here + around * (0.5 + Math.random() * 1.1) + (Math.random() - 0.5) * 0.6;
+    const r = inner + 6 + Math.random() * ROAM;
+    s.goalX = Math.cos(a) * r;
+    s.goalZ = Math.sin(a) * r;
+    s.goalT = 0;
+  }
+
   update(dt: number, t: number) {
+    const inner = this.inner;
     for (const s of this.list) {
-      // drift toward the lane radius, and slow the turn as the loop widens so the boat's speed stays put
-      s.radius += (this.laneRadius(s.lane) - s.radius) * Math.min(1, dt * 0.6);
-      s.angle += (s.speed / s.radius) * dt;
-      const r = s.radius + Math.sin(s.angle * 3 + s.wobble) * 2.5;
-      const x = Math.cos(s.angle) * r, z = Math.sin(s.angle) * r;
-      // heading = derivative of the path
-      const a2 = s.angle + Math.sign(s.speed) * 0.01;
-      const r2 = s.radius + Math.sin(a2 * 3 + s.wobble) * 2.5;
-      const dx = Math.cos(a2) * r2 - x, dz = Math.sin(a2) * r2 - z;
-      const heading = Math.atan2(-dz, dx);
+      const fx = Math.cos(s.dir), fz = Math.sin(s.dir);
+      const rx = -fz, rz = fx; // starboard
+
+      s.goalT += dt;
+      let gx = s.goalX - s.x, gz = s.goalZ - s.z;
+      const gd = Math.hypot(gx, gz);
+      if (gd < 6 + s.length || s.goalT > 45) this.pickGoal(s);
+      // steering: a pull toward the goal plus pushes away from the base and the other boats
+      let dx = gx / (gd || 1), dz = gz / (gd || 1);
+      let ease = 1;
+
+      // the base: look ahead along the bow, and swing around it rather than into it
+      const look = 5 + s.speed * 2 + s.length;
+      const ax = s.x + fx * look, az = s.z + fz * look;
+      const ar = Math.hypot(ax, az), r = Math.hypot(s.x, s.z);
+      const guard = inner + s.length * 0.5 + 3;
+      if (ar < guard) {
+        const k = (guard - ar) / guard;
+        const nx = ax / (ar || 1), nz = az / (ar || 1);
+        // tangent in the direction the boat is already turning around the base
+        const side = Math.sign(fx * -nz + fz * nx) || 1;
+        dx += (nx * 2 + -nz * side * 2.5) * k * 3;
+        dz += (nz * 2 + nx * side * 2.5) * k * 3;
+      }
+      if (r < inner) {
+        dx += (s.x / (r || 1)) * 4;
+        dz += (s.z / (r || 1)) * 4;
+      }
+
+      // other boats: keep a berth, and give way to anything crossing ahead
+      for (const o of this.list) {
+        if (o === s) continue;
+        const ox = o.x - s.x, oz = o.z - s.z;
+        const d = Math.hypot(ox, oz);
+        const room = (s.length + o.length) * 0.5 + 4;
+        if (d < room * 1.6 && d > 1e-3) {
+          const k = (1 - d / (room * 1.6)) * 2.5;
+          dx -= (ox / d) * k;
+          dz -= (oz / d) * k;
+        }
+        // predict the closest approach over the next few seconds
+        const vx = Math.cos(o.dir) * o.speed - fx * s.speed, vz = Math.sin(o.dir) * o.speed - fz * s.speed;
+        const vv = vx * vx + vz * vz;
+        const tc = vv > 1e-4 ? -(ox * vx + oz * vz) / vv : 0;
+        if (tc > 0 && tc < 5) {
+          const cx = ox + vx * tc, cz = oz + vz * tc;
+          if (Math.hypot(cx, cz) < room) {
+            const ahead = ox * fx + oz * fz;
+            const urgency = 1 - tc / 5;
+            // rules of the road: alter course to starboard
+            dx += rx * urgency * 2.2;
+            dz += rz * urgency * 2.2;
+            // the boat with the other on its starboard bow gives way: it also slows down
+            if (ahead > 0 && ox * rx + oz * rz > -room * 0.5) ease = Math.min(ease, 0.35 + 0.65 * (1 - urgency));
+          }
+        }
+      }
+
+      // turn toward the blended heading at a hull-limited rate; slow for sharp turns
+      const want = Math.atan2(dz, dx);
+      const diff = wrap(want - s.dir);
+      const maxTurn = 0.9 - Math.min(0.45, s.length * 0.04);
+      const turn = THREE.MathUtils.clamp(diff, -maxTurn * dt, maxTurn * dt);
+      s.dir = wrap(s.dir + turn);
+      s.yawRate += (turn / Math.max(dt, 1e-4) - s.yawRate) * Math.min(1, dt * 3);
+      const target = s.cruise * ease * (1 - 0.55 * Math.min(1, Math.abs(diff) / Math.PI));
+      s.speed += (target - s.speed) * Math.min(1, dt * (target < s.speed ? 1.6 : 0.6));
+      s.x += Math.cos(s.dir) * s.speed * dt;
+      s.z += Math.sin(s.dir) * s.speed * dt;
+    }
+
+    // a last guard so hulls never overlap, whatever the steering did
+    for (let i = 0; i < this.list.length; i++) {
+      const a = this.list[i];
+      for (let j = i + 1; j < this.list.length; j++) {
+        const b = this.list[j];
+        const ox = b.x - a.x, oz = b.z - a.z;
+        const d = Math.hypot(ox, oz) || 1e-3;
+        const min = (a.length + b.length) * 0.42 + 0.8;
+        if (d < min) {
+          const p = (min - d) / 2;
+          a.x -= (ox / d) * p; a.z -= (oz / d) * p;
+          b.x += (ox / d) * p; b.z += (oz / d) * p;
+        }
+      }
+    }
+
+    for (const s of this.list) {
+      const r = Math.hypot(s.x, s.z);
+      const floor = inner - 2;
+      if (r < floor) {
+        s.x *= floor / (r || 1);
+        s.z *= floor / (r || 1);
+      }
+      const { x, z } = s;
+      const heading = -s.dir;
+      const lean = THREE.MathUtils.clamp(-s.yawRate * s.speed * 0.03, -0.12, 0.12);
       s.obj.position.set(x, 0.3 + Math.sin(t * 1.7 + s.wobble) * 0.06, z);
-      s.obj.rotation.set(Math.sin(t * 1.3 + s.wobble) * 0.04, heading, Math.sin(t * 1.1 + s.wobble) * 0.03, 'YXZ');
+      s.obj.rotation.set(Math.sin(t * 1.3 + s.wobble) * 0.04 + lean, heading, Math.sin(t * 1.1 + s.wobble) * 0.03, 'YXZ');
 
       s.wakeT += dt;
-      if (s.wakeT > 0.05) {
+      if (s.wakeT > 0.05 && s.speed > 0.6) {
         s.wakeT = 0;
         const fx = Math.cos(heading), fz = -Math.sin(heading);
         const sx = -fz, sz = fx;

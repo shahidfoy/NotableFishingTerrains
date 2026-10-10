@@ -253,6 +253,14 @@ export class Hud {
     this.refresh();
   }
 
+  private focused = false;
+  /** While a line is out, hide what has nothing to do with fishing (materials, modes, side and sea buttons). */
+  focus(on: boolean) {
+    if (on === this.focused) return;
+    this.focused = on;
+    this.el.classList.toggle('fishing', on);
+  }
+
   hint(text: string, tone: 'info' | 'alert' | 'good' | 'bad' = 'info') {
     this.hintEl.textContent = text;
     this.hintEl.className = `hint ${tone} ${text ? '' : 'empty'}`;

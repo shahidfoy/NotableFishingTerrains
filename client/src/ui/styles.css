@@ -270,3 +270,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .steps li.on { color: var(--ink); font-weight: 700; }
 .steps li.done { color: var(--teal); font-weight: 600; }
 .gram-pic { width: 40px; height: 40px; flex: none; border-radius: 10px; border: 2px solid var(--ink); object-fit: cover; }
+
+/* Fishing focus: with a line out, only the catch matters. Coins and the cooler stay; materials,
+   the mode bar, side buttons and the sea controls step aside (faded in place so the action
+   button never jumps under a thumb mid-strike). */
+.modes, .sidebtns, .seabar, .seamap { transition: opacity 0.25s ease, visibility 0.25s; }
+.hud.fishing .pill.mats, .hud.fishing [data-income] { display: none; }
+.hud.fishing .modes, .hud.fishing .sidebtns, .hud.fishing .seabar, .hud.fishing .seamap { opacity: 0; visibility: hidden; pointer-events: none; }
