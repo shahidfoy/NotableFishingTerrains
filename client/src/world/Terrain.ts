@@ -150,6 +150,20 @@ export function createTerrain(): THREE.Mesh {
   return mesh;
 }
 
+/**
+ * The ocean bottom under everything: one wide plane at the abyss that follows the camera like the
+ * water does. Shelves, island slopes and banks all run down onto it, so there is a floor under
+ * every part of the sea and no edge where the shallows simply stop.
+ */
+export function createAbyss(): THREE.Mesh {
+  const geo = new THREE.PlaneGeometry(1600, 1600, 1, 1);
+  geo.rotateX(-Math.PI / 2);
+  const mesh = new THREE.Mesh(geo, underwater(new THREE.MeshStandardMaterial({ color: ABYSS_SAND, roughness: 1 })));
+  mesh.position.y = ABYSS - 0.3;
+  mesh.receiveShadow = false;
+  return mesh;
+}
+
 /** Depth (meters/6) in R, sampled by the water shader for foam; the drawn floor's depth (meters/32)
  *  in G, for its colour and how clear it is. */
 export function createDepthTexture(n = 320): THREE.DataTexture {

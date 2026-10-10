@@ -8,7 +8,7 @@
 // Testing: add ?hour=21.5 to the URL to pin the clock to that local time.
 
 import * as THREE from 'three';
-import { SEA_DEEP_DAY, setSeaDeep } from './Underwater';
+import { setSeaDeep } from './Underwater';
 import type { Water } from './Water';
 
 const DEG = Math.PI / 180;
@@ -172,7 +172,7 @@ export class DayNight {
     (this.scene.fog as THREE.Fog).color.set(s.hor);
     this.tint.set(s.tint);
     this.water.setLight(this.tint, this.lightDir, s.spec);
-    setSeaDeep(mixHex('#0a1f33', SEA_DEEP_DAY, 1 - this.night));
+    setSeaDeep(this.water.deepColor());
 
     const key = `${s.top}${s.mid}${s.hor}`;
     if (key !== this.skyKey) {

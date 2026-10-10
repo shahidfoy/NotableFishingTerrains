@@ -24,7 +24,7 @@ import { IslandItem, IslandTree, Islands } from '../world/Islands';
 import { ISLANDS, generateIslands, islandAt, islandGround, isLand, reach } from '../world/islandField';
 import { SeaLife, Sighting } from '../world/SeaLife';
 import { createReef } from '../world/Reef';
-import { createDepthTexture, createRocks, createTerrain, groundHeight } from '../world/Terrain';
+import { createAbyss, createDepthTexture, createRocks, createTerrain, groundHeight } from '../world/Terrain';
 import { Voyage } from '../world/Voyage';
 import { DECK, hullHalf } from '../city/shipModels';
 import { sonarRange } from '../data/ships';
@@ -75,6 +75,8 @@ export class Game {
   // ---- the open sea
   private islands!: Islands;
   private banks = new Banks();
+  /** The ocean bottom under everything, kept under the camera. */
+  private abyss = createAbyss();
   /** Banks whose landmark has been pointed out this session. */
   private spotted = new Set<string>();
   private seaLife!: SeaLife;
@@ -235,7 +237,7 @@ export class Game {
     s.add(sun, sun.target);
     this.sun = sun;
 
-    s.add(createTerrain(), createRocks(), createReef());
+    s.add(createTerrain(), createRocks(), createReef(), this.abyss);
     this.water = new Water(createDepthTexture(), new THREE.Vector3(-0.6, 1, -0.25).normalize());
     s.add(this.water.mesh);
     // sky, sun or moon, fog and water tint all follow the player's real local time
@@ -1296,6 +1298,7 @@ export class Game {
     if (this.sheetT > 0.5 && ticking) (this.sheetT = 0), this.hud.refresh();
     this.islands.update(dt, this.rig.target);
     this.banks.update(this.rig.target);
+    this.abyss.position.set(Math.round(this.rig.target.x), this.abyss.position.y, Math.round(this.rig.target.z));
     this.water.update(t, this.rig.target, this.islands.nearest, this.banks.nearest);
     this.school.update(dt);
     this.residents.update(dt);
