@@ -6,6 +6,8 @@
 
 import * as THREE from 'three';
 import { mulberry32, noise2, Rng } from '../util/math';
+import type { IslandKind } from '../data/content';
+import { IslandDef, islandR } from './islandField';
 import { REEFS, ROCKS, WORLD, groundHeight } from './Terrain';
 import { underwater } from './Underwater';
 
@@ -314,24 +316,64 @@ function pickWeighted(r: Rng, list: [Piece, number][]) {
 }
 
 // ------------------------------------------------------------------ placement
-export function createReef(): THREE.Group {
-  const group = new THREE.Group();
-  const still = new Map<string, Bed>(), swaying = new Map<string, Bed>();
-  const beds = (x: number, z: number) => {
-    const key = `${Math.floor((x + WORLD / 2) / CHUNK)},${Math.floor((z + WORLD / 2) / CHUNK)}`;
-    if (!still.has(key)) (still.set(key, new Bed()), swaying.set(key, new Bed()));
-    return [still.get(key)!, swaying.get(key)!] as const;
-  };
-  const r = mulberry32(90210);
-  const half = WORLD / 2 - 3;
-  const place = (piece: Piece, x: number, z: number, minDepth = 0.4) => {
-    if (Math.abs(x) > half || Math.abs(z) > half) return;
-    const y = groundHeight(x, z);
+let mats: { still: THREE.Material; sway: THREE.Material } | null = null;
+/** One pair of materials for every reef (home and islands); geometry is per reef. */
+function reefMats() {
+  return (mats ??= {
+    still: underwater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide })),
+    sway: underwater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, side: THREE.DoubleSide }), { sway: true }),
+  });
+}
+
+/** Collects pieces into chunked beds over some ground, then builds them into one group. */
+class Garden {
+  private still = new Map<string, Bed>();
+  private swaying = new Map<string, Bed>();
+
+  constructor(public r: Rng, private ground: (x: number, z: number) => number, private chunkOf: (x: number, z: number) => string) {}
+
+  /** Put a piece on the ground at (x, z) if there is at least `minDepth` of water over it. */
+  place(piece: Piece, x: number, z: number, minDepth = 0.4) {
+    const y = this.ground(x, z);
     const room = -y - 0.3; // keep everything under the surface
-    if (room < minDepth) return;
-    const [b, s] = beds(x, z);
-    piece(b, s, new THREE.Vector3(x, y, z), room, r);
-  };
+    if (!(room >= minDepth)) return;
+    const key = this.chunkOf(x, z);
+    if (!this.still.has(key)) (this.still.set(key, new Bed()), this.swaying.set(key, new Bed()));
+    piece(this.still.get(key)!, this.swaying.get(key)!, new THREE.Vector3(x, y, z), room, this.r);
+  }
+
+  /** A cluster of corals around a boulder. */
+  bommie(cx: number, cz: number, n: number, spread = 2.6) {
+    this.place(pebble, cx, cz);
+    for (let j = 0; j < n; j++) {
+      const a = this.r() * Math.PI * 2, d = 0.4 + this.r() * spread;
+      this.place(pickWeighted(this.r, CORALS), cx + Math.cos(a) * d, cz + Math.sin(a) * d);
+    }
+  }
+
+  build() {
+    const group = new THREE.Group();
+    const { still, sway } = reefMats();
+    for (const [key, b] of this.still) {
+      const a = b.build(still), s = this.swaying.get(key)!.build(sway);
+      if (a) group.add(a);
+      if (s) {
+        // swaying vertices move up to ~0.8 m: pad the bounds so the camera doesn't cull them early
+        s.geometry.boundingSphere!.radius += 1;
+        group.add(s);
+      }
+    }
+    return group;
+  }
+}
+
+/** The home seabed's reef, in world space. */
+export function createReef(): THREE.Group {
+  const half = WORLD / 2 - 3;
+  const g = new Garden(mulberry32(90210), (x, z) => (Math.abs(x) > half || Math.abs(z) > half ? Infinity : groundHeight(x, z)),
+    (x, z) => `${Math.floor((x + WORLD / 2) / CHUNK)},${Math.floor((z + WORLD / 2) / CHUNK)}`);
+  const r = g.r;
+  const place = g.place.bind(g);
 
   // the reef shallows: a dense garden of coral
   for (const reef of REEFS) {
@@ -354,12 +396,7 @@ export function createReef(): THREE.Group {
     const near = k < 22;
     const ba = r() * Math.PI * 2, bd = 11 + r() * 22;
     const cx = near ? Math.cos(ba) * bd : (r() - 0.5) * 2 * half, cz = near ? Math.sin(ba) * bd : (r() - 0.5) * 2 * half;
-    place(pebble, cx, cz);
-    const n = 4 + Math.floor(r() * 6);
-    for (let j = 0; j < n; j++) {
-      const a = r() * Math.PI * 2, d = 0.4 + r() * 2.6;
-      place(pickWeighted(r, CORALS), cx + Math.cos(a) * d, cz + Math.sin(a) * d);
-    }
+    g.bommie(cx, cz, 4 + Math.floor(r() * 6));
   }
   // seagrass meadows and kelp groves, laid out by broad noise so they come in patches
   for (let x = -half; x < half; x += 2.8) {
@@ -380,17 +417,60 @@ export function createReef(): THREE.Group {
   // the small stuff on the sand
   const scatter: [Piece, number][] = [[starfish, 70], [urchin, 40], [shell, 70], [pebble, 90], [sponge, 24], [anemone, 24]];
   for (const [piece, n] of scatter) for (let k = 0; k < n; k++) place(piece, (r() - 0.5) * 2 * half, (r() - 0.5) * 2 * half);
+  return g.build();
+}
 
-  const stillMat = underwater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide }));
-  const swayMat = underwater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, side: THREE.DoubleSide }), { sway: true });
-  for (const [key, b] of still) {
-    const a = b.build(stillMat), s = swaying.get(key)!.build(swayMat);
-    if (a) group.add(a);
-    if (s) {
-      // swaying vertices move up to ~0.8 m: pad the bounds so the camera doesn't cull them early
-      s.geometry.boundingSphere!.radius += 1;
-      group.add(s);
+/** How each kind of island's shelf is planted: coral, kelp and seagrass rates, and its corals. */
+const SHELF_LIFE: Record<IslandKind, { coral: number; kelp: number; grass: number; corals: [Piece, number][] }> = {
+  // a classic fringing reef in clear lagoon water
+  palm: { coral: 1, kelp: 0.6, grass: 1, corals: CORALS },
+  // cold, rocky and kelpy: fewer corals, more urchins and anemones
+  rock: { coral: 0.6, kelp: 1.6, grass: 0.6, corals: [[brain, 14], [fan, 10], [sponge, 10], [anemone, 22], [urchin, 20], [pebble, 16]] },
+  // the wreck has gone soft and colourful: sponges, fans and anemones on the debris field
+  wreck: { coral: 0.8, kelp: 0.8, grass: 0.8, corals: [[staghorn, 10], [brain, 8], [fan, 20], [sponge, 22], [anemone, 18], [table, 8]] },
+  ruins: { coral: 0.9, kelp: 0.9, grass: 0.9, corals: CORALS },
+};
+
+/**
+ * The reef around one island, in the island's own space (its group sits at the island's centre).
+ * `ground` is the shelf height at a local point, as rendered. Seeded by the island, so it grows
+ * back the same every time you sail by.
+ */
+export function createIslandReef(isl: IslandDef, ground: (x: number, z: number) => number | null): THREE.Group {
+  const life = SHELF_LIFE[isl.kind] ?? SHELF_LIFE.palm;
+  const SECTORS = 10;
+  const g = new Garden(mulberry32(isl.seed ^ 0x5eaf00d), (x, z) => ground(x, z) ?? Infinity,
+    (x, z) => String(Math.floor(((Math.atan2(z, x) / (Math.PI * 2)) + 1) * SECTORS) % SECTORS));
+  const r = g.r;
+  const seed = isl.seed % 997;
+  const step = 3;
+  // walk the shelf in rings out from the waterline (it follows the wobbly coast)
+  for (let d = -1; d < isl.skirt + 1; d += step) {
+    const n = Math.max(24, Math.round((Math.PI * 2 * (isl.r + d)) / step));
+    for (let k = 0; k < n; k++) {
+      const th = ((k + r()) / n) * Math.PI * 2;
+      const dist = islandR(isl, th) + d + (r() - 0.5) * step;
+      const x = Math.cos(th) * dist, z = Math.sin(th) * dist;
+      const depth = -(ground(x, z) ?? 0);
+      if (depth < 0.5) continue;
+      const wx = isl.x + x, wz = isl.z + z;
+      const patch = noise2(wx * 0.06, wz * 0.06, seed);
+      const meadow = noise2(wx * 0.05, wz * 0.05, seed + 21);
+      const grove = noise2(wx * 0.04, wz * 0.04, seed + 33);
+      if (depth > 3.6 && grove > 0.45 - life.kelp * 0.2) {
+        g.place(kelp, x, z, 2);
+        if (r() < 0.5 * life.kelp) g.place(kelp, x + (r() - 0.5) * 1.5, z + (r() - 0.5) * 1.5, 2);
+      } else if (depth < 3.8 && patch > -0.05 && r() < 0.6 * life.coral) {
+        // the fringing reef: coral heads crowding the shallows in patches
+        g.place(pickWeighted(r, life.corals), x, z);
+        if (r() < 0.35) g.place(pickWeighted(r, life.corals), x + (r() - 0.5) * 1.8, z + (r() - 0.5) * 1.8);
+      } else if (meadow > 0.15 && r() < 0.65 * life.grass) {
+        g.place(grass, x, z);
+        if (meadow > 0.4) g.place(grass, x + (r() - 0.5) * 1.6, z + (r() - 0.5) * 1.6);
+      } else if (r() < 0.06 * life.coral) g.bommie(x, z, 3 + Math.floor(r() * 4), 1.8);
+      // the small stuff on the sand
+      if (r() < 0.12) g.place(pickWeighted(r, [[starfish, 3], [shell, 3], [urchin, 2], [pebble, 3]]), x + (r() - 0.5) * step, z + (r() - 0.5) * step);
     }
   }
-  return group;
+  return g.build();
 }

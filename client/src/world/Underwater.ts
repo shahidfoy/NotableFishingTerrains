@@ -89,8 +89,9 @@ ${SEA_NOISE_GLSL}`)
     float c1 = 1.0 - smoothstep(0.0, 0.1, seaCells(cp, uSeaTime * 0.9));
     float c2 = 1.0 - smoothstep(0.0, 0.08, seaCells(cp * 0.67 + 3.1, uSeaTime * 0.65 + 2.0));
     float up = clamp(vSeaUp * 0.5 + 0.5, 0.0, 1.0);
-    float caust = max(c1 * 0.85, c2 * 0.65) * (1.0 - smoothstep(0.3, 8.0, seaD)) * mix(0.35, 1.0, up);
-    outgoingLight += diffuseColor.rgb * caust * vec3(0.75, 1.0, 0.92) * 0.85;
+    // (eased in over the first half metre so the beach shallows aren't one bright web)
+    float caust = max(c1 * 0.85, c2 * 0.65) * smoothstep(0.0, 0.6, seaD) * (1.0 - smoothstep(0.3, 8.0, seaD)) * mix(0.35, 1.0, up);
+    outgoingLight += diffuseColor.rgb * caust * vec3(0.75, 1.0, 0.92) * 0.55;
     // colour lost to the water column: reds go first, then everything fades to the deep's blue-green
     outgoingLight *= mix(vec3(1.0), vec3(0.8, 0.95, 0.97), smoothstep(0.0, 6.0, seaD));
     outgoingLight = mix(outgoingLight, uSeaDeep, smoothstep(0.0, 12.0, seaD) * 0.3);
