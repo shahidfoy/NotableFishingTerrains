@@ -158,8 +158,8 @@ void main() {
 
   // clear enough to see the seabed and its reef, closing up to deep blue as the floor drops
   // away: every shallow fades into the deep the same way, wherever it is
-  float alpha = mix(0.12, 0.42, smoothstep(0.0, 1.0, dn));
-  alpha = mix(alpha, 0.97, smoothstep(7.0, 17.0, vdepth));
+  float alpha = mix(0.34, 0.6, smoothstep(0.0, 1.0, dn));
+  alpha = mix(alpha, 0.97, smoothstep(6.0, 16.0, vdepth));
   alpha = max(alpha, spec * 0.25);
   col = mix(col, uTint, foam * 0.95);
   alpha = max(alpha, foam * 0.97);
