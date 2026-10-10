@@ -20,7 +20,7 @@ const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 const FLOOR_MAT = underwater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { ripples: true });
 const LANDMARK_MAT = underwater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
 
-const SAND = new THREE.Color('#e3d3a3');
+const SAND = new THREE.Color('#cdbf96');
 const SILT = new THREE.Color('#8f8c74');
 const ROCK = new THREE.Color('#9aa39a');
 const WEED = new THREE.Color('#8fa56a');

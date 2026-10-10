@@ -8,7 +8,7 @@ import * as THREE from 'three';
 /** Shared clock for every underwater material; the Water ticks it. */
 export const SEA_TIME = { value: 0 };
 /** The colour things fade toward with depth (the deep water's own colour, a little darker). */
-export const SEA_DEEP_DAY = '#2f8f9c';
+export const SEA_DEEP_DAY = '#358e98';
 const SEA_DEEP = { value: new THREE.Color(SEA_DEEP_DAY) };
 /** Darken the deep toward night (DayNight.ts). */
 export function setSeaDeep(c: THREE.Color) {
@@ -71,7 +71,14 @@ attribute vec2 aSway;
 #endif`)
       .replace('#include <project_vertex>', `#include <project_vertex>
 vSeaW = (modelMatrix * vec4(transformed, 1.0)).xyz;
-vSeaUp = normalize(mat3(modelMatrix) * objectNormal).y;`);
+vSeaUp = normalize(mat3(modelMatrix) * objectNormal).y;`)
+      // Fog only the stretch of the view above the water. The rest of the way down, the water
+      // column does the hiding. Otherwise a deep floor sits so far from the camera that it fades
+      // to the pale horizon and looks lighter than the water over it.
+      .replace('#include <fog_vertex>', `#include <fog_vertex>
+#ifdef USE_FOG
+if (vSeaW.y < 0.0 && cameraPosition.y > 0.0) vFogDepth *= clamp(cameraPosition.y / (cameraPosition.y - vSeaW.y), 0.0, 1.0);
+#endif`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
 uniform float uSeaTime;
@@ -99,7 +106,10 @@ ${SEA_NOISE_GLSL}`)
     outgoingLight += diffuseColor.rgb * caust * vec3(0.75, 1.0, 0.92) * 0.55;
     // colour lost to the water column: reds go first, then everything fades to the deep's blue-green
     outgoingLight *= mix(vec3(1.0), vec3(0.8, 0.95, 0.97), smoothstep(0.0, 6.0, seaD));
-    outgoingLight = mix(outgoingLight, uSeaDeep, smoothstep(0.0, 12.0, seaD) * 0.3);
+    // and the deeper it lies, the more it sinks into the same deep teal the water shows, so a
+    // deep floor and the open water around it read as one sea
+    float absorb = max(smoothstep(0.0, 12.0, seaD) * 0.3, smoothstep(2.0, 18.0, seaD) * 0.9);
+    outgoingLight = mix(outgoingLight, uSeaDeep, absorb);
   }
 }
 #include <opaque_fragment>`);
