@@ -409,10 +409,9 @@ export class Game {
     this.fishToward(d ? d.pos.clone() : w, d);
   }
 
-  /** The Wanderer wears your chosen hat; residents keep their own headwear. */
+  /** Whoever you play as wears your chosen hat (or goes bare-headed if you took it off). */
   private hatFor() {
-    const a = this.store.active;
-    return a.id === 'wanderer' ? this.store.hatWorn : a.look.headwear ?? null;
+    return this.store.hatWorn;
   }
 
   /** Perks that show in the world: rare shadows marked, shadows named, a faster ship. */
@@ -1298,6 +1297,7 @@ export class Game {
     this.residents.update(dt);
     this.applyPerks();
     this.fishing.update(dt);
+    this.hud.focus(this.fishing.phase !== 'idle');
     this.debris.update(dt, t);
     this.runNets();
     this.base.update(dt, t);
