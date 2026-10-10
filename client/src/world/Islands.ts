@@ -14,7 +14,10 @@ import { IslandDef, islandHeight, islandR, islandsNear, reach } from './islandFi
 import { FLORA_URL, broadleafTree, fern, islandPalm, stone } from './flora';
 import { Kit, disposeGroup } from './Kit';
 import { loadPack } from './Models';
+import { radialFloor } from './Banks';
 import { createIslandReef } from './Reef';
+import { islandFloor } from './Seafloor';
+import { SLOPE } from './Terrain';
 import { underwater } from './Underwater';
 
 export interface IslandItem { isl: IslandDef; idx: number; find: FindDef; pos: THREE.Vector3; obj: THREE.Group; phase: number }
@@ -29,7 +32,10 @@ const DROP_R = 280;
 
 const SAND = new THREE.Color('#e2c78f');
 const WET = new THREE.Color('#cdb27a');
-const DEEP = new THREE.Color('#6fb3aa');
+// the shelf goes from wet sand to the same muted sand and silt as the home seabed (the water
+// supplies the blue)
+const DEEP = new THREE.Color('#c9c29a');
+const SILT = new THREE.Color('#8f8c74');
 const GRASS = new THREE.Color('#7dbb5b');
 const GRASS2 = new THREE.Color('#5e9f4c');
 const ROCK = new THREE.Color('#a9b0a6');
@@ -459,7 +465,11 @@ export class Islands {
     group.position.set(isl.x, 0, isl.z);
     const { mesh: ground, surf } = groundMesh(isl);
     const { group: props, trees } = scenery(isl, surf);
-    group.add(ground, props, createIslandReef(isl, surf));
+    // the slope below the shelf, down into the deep (not tappable: it is no place to land)
+    const apron = radialFloor(Math.max(48, Math.round((Math.PI * 2 * isl.r) / 2)), 7, (j, th) => islandR(isl, th) + isl.skirt + (j / 7) * (SLOPE + 4),
+      (x, z) => islandFloor(isl, isl.x + x, isl.z + z),
+      (x, z, h, c) => c.copy(DEEP).lerp(SILT, smoothstep(6, 18, -h)).multiplyScalar(0.94 + 0.1 * noise2((isl.x + x) * 0.7, (isl.z + z) * 0.7, 9)), GROUND_MAT);
+    group.add(ground, apron, props, createIslandReef(isl, surf));
     const l: Loaded = { isl, group, ground, scenery: props, trees, treeMesh: null, shadows: true, surf, items: [] };
     this.rebuildTrees(l);
     this.spawnItems(l);

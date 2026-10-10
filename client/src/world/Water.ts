@@ -2,7 +2,8 @@
 // through), animated caustics, lacy shoreline foam that surges in and out, and sun glitter.
 
 import * as THREE from 'three';
-import { WORLD } from './Terrain';
+import type { BankDef } from './Seafloor';
+import { SLOPE, WORLD } from './Terrain';
 import type { IslandDef } from './islandField';
 import { SEA_TIME } from './Underwater';
 
@@ -33,6 +34,9 @@ uniform float uSpec;
 // nearest islands out at sea: (x, z, radius, shelf width) and their coastline phases
 uniform vec4 uIsl[ISLES];
 uniform vec4 uIslP[ISLES];
+// nearest shallow banks out at sea: (x, z, radius, top depth) and their edge phases (Seafloor.ts)
+uniform vec4 uBank[BANKS];
+uniform vec2 uBankP[BANKS];
 varying vec3 vWorld;
 
 vec2 h2(vec2 p) {
@@ -66,29 +70,50 @@ vec2 voronoi(vec2 x, float t) {
 
 void main() {
   vec2 p = vWorld.xz;
-  float depth = texture2D(uDepth, p / uWorld + 0.5).r * 6.0;
+  vec4 tex = texture2D(uDepth, p / uWorld + 0.5);
+  // two depths: the gameplay one (open water counts as 6 m) for the surf, and the depth of the
+  // floor as drawn (which drops away to the abyss) for colour and clarity
+  float depth = tex.r * 6.0;
+  float vdepth = tex.g * 32.0;
   // beyond the detailed home seabed it is open ocean
   vec2 edge2 = abs(p) - (uWorld * 0.5 - 6.0);
   float open = clamp(max(edge2.x, edge2.y) / 6.0, 0.0, 1.0);
   depth = mix(depth, 6.0, open);
+  vdepth = mix(vdepth, 32.0, open);
   // island shelves: the same coastline and slope as islandField.ts, so foam hugs the beach
   for (int i = 0; i < ISLES; i++) {
     vec4 is = uIsl[i];
     if (is.z <= 0.0) continue;
     vec2 d = p - is.xy;
     float dist = length(d);
-    if (dist > is.z * 1.42 + is.w) continue;
+    if (dist > is.z * 1.42 + is.w + SLOPE) continue;
     float th = atan(d.y, d.x);
     vec4 ph = uIslP[i];
     float R = is.z * (1.0 + 0.15 * sin(th + ph.x) + 0.13 * sin(2.0 * th + ph.y) + 0.08 * sin(3.0 * th + ph.z) + 0.06 * sin(5.0 * th + ph.w));
-    depth = min(depth, 6.0 * pow(clamp((dist - R) / is.w, 0.0, 1.0), 0.8));
+    float shelf = 6.0 * pow(clamp((dist - R) / is.w, 0.0, 1.0), 0.8);
+    depth = min(depth, shelf);
+    // past the shelf the floor keeps sloping down to the abyss
+    vdepth = min(vdepth, shelf + 24.0 * smoothstep(0.0, SLOPE, dist - R - is.w));
   }
-  float dn = clamp(depth / 5.0, 0.0, 1.0);
+  // banks: a flat top a few metres down, its rim sloping away
+  for (int i = 0; i < BANKS; i++) {
+    vec4 b = uBank[i];
+    if (b.z <= 0.0) continue;
+    vec2 d = p - b.xy;
+    float dist = length(d);
+    if (dist > b.z * 1.3 + SLOPE) continue;
+    float th = atan(d.y, d.x);
+    float R = b.z * (1.0 + 0.18 * sin(2.0 * th + uBankP[i].x) + 0.1 * sin(3.0 * th + uBankP[i].y));
+    float top = b.w + 1.2 * smoothstep(R * 0.55, R, dist);
+    vdepth = min(vdepth, top + (30.0 - top) * smoothstep(0.0, SLOPE, dist - R));
+  }
+  float dn = clamp(vdepth / 5.0, 0.0, 1.0);
   vec2 wob = vec2(fbm(p * 0.12 + uTime * 0.05), fbm(p * 0.12 - uTime * 0.04 + 7.3)) - 0.5;
 
   // body color by depth
   vec3 col = mix(uShallow, uMid, smoothstep(0.0, 0.45, dn));
   col = mix(col, uDeep, smoothstep(0.35, 1.0, dn));
+  col = mix(col, uDeep * 0.84, smoothstep(8.0, 22.0, vdepth)); // the deep reads darker
   col *= 0.96 + 0.08 * fbm(p * 0.04 + uTime * 0.01);
 
   // caustic web, strongest in the shallows
@@ -131,11 +156,10 @@ void main() {
   float foam = clamp(max(max(solid, lace), max(rim, trail)), 0.0, 1.0);
   foam *= step(0.005, depth + 0.02);
 
-  // clear enough to see the seabed and its reef; where there is no seabed below (the open
-  // ocean past the home square and the island shelves) the water closes up to deep blue
+  // clear enough to see the seabed and its reef, closing up to deep blue as the floor drops
+  // away: every shallow fades into the deep the same way, wherever it is
   float alpha = mix(0.12, 0.42, smoothstep(0.0, 1.0, dn));
-  float bottomless = open * smoothstep(5.0, 5.95, depth);
-  alpha = mix(alpha, 0.97, bottomless);
+  alpha = mix(alpha, 0.97, smoothstep(7.0, 17.0, vdepth));
   alpha = max(alpha, spec * 0.25);
   col = mix(col, uTint, foam * 0.95);
   alpha = max(alpha, foam * 0.97);
@@ -147,12 +171,15 @@ void main() {
 }`;
 
 const ISLES = 8;
+const NBANKS = 6;
 
 export class Water {
   mesh: THREE.Mesh;
   private uniforms: Record<string, THREE.IUniform>;
   private isl = Array.from({ length: ISLES }, () => new THREE.Vector4(0, 0, 0, 1));
   private islP = Array.from({ length: ISLES }, () => new THREE.Vector4());
+  private bank = Array.from({ length: NBANKS }, () => new THREE.Vector4(0, 0, 0, 0));
+  private bankP = Array.from({ length: NBANKS }, () => new THREE.Vector2());
 
   constructor(depthTex: THREE.Texture, sunDir: THREE.Vector3) {
     this.uniforms = THREE.UniformsUtils.merge([
@@ -173,8 +200,10 @@ export class Water {
     this.uniforms.uSunDir.value = sunDir.clone();
     this.uniforms.uIsl = { value: this.isl };
     this.uniforms.uIslP = { value: this.islP };
+    this.uniforms.uBank = { value: this.bank };
+    this.uniforms.uBankP = { value: this.bankP };
     const mat = new THREE.ShaderMaterial({
-      defines: { ISLES: ISLES },
+      defines: { ISLES, BANKS: NBANKS, SLOPE: SLOPE.toFixed(1) },
       vertexShader: vertex,
       fragmentShader: fragment,
       uniforms: this.uniforms,
@@ -197,7 +226,14 @@ export class Water {
 
   /** The plane follows the camera (the shader works in world space, so it stays seamless) and
    *  picks up the nearest islands for their lagoons and surf. */
-  update(t: number, center?: THREE.Vector3, islands: readonly IslandDef[] = []) {
+  update(t: number, center?: THREE.Vector3, islands: readonly IslandDef[] = [], banks: readonly BankDef[] = []) {
+    for (let i = 0; i < NBANKS; i++) {
+      const b = banks[i];
+      if (b) {
+        this.bank[i].set(b.x, b.z, b.r, -b.top);
+        this.bankP[i].set(b.ph[0], b.ph[1]);
+      } else this.bank[i].set(0, 0, 0, 0);
+    }
     this.uniforms.uTime.value = t;
     SEA_TIME.value = t;
     if (center) this.mesh.position.set(Math.round(center.x), 0, Math.round(center.z));

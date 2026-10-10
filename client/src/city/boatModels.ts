@@ -16,7 +16,7 @@ function hullShape(L: number, W: number) {
   return s;
 }
 
-export function hull(k: Kit, L: number, W: number, H: number, color: string, deck = C.woodLight) {
+export function hull(k: Kit, L: number, W: number, H: number, color: string, deck = C.woodLight, rimColor = C.white) {
   const g = new THREE.ExtrudeGeometry(hullShape(L, W), { depth: H, bevelEnabled: false, curveSegments: 8 });
   g.rotateX(Math.PI / 2); // extrusion now points down: deck at y=0, keel at y=-H
   const pos = g.attributes.position as THREE.BufferAttribute;
@@ -32,7 +32,7 @@ export function hull(k: Kit, L: number, W: number, H: number, color: string, dec
   // gunwale rim + deck
   const rim = new THREE.ExtrudeGeometry(hullShape(L * 1.02, W * 1.04), { depth: 0.1, bevelEnabled: false, curveSegments: 8 });
   rim.rotateX(Math.PI / 2);
-  k.add(rim, C.white, { y: 0.1 });
+  k.add(rim, rimColor, { y: 0.1 });
   const dg = new THREE.ShapeGeometry(hullShape(L * 0.94, W * 0.9), 8);
   dg.rotateX(-Math.PI / 2);
   k.add(dg, deck, { y: 0.02 });

@@ -27,6 +27,30 @@ export function terrainHeight(x: number, z: number): number {
   return h;
 }
 
+// ---------------------------------------------------------------- the deep (looks only)
+// Gameplay treats all open water as about 6 m deep. What you *see* goes further: the home shelf
+// ends at a wobbly, natural edge and slopes away into the deep, and so do the island shelves and
+// the shallow banks out at sea (Seafloor.ts). The water turns opaque as that floor drops away, so
+// shallow fades into deep wherever it happens instead of at a hard line.
+
+/** Floor of the open ocean, metres (well past where the water hides it). */
+export const ABYSS = -30;
+/** How far a shelf takes to drop from its edge to the abyss. */
+export const SLOPE = 28;
+/** Radius of the home shelf at angle `th`: an irregular coastline of sand, never a square. */
+export const homeShelfR = (th: number) => 56 + 4 * Math.sin(2 * th + 1.3) + 3 * Math.sin(3 * th + 4.1) + 1.5 * Math.sin(5 * th + 0.7);
+const HOME_DROP = 20; // the home slope is a little steeper so it all fits inside the seabed square
+
+/** The home seabed as drawn: the gameplay seabed on the shelf, sloping to the abyss beyond it. */
+export function homeFloor(x: number, z: number) {
+  const d = Math.hypot(x, z);
+  const R = homeShelfR(Math.atan2(z, x)) + fbm(x * 0.05, z * 0.05, 2) * 4;
+  const h = terrainHeight(x, z);
+  if (d <= R - 4) return h;
+  const k = smoothstep(R - 4, R + HOME_DROP, d);
+  return h + (ABYSS - h) * k;
+}
+
 // ---------------------------------------------------------------- reef rocks
 export interface RockDef { x: number; z: number; r: number; sy: number; lift: number; seed: number }
 
@@ -94,6 +118,7 @@ const DEEP = new THREE.Color('#c9c29a');
 const WET = new THREE.Color('#bfae86');
 const WEED = new THREE.Color('#8fa56a');
 const GROVE = new THREE.Color('#8c8a5e');
+const ABYSS_SAND = new THREE.Color('#8f8c74');
 
 export function createTerrain(): THREE.Mesh {
   const seg = 200;
@@ -104,9 +129,10 @@ export function createTerrain(): THREE.Mesh {
   const c = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i);
-    const h = terrainHeight(x, z);
+    const h = homeFloor(x, z);
     pos.setY(i, h);
     c.copy(SAND).lerp(DEEP, smoothstep(1, 6, -h));
+    c.lerp(ABYSS_SAND, smoothstep(7, 20, -h)); // darker silt down the drop-off
     // drifts of darker, coarser sand
     c.lerp(WET, smoothstep(0.1, 0.6, noise2(x * 0.06, z * 0.06, 5)) * 0.7);
     // the floor of the seagrass meadows and kelp groves (same noise as Reef.ts lays them out with)
@@ -124,7 +150,8 @@ export function createTerrain(): THREE.Mesh {
   return mesh;
 }
 
-/** Depth (meters/6) in R, sampled by the water shader for color, caustics, and foam. */
+/** Depth (meters/6) in R, sampled by the water shader for foam; the drawn floor's depth (meters/32)
+ *  in G, for its colour and how clear it is. */
 export function createDepthTexture(n = 320): THREE.DataTexture {
   const data = new Uint8Array(n * n * 4);
   for (let j = 0; j < n; j++) {
@@ -133,6 +160,7 @@ export function createDepthTexture(n = 320): THREE.DataTexture {
       const z = ((j + 0.5) / n - 0.5) * WORLD;
       const k = (j * n + i) * 4;
       data[k] = Math.round(Math.min(1, waterDepth(x, z) / 6) * 255);
+      data[k + 1] = Math.round(Math.min(1, Math.max(0, -homeFloor(x, z)) / 32) * 255);
       data[k + 3] = 255;
     }
   }

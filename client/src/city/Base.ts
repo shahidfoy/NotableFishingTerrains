@@ -10,6 +10,7 @@ import { Store, Structure } from '../state/Store';
 import { mulberry32, hashString } from '../util/math';
 import { Particles } from '../world/Effects';
 import { Kit, disposeGroup, shade } from '../world/Kit';
+import { homeFloor } from '../world/Terrain';
 import { buildStructure } from './buildings';
 import { C, barrel, crate, fishShape, ladder, lanternPost, lifeRing, railing } from './props';
 
@@ -240,8 +241,11 @@ export class Base {
       k.box(0.05, 0.041, TILE, seam, { x: x - TILE / 2 + 0.01, y: DECK_Y - 0.02, z });
       // tall, thick column per tile: capital under the slab, waterline algae band, pour joint
       const p = pillarAt(i, j);
-      const ph = under - PILLAR_BOTTOM;
-      k.box(0.9, ph, 0.9, column, { x: p.x, y: PILLAR_BOTTOM + ph / 2, z: p.z });
+      // the column runs all the way down and stands on a footing sunk into the seabed
+      const foot = Math.min(PILLAR_BOTTOM, homeFloor(p.x, p.z) - 0.3);
+      const ph = under - foot;
+      k.box(0.9, ph, 0.9, column, { x: p.x, y: foot + ph / 2, z: p.z });
+      k.box(1.5, 0.6, 1.5, shade(column, 0.82), { x: p.x, y: foot + 0.2, z: p.z });
       k.box(1.1, 0.35, 1.1, '#c3c4b9', { x: p.x, y: under - 0.17, z: p.z });
       k.box(0.94, 0.7, 0.94, '#6f877c', { x: p.x, y: 0.05, z: p.z });
       k.box(0.93, 0.08, 0.93, shade(column, 0.85), { x: p.x, y: under * 0.55, z: p.z });
@@ -392,6 +396,9 @@ export class Base {
         if (corners.has(ck)) continue;
         corners.add(ck);
         k.cyl(0.09, 0.1, 1.6, C.woodDark, { x: px, y: 0.35, z: pz }, 6);
+        // driven down into the seabed below
+        const bed = homeFloor(px, pz) - 0.3;
+        k.cyl(0.1, 0.11, -0.4 - bed, shade(C.woodDark, 0.8), { x: px, y: (bed - 0.4) / 2, z: pz }, 6);
         pilings.push(V(px, 0, pz));
       }
       const open = DIRS.filter(([a, b]) => !has(i + a, j + b));

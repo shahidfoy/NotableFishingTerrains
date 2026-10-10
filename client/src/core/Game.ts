@@ -28,7 +28,9 @@ import { createDepthTexture, createRocks, createTerrain, groundHeight } from '..
 import { Voyage } from '../world/Voyage';
 import { DECK, hullHalf } from '../city/shipModels';
 import { sonarRange } from '../data/ships';
+import { Banks } from '../world/Banks';
 import { DayNight } from '../world/DayNight';
+import { bankBelow, generateBanks } from '../world/Seafloor';
 import { Water } from '../world/Water';
 import { CameraRig } from './CameraRig';
 import { Input } from './Input';
@@ -72,6 +74,9 @@ export class Game {
   private sheetT = 0;
   // ---- the open sea
   private islands!: Islands;
+  private banks = new Banks();
+  /** Banks whose landmark has been pointed out this session. */
+  private spotted = new Set<string>();
   private seaLife!: SeaLife;
   private voyage!: Voyage;
   /** A few fish that follow your boat around, so there is always something under the bobber. */
@@ -91,6 +96,7 @@ export class Game {
     this.store = new Store(data);
     const offline = this.store.applyOffline();
     generateIslands(this.store.data.sea.seed);
+    generateBanks(this.store.data.sea.seed);
 
     this.initRenderer();
     this.buildWorld();
@@ -256,6 +262,7 @@ export class Game {
     this.dragons.onAppear = (_id, name) => this.mode !== 'sail' && this.hud.toast(`A ${name} is circling far offshore…`, 'info');
 
     this.islands = new Islands(this.store, this.particles);
+    s.add(this.banks.group);
     this.seaLife = new SeaLife(this.particles, this.ripples);
     this.seaLife.onSight = (sg) => this.onSighting(sg);
     this.voyage = new Voyage(this.particles, this.ripples, () => this.base.extent + 1);
@@ -1120,6 +1127,12 @@ export class Game {
   /** Per frame while sailing: the ship, the player on deck or ashore, the camera, map and markers. */
   private updateSea(dt: number) {
     const v = this.voyage;
+    // sailing over a bank: point out what lies below, once a session
+    const below = bankBelow(v.pos.x, v.pos.z);
+    if (below && !this.spotted.has(below.key)) {
+      this.spotted.add(below.key);
+      this.hud.toast(`Something lies below: ${below.name}`, 'info');
+    }
     // keys steer the ship at the helm, or walk the player (on an anchored deck, or ashore)
     const k = this.keys;
     let fx = 0, fz = 0;
@@ -1282,7 +1295,8 @@ export class Game {
     const ticking = this.hud.sheetOpen === 'smelter' || this.hud.sheetOpen === 'smoke' || this.hud.sheetOpen === 'shop' || this.hud.sheetOpen === 'boathouse';
     if (this.sheetT > 0.5 && ticking) (this.sheetT = 0), this.hud.refresh();
     this.islands.update(dt, this.rig.target);
-    this.water.update(t, this.rig.target, this.islands.nearest);
+    this.banks.update(this.rig.target);
+    this.water.update(t, this.rig.target, this.islands.nearest, this.banks.nearest);
     this.school.update(dt);
     this.residents.update(dt);
     this.applyPerks();
