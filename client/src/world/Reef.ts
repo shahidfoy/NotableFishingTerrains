@@ -8,7 +8,8 @@ import * as THREE from 'three';
 import { mulberry32, noise2, Rng } from '../util/math';
 import type { IslandKind } from '../data/content';
 import { IslandDef, islandR } from './islandField';
-import { REEFS, ROCKS, WORLD, groundHeight } from './Terrain';
+import { BankDef, bankR, islandFloor } from './Seafloor';
+import { REEFS, ROCKS, WORLD, groundHeight, homeFloor, terrainHeight } from './Terrain';
 import { underwater } from './Underwater';
 
 const CORAL = ['#ff7a6e', '#ff9e5e', '#f6c85f', '#c77dff', '#6fc3ff', '#ff6fb5', '#8ee59b', '#e85d75', '#ffb38a'];
@@ -332,11 +333,12 @@ class Garden {
 
   constructor(public r: Rng, private ground: (x: number, z: number) => number, private chunkOf: (x: number, z: number) => string) {}
 
-  /** Put a piece on the ground at (x, z) if there is at least `minDepth` of water over it. */
+  /** Put a piece on the ground at (x, z) if there is at least `minDepth` of water over it (and
+   *  not so much that nobody would ever see it). */
   place(piece: Piece, x: number, z: number, minDepth = 0.4) {
     const y = this.ground(x, z);
     const room = -y - 0.3; // keep everything under the surface
-    if (!(room >= minDepth)) return;
+    if (!(room >= minDepth) || room > 12) return;
     const key = this.chunkOf(x, z);
     if (!this.still.has(key)) (this.still.set(key, new Bed()), this.swaying.set(key, new Bed()));
     piece(this.still.get(key)!, this.swaying.get(key)!, new THREE.Vector3(x, y, z), room, this.r);
@@ -370,7 +372,12 @@ class Garden {
 /** The home seabed's reef, in world space. */
 export function createReef(): THREE.Group {
   const half = WORLD / 2 - 3;
-  const g = new Garden(mulberry32(90210), (x, z) => (Math.abs(x) > half || Math.abs(z) > half ? Infinity : groundHeight(x, z)),
+  // the floor as drawn: the gameplay seabed (with its rocks) on the shelf, the drop-off beyond it
+  const floor = (x: number, z: number) => {
+    const h = homeFloor(x, z);
+    return h < terrainHeight(x, z) - 0.01 ? h : groundHeight(x, z);
+  };
+  const g = new Garden(mulberry32(90210), (x, z) => (Math.abs(x) > half || Math.abs(z) > half ? Infinity : floor(x, z)),
     (x, z) => `${Math.floor((x + WORLD / 2) / CHUNK)},${Math.floor((z + WORLD / 2) / CHUNK)}`);
   const r = g.r;
   const place = g.place.bind(g);
@@ -402,7 +409,7 @@ export function createReef(): THREE.Group {
   for (let x = -half; x < half; x += 2.8) {
     for (let z = -half; z < half; z += 2.8) {
       const jx = x + (r() - 0.5) * 2, jz = z + (r() - 0.5) * 2;
-      const depth = -groundHeight(jx, jz);
+      const depth = -floor(jx, jz);
       const meadow = noise2(jx * 0.045, jz * 0.045, 21);
       const grove = noise2(jx * 0.035, jz * 0.035, 33);
       if (grove > 0.32 && depth > 4.2) {
@@ -439,19 +446,20 @@ const SHELF_LIFE: Record<IslandKind, { coral: number; kelp: number; grass: numbe
 export function createIslandReef(isl: IslandDef, ground: (x: number, z: number) => number | null): THREE.Group {
   const life = SHELF_LIFE[isl.kind] ?? SHELF_LIFE.palm;
   const SECTORS = 10;
-  const g = new Garden(mulberry32(isl.seed ^ 0x5eaf00d), (x, z) => ground(x, z) ?? Infinity,
+  // beyond the rendered shelf, the slope down to the deep (Seafloor.ts)
+  const g = new Garden(mulberry32(isl.seed ^ 0x5eaf00d), (x, z) => ground(x, z) ?? islandFloor(isl, isl.x + x, isl.z + z),
     (x, z) => String(Math.floor(((Math.atan2(z, x) / (Math.PI * 2)) + 1) * SECTORS) % SECTORS));
   const r = g.r;
   const seed = isl.seed % 997;
   const step = 3;
   // walk the shelf in rings out from the waterline (it follows the wobbly coast)
-  for (let d = -1; d < isl.skirt + 1; d += step) {
+  for (let d = -1; d < isl.skirt + 10; d += step) {
     const n = Math.max(24, Math.round((Math.PI * 2 * (isl.r + d)) / step));
     for (let k = 0; k < n; k++) {
       const th = ((k + r()) / n) * Math.PI * 2;
       const dist = islandR(isl, th) + d + (r() - 0.5) * step;
       const x = Math.cos(th) * dist, z = Math.sin(th) * dist;
-      const depth = -(ground(x, z) ?? 0);
+      const depth = -(ground(x, z) ?? islandFloor(isl, isl.x + x, isl.z + z));
       if (depth < 0.5) continue;
       const wx = isl.x + x, wz = isl.z + z;
       const patch = noise2(wx * 0.06, wz * 0.06, seed);
@@ -470,6 +478,45 @@ export function createIslandReef(isl: IslandDef, ground: (x: number, z: number) 
       } else if (r() < 0.06 * life.coral) g.bommie(x, z, 3 + Math.floor(r() * 4), 1.8);
       // the small stuff on the sand
       if (r() < 0.12) g.place(pickWeighted(r, [[starfish, 3], [shell, 3], [urchin, 2], [pebble, 3]]), x + (r() - 0.5) * step, z + (r() - 0.5) * step);
+    }
+  }
+  return g.build();
+}
+
+/**
+ * The reef on a bank out at sea (Banks.ts), in the bank's own space: coral crowding the top,
+ * seagrass in the hollows and kelp down the rim, keeping `clear` metres around the landmark
+ * at the centre open so it can be seen.
+ */
+export function createBankReef(b: BankDef, ground: (x: number, z: number) => number, clear: number): THREE.Group {
+  const SECTORS = 8;
+  const g = new Garden(mulberry32(b.seed ^ 0x0c0a1), ground,
+    (x, z) => String(Math.floor(((Math.atan2(z, x) / (Math.PI * 2)) + 1) * SECTORS) % SECTORS));
+  const r = g.r;
+  const seed = b.seed % 991;
+  const step = 3.3;
+  const reach = b.r * 1.3 + 8;
+  for (let x = -reach; x < reach; x += step) {
+    for (let z = -reach; z < reach; z += step) {
+      const jx = x + (r() - 0.5) * step, jz = z + (r() - 0.5) * step;
+      const d = Math.hypot(jx, jz);
+      const edge = bankR(b, Math.atan2(jz, jx));
+      if (d > edge + 8) continue;
+      const wx = b.x + jx, wz = b.z + jz;
+      const near = d < clear;
+      if (near && r() < 0.85) continue; // the landmark stays in view
+      const patch = noise2(wx * 0.07, wz * 0.07, seed);
+      const meadow = noise2(wx * 0.05, wz * 0.05, seed + 21);
+      if (d > edge - 2) {
+        // the rim: kelp leaning out over the drop
+        if (r() < 0.45) g.place(kelp, jx, jz, 2);
+        else if (r() < 0.2) g.place(pickWeighted(r, CORALS), jx, jz);
+      } else if (patch > -0.1 && r() < 0.55) {
+        g.place(pickWeighted(r, CORALS), jx, jz);
+        if (r() < 0.3) g.place(pickWeighted(r, CORALS), jx + (r() - 0.5) * 1.8, jz + (r() - 0.5) * 1.8);
+      } else if (meadow > 0.1 && r() < 0.7) g.place(grass, jx, jz);
+      else if (r() < 0.08) g.bommie(jx, jz, 3 + Math.floor(r() * 4), 1.8);
+      if (r() < 0.14) g.place(pickWeighted(r, [[starfish, 3], [shell, 3], [urchin, 2], [pebble, 3]]), jx + (r() - 0.5) * step, jz + (r() - 0.5) * step);
     }
   }
   return g.build();
