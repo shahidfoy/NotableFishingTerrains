@@ -47,8 +47,8 @@ export function passable(s: Structure, i: number, j: number) {
 /** The two walkable surfaces: concrete platform tiles and the floating wooden dock. */
 type Layer = 'deck' | 'dock';
 const layerY = (l: Layer) => (l === 'deck' ? DECK_Y : DOCK_Y);
-/** Must match the scene's sun direction (Game.SUN_DIR). */
-export const SHADOW_DIR = new THREE.Vector3(-0.6, 1, -0.25).normalize();
+/** Where the light comes from, for the fake pier shadow; follows the time of day (setLight). */
+const SHADOW_DIR = new THREE.Vector3(-0.6, 1, -0.25).normalize();
 
 interface Placed { s: Structure; key: string; obj: THREE.Group; smoke: THREE.Vector3[] }
 
@@ -311,8 +311,18 @@ export class Base {
     this.group.add(this.foam.mesh);
   }
 
+  private shadowTiles: [number, number][] = [];
+  /** Move the pier's shadow with the sun or moon, and fade it as the light weakens. */
+  setLight(dir: THREE.Vector3, strength: number) {
+    (this.shadow.material as THREE.MeshBasicMaterial).opacity = 0.22 * strength;
+    if (dir.distanceTo(SHADOW_DIR) < 0.01) return;
+    SHADOW_DIR.copy(dir);
+    this.updateShadow(this.shadowTiles);
+  }
+
   /** The water shader doesn't receive shadow maps, so a soft decal fakes the pier's shadow. */
   private updateShadow(tiles: [number, number][]) {
+    this.shadowTiles = tiles;
     const off = V(-SHADOW_DIR.x, 0, -SHADOW_DIR.z).multiplyScalar(DECK_Y / SHADOW_DIR.y);
     const m = new THREE.Matrix4();
     tiles.forEach(([i, j], n) => this.shadow.setMatrixAt(n, m.makeTranslation(i * TILE + off.x, 0.035, j * TILE + off.z)));

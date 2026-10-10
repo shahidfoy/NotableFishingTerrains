@@ -8,7 +8,12 @@ import * as THREE from 'three';
 /** Shared clock for every underwater material; the Water ticks it. */
 export const SEA_TIME = { value: 0 };
 /** The colour things fade toward with depth (the deep water's own colour, a little darker). */
-const SEA_DEEP = { value: new THREE.Color('#2f8f9c') };
+export const SEA_DEEP_DAY = '#2f8f9c';
+const SEA_DEEP = { value: new THREE.Color(SEA_DEEP_DAY) };
+/** Darken the deep toward night (DayNight.ts). */
+export function setSeaDeep(c: THREE.Color) {
+  SEA_DEEP.value.copy(c);
+}
 
 /** Hash, value noise and an animated Voronoi edge field, shared with the water surface shader. */
 export const SEA_NOISE_GLSL = /* glsl */ `

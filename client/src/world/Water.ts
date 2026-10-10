@@ -28,6 +28,8 @@ uniform vec3 uShallow;
 uniform vec3 uMid;
 uniform vec3 uDeep;
 uniform vec3 uSunDir;
+uniform vec3 uTint; // light on the water: white by day, dim blue at night (DayNight.ts)
+uniform float uSpec;
 // nearest islands out at sea: (x, z, radius, shelf width) and their coastline phases
 uniform vec4 uIsl[ISLES];
 uniform vec4 uIslP[ISLES];
@@ -100,7 +102,9 @@ void main() {
   float rip = vnoise(p * 0.45 + wob * 3.0 + vec2(uTime * 0.12, -uTime * 0.08));
   col += smoothstep(0.62, 0.9, rip) * 0.035;
 
-  // sun glitter: sparkles concentrated where the sun reflects toward the camera
+  col *= uTint;
+
+  // sun (or moon) glitter: sparkles concentrated where the light reflects toward the camera
   vec3 V = normalize(cameraPosition - vWorld);
   vec3 N = normalize(vec3(wob.x * 0.35, 1.0, wob.y * 0.35));
   float spec = pow(max(dot(reflect(-uSunDir, N), V), 0.0), 60.0);
@@ -108,8 +112,8 @@ void main() {
   float g2 = vnoise(p * 6.1 - wob * 5.0 - vec2(uTime * 0.6, uTime * 0.9) + 5.0);
   float gg = g1 * g2 * 1.75;
   float glint = smoothstep(0.955, 1.0, gg) * spec * 2.0;
-  col += min(glint, 1.0) * 0.85;
-  col += spec * 0.08;
+  col += min(glint, 1.0) * 0.85 * uSpec * mix(uTint, vec3(1.0), 0.5);
+  col += spec * 0.08 * uSpec * uTint;
 
   // lacy shore foam that surges back and forth
   float n = fbm(p * 0.45 + vec2(uTime * 0.03, 0.0));
@@ -133,7 +137,7 @@ void main() {
   float bottomless = open * smoothstep(5.0, 5.95, depth);
   alpha = mix(alpha, 0.97, bottomless);
   alpha = max(alpha, spec * 0.25);
-  col = mix(col, vec3(1.0), foam * 0.95);
+  col = mix(col, uTint, foam * 0.95);
   alpha = max(alpha, foam * 0.97);
 
   gl_FragColor = vec4(col, alpha);
@@ -161,6 +165,8 @@ export class Water {
         uMid: { value: new THREE.Color('#62cbc6') },
         uDeep: { value: new THREE.Color('#44adb5') },
         uSunDir: { value: new THREE.Vector3() },
+        uTint: { value: new THREE.Color('#ffffff') },
+        uSpec: { value: 1 },
       },
     ]);
     this.uniforms.uDepth.value = depthTex;
@@ -180,6 +186,13 @@ export class Water {
     geo.rotateX(-Math.PI / 2);
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.renderOrder = -1; // first among transparents; ripples/particles draw on top
+  }
+
+  /** The light on the water (DayNight.ts): its tint, where it comes from, and how bright the glitter is. */
+  setLight(tint: THREE.Color, dir: THREE.Vector3, spec: number) {
+    (this.uniforms.uTint.value as THREE.Color).copy(tint);
+    (this.uniforms.uSunDir.value as THREE.Vector3).copy(dir);
+    this.uniforms.uSpec.value = spec;
   }
 
   /** The plane follows the camera (the shader works in world space, so it stays seamless) and
