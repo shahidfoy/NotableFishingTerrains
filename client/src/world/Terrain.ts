@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { fbm, noise2, smoothstep } from '../util/math';
 import { islandGround } from './islandField';
+import { underwater } from './Underwater';
 
 export const WORLD = 170; // size of the detailed seabed square (meters)
 
@@ -79,16 +80,20 @@ export function createRocks(): THREE.Mesh {
     ));
     parts.push(g);
   }
-  const mesh = new THREE.Mesh(mergeGeometries(parts), new THREE.MeshStandardMaterial({ color: '#b9c2b8', roughness: 0.92 }));
+  const mesh = new THREE.Mesh(mergeGeometries(parts), underwater(new THREE.MeshStandardMaterial({ color: '#b9c2b8', roughness: 0.92 })));
   mesh.castShadow = true;
   mesh.receiveShadow = true;
   return mesh;
 }
 
 // ---------------------------------------------------------------- seabed mesh
-const SAND = new THREE.Color('#e6d6a6');
-const DEEP = new THREE.Color('#6fb3aa');
-const WEED = new THREE.Color('#7f9f6a');
+// The seabed keeps its own colours (pale sand, darker under seagrass and kelp); the water and the
+// underwater shading (Underwater.ts) supply the blue, so nothing here has to fake depth.
+const SAND = new THREE.Color('#ecdcae');
+const DEEP = new THREE.Color('#c9c29a');
+const WET = new THREE.Color('#bfae86');
+const WEED = new THREE.Color('#8fa56a');
+const GROVE = new THREE.Color('#8c8a5e');
 
 export function createTerrain(): THREE.Mesh {
   const seg = 200;
@@ -102,14 +107,19 @@ export function createTerrain(): THREE.Mesh {
     const h = terrainHeight(x, z);
     pos.setY(i, h);
     c.copy(SAND).lerp(DEEP, smoothstep(1, 6, -h));
+    // drifts of darker, coarser sand
+    c.lerp(WET, smoothstep(0.1, 0.6, noise2(x * 0.06, z * 0.06, 5)) * 0.7);
+    // the floor of the seagrass meadows and kelp groves (same noise as Reef.ts lays them out with)
+    c.lerp(WEED, smoothstep(0.1, 0.45, noise2(x * 0.045, z * 0.045, 21)) * 0.55);
+    if (-h > 4) c.lerp(GROVE, smoothstep(0.22, 0.5, noise2(x * 0.035, z * 0.035, 33)) * 0.6);
     const w = noise2(x * 0.3, z * 0.3, 11);
     if (h > -3 && w > 0.2) c.lerp(WEED, Math.min(1, (w - 0.2) * 2));
-    c.multiplyScalar(0.95 + 0.1 * noise2(x * 0.7, z * 0.7, 3));
+    c.multiplyScalar(0.93 + 0.12 * noise2(x * 0.7, z * 0.7, 3));
     colors.set([c.r, c.g, c.b], i * 3);
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97 }));
+  const mesh = new THREE.Mesh(geo, underwater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.97 }), { ripples: true }));
   mesh.receiveShadow = true;
   return mesh;
 }

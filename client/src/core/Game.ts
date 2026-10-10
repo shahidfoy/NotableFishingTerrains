@@ -23,40 +23,26 @@ import { Particles, Ripples } from '../world/Effects';
 import { IslandItem, IslandTree, Islands } from '../world/Islands';
 import { ISLANDS, generateIslands, islandAt, islandGround, isLand, reach } from '../world/islandField';
 import { SeaLife, Sighting } from '../world/SeaLife';
+import { createReef } from '../world/Reef';
 import { createDepthTexture, createRocks, createTerrain, groundHeight } from '../world/Terrain';
 import { Voyage } from '../world/Voyage';
 import { DECK, hullHalf } from '../city/shipModels';
 import { sonarRange } from '../data/ships';
+import { DayNight } from '../world/DayNight';
 import { Water } from '../world/Water';
 import { CameraRig } from './CameraRig';
 import { Input } from './Input';
 
-const SUN_DIR = new THREE.Vector3(-0.6, 1, -0.25).normalize();
 const HORIZON = '#cde6e0';
 /** Store tip bit: the how-to-play sheet has been shown once (2 and 4 are taken). */
 const TIP_HELP = 8;
-
-function skyTexture() {
-  const cv = document.createElement('canvas');
-  cv.width = 2;
-  cv.height = 256;
-  const g = cv.getContext('2d')!;
-  const grad = g.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#86c3c8');
-  grad.addColorStop(0.55, '#b9dcd8');
-  grad.addColorStop(1, HORIZON);
-  g.fillStyle = grad;
-  g.fillRect(0, 0, 2, 256);
-  const t = new THREE.CanvasTexture(cv);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
 
 export class Game {
   private renderer!: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private rig = new CameraRig();
   private sun!: THREE.DirectionalLight;
+  private daylight!: DayNight;
   private store!: Store;
   private hud!: Hud;
   /** The GRAM shop, on web builds that have a shop server (null otherwise, and in Telegram). */
@@ -229,9 +215,9 @@ export class Game {
 
   private buildWorld() {
     const s = this.scene;
-    s.background = skyTexture();
     s.fog = new THREE.Fog(HORIZON, 40, 140);
-    s.add(new THREE.HemisphereLight('#e6fbff', '#9fc9c0', 1.6));
+    const hemi = new THREE.HemisphereLight('#e6fbff', '#9fc9c0', 1.6);
+    s.add(hemi);
     const sun = new THREE.DirectionalLight('#fff3dc', 2.5);
     sun.castShadow = true;
     const mobile = Math.min(window.innerWidth, window.innerHeight) < 700;
@@ -243,9 +229,11 @@ export class Game {
     s.add(sun, sun.target);
     this.sun = sun;
 
-    s.add(createTerrain(), createRocks());
-    this.water = new Water(createDepthTexture(), SUN_DIR);
+    s.add(createTerrain(), createRocks(), createReef());
+    this.water = new Water(createDepthTexture(), new THREE.Vector3(-0.6, 1, -0.25).normalize());
     s.add(this.water.mesh);
+    // sky, sun or moon, fog and water tint all follow the player's real local time
+    this.daylight = new DayNight(s, hemi, sun, this.water);
 
     this.base = new Base(this.store, this.particles);
     s.add(this.base.group);
@@ -1281,7 +1269,9 @@ export class Game {
       cam.updateProjectionMatrix();
     }
     this.sun.target.position.copy(this.rig.target);
-    this.sun.position.copy(this.rig.target).addScaledVector(SUN_DIR, 80);
+    this.sun.position.copy(this.rig.target).addScaledVector(this.daylight.lightDir, 80);
+    this.daylight.update(dt, this.rig.camera, this.player.worldPos(), t);
+    this.base.setLight(this.daylight.lightDir, this.daylight.shadowStrength);
     const fog = this.scene.fog as THREE.Fog;
     // the open sea gets a longer view, so islands loom out of the haze before you reach them
     fog.near = this.rig.dist * (this.mode === 'sail' ? 1.8 : 1.4);

@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { WORLD } from './Terrain';
 import type { IslandDef } from './islandField';
+import { SEA_TIME } from './Underwater';
 
 const vertex = /* glsl */ `
 #include <common>
@@ -27,6 +28,8 @@ uniform vec3 uShallow;
 uniform vec3 uMid;
 uniform vec3 uDeep;
 uniform vec3 uSunDir;
+uniform vec3 uTint; // light on the water: white by day, dim blue at night (DayNight.ts)
+uniform float uSpec;
 // nearest islands out at sea: (x, z, radius, shelf width) and their coastline phases
 uniform vec4 uIsl[ISLES];
 uniform vec4 uIslP[ISLES];
@@ -66,7 +69,8 @@ void main() {
   float depth = texture2D(uDepth, p / uWorld + 0.5).r * 6.0;
   // beyond the detailed home seabed it is open ocean
   vec2 edge2 = abs(p) - (uWorld * 0.5 - 6.0);
-  depth = mix(depth, 6.0, clamp(max(edge2.x, edge2.y) / 6.0, 0.0, 1.0));
+  float open = clamp(max(edge2.x, edge2.y) / 6.0, 0.0, 1.0);
+  depth = mix(depth, 6.0, open);
   // island shelves: the same coastline and slope as islandField.ts, so foam hugs the beach
   for (int i = 0; i < ISLES; i++) {
     vec4 is = uIsl[i];
@@ -92,13 +96,15 @@ void main() {
   float c1 = 1.0 - smoothstep(0.0, 0.085, voronoi(cp, uTime * 0.9).y);
   float c2 = 1.0 - smoothstep(0.0, 0.07, voronoi(cp * 0.63 + 3.1, uTime * 0.6 + 2.0).y);
   float caust = max(c1 * 0.8, c2 * 0.6) * (1.0 - smoothstep(0.02, 0.8, dn));
-  col += caust * vec3(0.55, 0.8, 0.72) * 0.32;
+  col += caust * vec3(0.55, 0.8, 0.72) * 0.18; // the seabed carries the strong caustics now
 
   // soft broad ripples on the surface
   float rip = vnoise(p * 0.45 + wob * 3.0 + vec2(uTime * 0.12, -uTime * 0.08));
   col += smoothstep(0.62, 0.9, rip) * 0.035;
 
-  // sun glitter: sparkles concentrated where the sun reflects toward the camera
+  col *= uTint;
+
+  // sun (or moon) glitter: sparkles concentrated where the light reflects toward the camera
   vec3 V = normalize(cameraPosition - vWorld);
   vec3 N = normalize(vec3(wob.x * 0.35, 1.0, wob.y * 0.35));
   float spec = pow(max(dot(reflect(-uSunDir, N), V), 0.0), 60.0);
@@ -106,8 +112,8 @@ void main() {
   float g2 = vnoise(p * 6.1 - wob * 5.0 - vec2(uTime * 0.6, uTime * 0.9) + 5.0);
   float gg = g1 * g2 * 1.75;
   float glint = smoothstep(0.955, 1.0, gg) * spec * 2.0;
-  col += min(glint, 1.0) * 0.85;
-  col += spec * 0.08;
+  col += min(glint, 1.0) * 0.85 * uSpec * mix(uTint, vec3(1.0), 0.5);
+  col += spec * 0.08 * uSpec * uTint;
 
   // lacy shore foam that surges back and forth
   float n = fbm(p * 0.45 + vec2(uTime * 0.03, 0.0));
@@ -125,8 +131,13 @@ void main() {
   float foam = clamp(max(max(solid, lace), max(rim, trail)), 0.0, 1.0);
   foam *= step(0.005, depth + 0.02);
 
-  float alpha = mix(0.28, 0.97, smoothstep(0.0, 0.75, dn));
-  col = mix(col, vec3(1.0), foam * 0.95);
+  // clear enough to see the seabed and its reef; where there is no seabed below (the open
+  // ocean past the home square and the island shelves) the water closes up to deep blue
+  float alpha = mix(0.12, 0.42, smoothstep(0.0, 1.0, dn));
+  float bottomless = open * smoothstep(5.0, 5.95, depth);
+  alpha = mix(alpha, 0.97, bottomless);
+  alpha = max(alpha, spec * 0.25);
+  col = mix(col, uTint, foam * 0.95);
   alpha = max(alpha, foam * 0.97);
 
   gl_FragColor = vec4(col, alpha);
@@ -154,6 +165,8 @@ export class Water {
         uMid: { value: new THREE.Color('#62cbc6') },
         uDeep: { value: new THREE.Color('#44adb5') },
         uSunDir: { value: new THREE.Vector3() },
+        uTint: { value: new THREE.Color('#ffffff') },
+        uSpec: { value: 1 },
       },
     ]);
     this.uniforms.uDepth.value = depthTex;
@@ -175,10 +188,18 @@ export class Water {
     this.mesh.renderOrder = -1; // first among transparents; ripples/particles draw on top
   }
 
+  /** The light on the water (DayNight.ts): its tint, where it comes from, and how bright the glitter is. */
+  setLight(tint: THREE.Color, dir: THREE.Vector3, spec: number) {
+    (this.uniforms.uTint.value as THREE.Color).copy(tint);
+    (this.uniforms.uSunDir.value as THREE.Vector3).copy(dir);
+    this.uniforms.uSpec.value = spec;
+  }
+
   /** The plane follows the camera (the shader works in world space, so it stays seamless) and
    *  picks up the nearest islands for their lagoons and surf. */
   update(t: number, center?: THREE.Vector3, islands: readonly IslandDef[] = []) {
     this.uniforms.uTime.value = t;
+    SEA_TIME.value = t;
     if (center) this.mesh.position.set(Math.round(center.x), 0, Math.round(center.z));
     for (let i = 0; i < ISLES; i++) {
       const isl = islands[i];
