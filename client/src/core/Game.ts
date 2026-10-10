@@ -23,6 +23,7 @@ import { Particles, Ripples } from '../world/Effects';
 import { IslandItem, IslandTree, Islands } from '../world/Islands';
 import { ISLANDS, generateIslands, islandAt, islandGround, isLand, reach } from '../world/islandField';
 import { SeaLife, Sighting } from '../world/SeaLife';
+import { createReef } from '../world/Reef';
 import { createDepthTexture, createRocks, createTerrain, groundHeight } from '../world/Terrain';
 import { Voyage } from '../world/Voyage';
 import { DECK, hullHalf } from '../city/shipModels';
@@ -243,7 +244,7 @@ export class Game {
     s.add(sun, sun.target);
     this.sun = sun;
 
-    s.add(createTerrain(), createRocks());
+    s.add(createTerrain(), createRocks(), createReef());
     this.water = new Water(createDepthTexture(), SUN_DIR);
     s.add(this.water.mesh);
 

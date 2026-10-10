@@ -14,6 +14,7 @@ import { IslandDef, islandHeight, islandR, islandsNear, reach } from './islandFi
 import { FLORA_URL, broadleafTree, fern, islandPalm, stone } from './flora';
 import { Kit, disposeGroup } from './Kit';
 import { loadPack } from './Models';
+import { underwater } from './Underwater';
 
 export interface IslandItem { isl: IslandDef; idx: number; find: FindDef; pos: THREE.Vector3; obj: THREE.Group; phase: number }
 /** A tree you can fell. `x, y, z` is the trunk base in island space, `pos` in the world, `box` its world bounds. */
@@ -32,7 +33,7 @@ const GRASS = new THREE.Color('#7dbb5b');
 const GRASS2 = new THREE.Color('#5e9f4c');
 const ROCK = new THREE.Color('#a9b0a6');
 
-const GROUND_MAT = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
+const GROUND_MAT = underwater(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }));
 const HIT_MAT = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false });
 
 const SHELF = 8;
