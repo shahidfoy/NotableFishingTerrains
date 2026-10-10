@@ -8,7 +8,7 @@ import * as THREE from 'three';
 /** Shared clock for every underwater material; the Water ticks it. */
 export const SEA_TIME = { value: 0 };
 /** The colour things fade toward with depth (the deep water's own colour, a little darker). */
-export const SEA_DEEP_DAY = '#358e98';
+export const SEA_DEEP_DAY = '#399198'; // the open water's deep colour by day (Water.deepColor)
 const SEA_DEEP = { value: new THREE.Color(SEA_DEEP_DAY) };
 /** Darken the deep toward night (DayNight.ts). */
 export function setSeaDeep(c: THREE.Color) {
@@ -108,7 +108,8 @@ ${SEA_NOISE_GLSL}`)
     outgoingLight *= mix(vec3(1.0), vec3(0.8, 0.95, 0.97), smoothstep(0.0, 6.0, seaD));
     // and the deeper it lies, the more it sinks into the same deep teal the water shows, so a
     // deep floor and the open water around it read as one sea
-    float absorb = max(smoothstep(0.0, 12.0, seaD) * 0.3, smoothstep(2.0, 18.0, seaD) * 0.9);
+    // (all the way by 20 m, where the water itself has closed up)
+    float absorb = max(smoothstep(0.0, 12.0, seaD) * 0.3, smoothstep(2.0, 20.0, seaD));
     outgoingLight = mix(outgoingLight, uSeaDeep, absorb);
   }
 }

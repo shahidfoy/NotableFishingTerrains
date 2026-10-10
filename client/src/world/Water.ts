@@ -217,6 +217,12 @@ export class Water {
     this.mesh.renderOrder = -1; // first among transparents; ripples/particles draw on top
   }
 
+  /** The colour open deep water shows under the current light: the deep floor fades to exactly
+   *  this (Underwater.ts), so where the water closes up you can't see where the floor is. */
+  deepColor(out = new THREE.Color()) {
+    return out.copy(this.uniforms.uDeep.value as THREE.Color).multiplyScalar(0.84).multiply(this.uniforms.uTint.value as THREE.Color);
+  }
+
   /** The light on the water (DayNight.ts): its tint, where it comes from, and how bright the glitter is. */
   setLight(tint: THREE.Color, dir: THREE.Vector3, spec: number) {
     (this.uniforms.uTint.value as THREE.Color).copy(tint);
