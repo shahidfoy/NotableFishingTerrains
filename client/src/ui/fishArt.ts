@@ -168,6 +168,11 @@ function fishSvg(id: string, p: FishP): string {
     if (pat === 'spots') for (let i = 0; i < 18; i++) marks += `<ellipse cx="${r1(X0 + 8 + rng() * 50)}" cy="${r1(24 - hh * 0.9 + rng() * hh * 1.5)}" rx="${r1(0.9 + rng() * 1.3)}" ry="${r1(0.9 + rng() * 1.1)}" fill="${acc}" opacity=".7"/>`;
     if (pat === 'blotch') for (let i = 0; i < 5; i++) marks += `<ellipse cx="${r1(X0 + 12 + i * 10 + rng() * 4)}" cy="${r1(24 - hh * 0.4 + rng() * hh * 0.5)}" rx="${r1(4 + rng() * 3)}" ry="${r1(3 + rng() * 2)}" fill="${lt(p.base, 0.35)}" opacity=".45" transform="rotate(${r1(rng() * 60 - 30)} ${X0 + 12 + i * 10} 24)"/>`;
     if (pat === 'ajstripe') marks += `<path d="M${nose - 2},${24 + drop} Q${nose - 20},${24 - hh * 0.35} ${xm - 4},${24 - hh * 0.5} T${X0 + 6},${24 - pw * 0.3}" fill="none" stroke="${acc}" stroke-width="2.6" opacity=".8"/>`;
+    if (pat === 'photophores') for (let i = 0; i < 10; i++) {
+      // a row of light organs down the belly, the night shift's calling card
+      const x = X0 + 6 + i * 5.4, y = r1(yAt(bot, x) - Math.max(1.4, hb * 0.22));
+      marks += `<circle cx="${x}" cy="${y}" r="1.7" fill="${acc}" opacity=".45"/><circle cx="${x}" cy="${y}" r=".75" fill="#fff"/>`;
+    }
     if (pat === 'tunaband') marks += `<path d="M${X0 + 6},24 Q${xm},${24 + hb * 0.2} ${nose - 14},${24 + hb * 0.35}" fill="none" stroke="${lt(p.belly, 0.2)}" stroke-width="1.1" opacity=".7"/>`;
     if (pat === 'marlinbars') for (let i = 0; i < 9; i++) marks += `<path d="M${X0 + 6 + i * 6},${24 - hh} L${X0 + 8 + i * 6},${24 + hb * 0.1}" stroke="${acc}" stroke-width="1.5" opacity=".6"/>`;
     if (pat === 'patches') {
@@ -237,6 +242,10 @@ const FISH: Record<string, FishP> = {
   marlin: { base: '#2f5f9e', belly: '#e6f0f5', back: '#173a6d', accent: '#9fd0ff', hh: 9.5, hb: 8, pw: 2.4, xm: 44, nose: 68, drop: 0, bill: 26, tail: 'lunate', tw: 14, dorsal: [D(24, 62, 14, 0.55, -1, '#2a5590')], pat: ['marlinbars'], fin: '#2a5590' },
   sunkoi: { base: '#ff7a2a', belly: '#ffe6a0', back: '#d9401c', accent: '#ffd23a', hh: 10.5, hb: 9.5, pw: 3.4, xm: 54, drop: 1, tail: 'fan', tw: 14, dorsal: [D(32, 64, 10, 0.4, -1, '#ffb347')], pat: ['patches'], patColors: ['#ffe14a', '#ff3d1f', '#fff4c0'], barbels: true, fin: '#ffb347', eyeColor: '#fff07a' },
   ghostmarlin: { base: '#bfe6f2', belly: '#f6fcff', back: '#7fb3c9', accent: '#ffffff', hh: 9.5, hb: 8, pw: 2.4, xm: 44, nose: 68, drop: 0, bill: 26, tail: 'lunate', tw: 14, dorsal: [D(24, 62, 14, 0.55, -1, '#9fd3e6')], pat: ['marlinbars', 'whitespeckle'], fin: '#9fd3e6', eyeColor: '#7ff0ff' },
+  lanternfish: { base: '#3f5a86', belly: '#9fb4d0', back: '#1f2f4f', accent: '#5fe6ff', hh: 7, hb: 6.5, pw: 2.2, xm: 56, drop: 1, tw: 9, dorsal: [D(44, 58, 6)], pat: ['photophores'], eyeR: 4.2, eyeColor: '#5fe6ff' },
+  hatchetfish: { base: '#c9d6e6', belly: '#f4f8ff', back: '#5a6f8f', accent: '#9fd0ff', hh: 9, hb: 15, pw: 2, xm: 58, drop: -1, tw: 8, dorsal: [D(50, 60, 5, 0.4)], pat: ['photophores'], eyeR: 4.6, eyeColor: '#9fd0ff' },
+  viperfish: { base: '#2c3d52', belly: '#5f7a8f', back: '#16202e', accent: '#7ff7e8', hh: 6, hb: 6, pw: 2.4, xm: 60, drop: 1, tw: 8, dorsal: [D(66, 72, 9, 0.2, -1, '#7ff7e8')], pat: ['photophores'], bigMouth: true, eyeR: 3.6, eyeColor: '#7ff7e8' },
+  moonkoi: { base: '#dfe8ff', belly: '#ffffff', back: '#9fb0d8', accent: '#cfe0ff', hh: 10, hb: 9, pw: 3.4, xm: 54, drop: 1, tail: 'fan', tw: 14, dorsal: [D(34, 62, 9, 0.4, -1, '#eef4ff')], pat: ['patches', 'whitespeckle'], patColors: ['#b8c8f0', '#f4f8ff', '#8fa0d0'], barbels: true, fin: '#eef4ff', eyeColor: '#9fe8ff' },
   coelacanth: { base: '#4f6a8a', belly: '#9fb4c6', back: '#2f4560', accent: '#ffffff', hh: 11, hb: 10, pw: 4, xm: 52, drop: 2, tail: 'round', tw: 10, dorsal: [D(50, 62, 7, 0.4), D(30, 42, 6)], pat: ['whitespeckle'], lobed: true, fin: '#3d5878' },
 };
 
@@ -666,13 +675,18 @@ function oarfish(id: string, c: { base: string; crest: string }): string {
 }
 
 // ================================================================== ocean legends
-function whale(id: string, c: { base: string; belly: string; tusk?: boolean; scars?: boolean; spots?: boolean; spout?: boolean }): string {
+function whale(id: string, c: { base: string; belly: string; tusk?: boolean; scars?: boolean; spots?: boolean; spout?: boolean; stars?: string }): string {
   const rng = mulberry32(hashString(id));
   const body = 'M84,24 C86,14 76,9 60,10 C44,11 32,16 20,22 C16,24 13,25 11,25 L11,28 C16,29 22,30 30,32 C44,37 62,38 74,36 C82,34 84,30 84,24 Z';
   const defs = vgrad(`b-${id}`, [[0, dk(c.base, 0.15)], [0.55, c.base], [0.64, c.belly], [1, lt(c.belly, 0.2)]]) + `<clipPath id="c-${id}"><path d="${body}"/></clipPath>`;
   let marks = '';
   if (c.scars) for (let i = 0; i < 9; i++) marks += `<path d="M${r1(30 + rng() * 46)},${r1(14 + rng() * 14)} l${r1(2 + rng() * 6)},${r1(-1 + rng() * 2.4)}" stroke="${dk(c.base, 0.25)}" stroke-width=".9" opacity=".55" stroke-linecap="round"/>`;
   if (c.spots) for (let i = 0; i < 30; i++) marks += `<ellipse cx="${r1(20 + rng() * 60)}" cy="${r1(11 + rng() * 15)}" rx="${r1(0.8 + rng() * 1.6)}" ry="${r1(0.6 + rng() * 1)}" fill="${dk(c.base, 0.45)}" opacity=".55"/>`;
+  // a whale full of stars: glints and little four-point sparkles in its own light
+  if (c.stars) for (let i = 0; i < 26; i++) {
+    const x = r1(20 + rng() * 62), y = r1(11 + rng() * 22), r = r1(0.4 + rng() * 0.8);
+    marks += i % 5 ? `<circle cx="${x}" cy="${y}" r="${r}" fill="${c.stars}" opacity=".9"/>` : `<path d="M${x},${r1(y - 2.6)} L${r1(x + 0.6)},${r1(y - 0.6)} L${r1(x + 2.6)},${y} L${r1(x + 0.6)},${r1(y + 0.6)} L${x},${r1(y + 2.6)} L${r1(x - 0.6)},${r1(y + 0.6)} L${r1(x - 2.6)},${y} L${r1(x - 0.6)},${r1(y - 0.6)} Z" fill="#fff"/>`;
+  }
   const tusk = c.tusk
     ? `<path d="M82,21 L106,7" stroke="${INK}" stroke-width="3.4" stroke-linecap="round"/><path d="M82,21 L106,7" stroke="#f4efe0" stroke-width="2" stroke-linecap="round"/><path d="M82,21 L106,7" stroke="#b8ac88" stroke-width="2" stroke-dasharray="0.8 1.6"/>`
     : '';
@@ -778,6 +792,12 @@ const SHELLS = {
 
 const CACHE = new Map<string, string>();
 
+/** The night shift glows: a soft halo of its own light behind the drawing. */
+function glowing(svgText: string, id: string, color: string) {
+  const at = svgText.indexOf('>') + 1;
+  return svgText.slice(0, at) + `<defs>${rgrad(`gw-${id}`, color, color, 0)}</defs><ellipse cx="48" cy="25" rx="46" ry="23" fill="url(#gw-${id})" opacity=".55"/>` + svgText.slice(at);
+}
+
 /** The journal illustration for a species (cached: the same drawing is reused all over the UI). */
 export function speciesArt(s: Species): string {
   const hit = CACHE.get(s.id);
@@ -810,8 +830,17 @@ export function speciesArt(s: Species): string {
     case 'whitewhale': out = whale(id, { base: '#e8ece6', belly: '#fbfbf6', scars: true, spout: true }); break;
     case 'seakraken': out = octopus(id, { base: '#9a2f45', back: '#4a1424', spot: '#ffb0a0' }); break;
     case 'islandturtle': out = turtle(id, { shell: '#5f7a4a', skin: '#8fae6a' }); break;
+    case 'combjelly': out = jelly(id, { base: '#bfe9ff', ring: '#5fd8ff' }); break;
+    case 'crystaljelly': out = jelly(id, { base: '#c8ffe8', ring: '#3fdf9a' }); break;
+    case 'lionsmane': out = jelly(id, { base: '#f0b070', ring: '#c8603a' }); break;
+    case 'crownjelly': out = jelly(id, { base: '#c0507a', ring: '#ff4f8a' }); break;
+    case 'phantommedusa': out = jelly(id, { base: '#b48ae8', ring: '#e8c0ff' }); break;
+    case 'fireflysquid': out = squid(id, { base: '#7a96e0', back: '#3a4f9a', dot: '#3fa8ff', eye: '#bfe6ff' }); break;
+    case 'auroraray': out = manta(id, { base: '#2f4f86', light: '#6dffc4' }); break;
+    case 'starwhale': out = whale(id, { base: '#1f3a6a', belly: '#6f8fc8', stars: '#9fe8ff', spout: true }); break;
     default: out = fishSvg(id, { base: s.color, belly: lt(s.color, 0.6), hh: 9, hb: 8, pw: 3, tw: 10 });
   }
+  if (s.glow) out = glowing(out, id, s.glow);
   CACHE.set(id, out);
   return out;
 }

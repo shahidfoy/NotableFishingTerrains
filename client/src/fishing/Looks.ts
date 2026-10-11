@@ -3,11 +3,12 @@
 // shadow's shape hints at what it is: slim and fork-tailed (mackerel, tuna), deep and round-tailed
 // (bream, grouper), a flat oval on the bottom (flounder), a ribbon (moray) or a billfish's spear.
 // The gait says where it swims (near the surface, mid-water, deep, or on the seabed), how fast, and
-// which body motion it uses (see creatureMotion's styles).
+// which body motion it uses (see creatureMotion's styles). Glowing night species wear the shape of
+// a kin (a comb jelly the moon jelly's bell, a firefly squid the squid's) lit up in their own colour.
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { Species } from '../data/content';
+import { SPECIES_BY_ID, Species } from '../data/content';
 import { STYLE, creatureGeometry } from './Creatures';
 
 export type Profile = 'std' | 'slender' | 'deep' | 'flat' | 'eel' | 'bill';
@@ -16,13 +17,20 @@ const PROFILE: Record<string, Profile> = {
   anchovy: 'slender', sardine: 'slender', mackerel: 'slender', mullet: 'slender', tuna: 'slender', amberjack: 'slender',
   bream: 'deep', snapper: 'deep', grouper: 'deep', koi: 'deep', parrot: 'deep', sunkoi: 'deep',
   flounder: 'flat', moray: 'eel', swordfish: 'bill', marlin: 'bill', ghostmarlin: 'bill',
+  lanternfish: 'slender', viperfish: 'slender', hatchetfish: 'deep', moonkoi: 'deep',
+};
+
+/** Species without a model of their own that borrow a kin's (and its way of moving). */
+const KIN: Record<string, string> = {
+  combjelly: 'jelly', crystaljelly: 'jelly', lionsmane: 'jelly', crownjelly: 'jelly', phantommedusa: 'jelly',
+  fireflysquid: 'squid', auroraray: 'sirenray', starwhale: 'whitewhale',
 };
 
 /** How big a fish is drawn, shadow and catch alike: true to size, but huge ones top out to fit. */
 export const catchScale = (size: number) => THREE.MathUtils.clamp(size / 60, 0.5, 4.2);
 
 /** Little fish that travel in tight shoals. */
-export const SHOALING = new Set(['anchovy', 'sardine']);
+export const SHOALING = new Set(['anchovy', 'sardine', 'lanternfish']);
 
 export type Zone = 'shallow' | 'mid' | 'deep' | 'bottom';
 export interface Gait {
@@ -44,6 +52,8 @@ export interface Gait {
   turn?: number;
   color?: string;
   opacity?: number;
+  /** Lit from within: drawn bright and additive rather than as a dark shadow. */
+  glow?: boolean;
 }
 
 const FISH_GAIT: Record<Profile, Gait> = {
@@ -82,22 +92,32 @@ const CREATURE_GAIT: Record<string, Gait> = {
   narwhal: { zone: 'deep', speed: [0.5, 0.7], beat: 2.8, amp: 0.1, style: STYLE.fluke, turn: 0.5 },
 };
 
-/** The look key for a species: its creature id when it has a model, else its fish profile. */
+/** The look key for a species: its creature id (or a kin's) when there is a model, else its fish
+ *  profile. A glowing species gets its own key, `glow:<id>:<base look>`, for its own colour. */
 export function lookKey(s: Species): string {
-  if (CREATURE_GAIT[s.id] && creatureGeometry(s.id)) return s.id;
-  return `fish:${PROFILE[s.id] ?? 'std'}`;
+  const kin = KIN[s.id];
+  const base = CREATURE_GAIT[s.id] && creatureGeometry(s.id) ? s.id : kin && creatureGeometry(kin) ? kin : `fish:${PROFILE[s.id] ?? 'std'}`;
+  return s.glow ? `glow:${s.id}:${base}` : base;
 }
 
-export const isCreatureLook = (key: string) => !key.startsWith('fish:');
+/** The plain look under a glowing one. */
+const baseOf = (key: string) => (key.startsWith('glow:') ? key.slice(key.indexOf(':', 5) + 1) : key);
+
+export const isCreatureLook = (key: string) => !baseOf(key).startsWith('fish:');
 
 export function gaitOf(key: string): Gait {
-  return isCreatureLook(key) ? CREATURE_GAIT[key] ?? FISH_GAIT.std : FISH_GAIT[key.slice(5) as Profile] ?? FISH_GAIT.std;
+  const base = baseOf(key);
+  const g = isCreatureLook(base) ? CREATURE_GAIT[base] ?? FISH_GAIT.std : FISH_GAIT[base.slice(5) as Profile] ?? FISH_GAIT.std;
+  if (base === key) return g;
+  const sp = SPECIES_BY_ID[key.slice(5, key.indexOf(':', 5))];
+  return { ...g, color: sp?.glow ?? '#7ffcff', opacity: 0.85, glow: true };
 }
 
 const profileCache = new Map<Profile, THREE.BufferGeometry>();
 
 /** Geometry for a look (shared: never dispose it), or null if its model hasn't loaded yet. */
 export function lookGeometry(key: string): THREE.BufferGeometry | null {
+  key = baseOf(key);
   if (isCreatureLook(key)) return creatureGeometry(key);
   const p = key.slice(5) as Profile;
   let g = profileCache.get(p);

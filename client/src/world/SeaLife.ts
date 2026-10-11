@@ -5,6 +5,8 @@
 // creature far likelier to take the bait (see Fishing.rollSpecies) — if your gear can hold it.
 // The whales, the siren ray, the kraken and the turtle use the Blender-built models in
 // creatures.glb when it has loaded (fishing/Creatures.ts), and their old shapes otherwise.
+// After dark the night legends surface instead of some of these: an aurora ray, a whale full of
+// stars, a jellyfish the size of a house; each one lights up the sea for metres around (Glow.ts).
 
 import * as THREE from 'three';
 import { SEA_BOUND, SPECIES, Species } from '../data/content';
@@ -15,13 +17,21 @@ import { fishGeometry, swimmable } from '../fishing/FishSchool';
 import { Serpent } from '../fishing/Serpent';
 import { mulberry32 } from '../util/math';
 import { Particles, Ripples } from './Effects';
+import { glowAt, isNight } from './Glow';
 import { islandPalm } from './flora';
 import { Kit, disposeGroup } from './Kit';
 import { groundHeight } from './Terrain';
 
-type Look = 'whale' | 'glow' | 'kraken' | 'turtle' | 'serpent';
+type Look = 'whale' | 'glow' | 'kraken' | 'turtle' | 'serpent' | 'lumen';
 const LOOK: Record<string, Look> = {
   whitewhale: 'whale', narwhal: 'whale', seakraken: 'kraken', islandturtle: 'turtle', worldserpent: 'serpent', sirenray: 'glow', ghostmarlin: 'glow',
+  auroraray: 'lumen', starwhale: 'lumen', phantommedusa: 'lumen',
+};
+/** The night legends: whose model each one wears, how big, how far down it swims, how wide it circles. */
+const LUMEN: Record<string, { model: string; scale: number; y: number; R: number; speed: number; beat: number }> = {
+  auroraray: { model: 'sirenray', scale: 5.5, y: -0.6, R: 8, speed: 2.6, beat: 4 },
+  starwhale: { model: 'whitewhale', scale: 10, y: -1.2, R: 11, speed: 2, beat: 2.6 },
+  phantommedusa: { model: 'jelly', scale: 8, y: -0.5, R: 3, speed: 0.6, beat: 3 },
 };
 /** Species that only ever show as sightings, never as shadows in the school. */
 export const SIGHTING_IDS = new Set(Object.keys(LOOK));
@@ -44,6 +54,8 @@ export interface Sighting {
   dir: number;
   spoutT: number;
   swim?: THREE.Vector3;
+  /** A night legend's halo shell, moving with its body. */
+  halo?: THREE.Vector3;
   mats: THREE.Material[];
   arms?: THREE.Group[][];
   flippers?: THREE.Object3D[];
@@ -54,11 +66,13 @@ export interface Sighting {
  * A creature's own model seen through the water: painted but tinted toward the sea and see-through.
  * `lit` false draws it unlit, for the glowing legends.
  */
-function seen(id: string, scale: number, opacity: number, tint = '#bfe3e3', lit = true) {
+function seen(id: string, scale: number, opacity: number, tint = '#bfe3e3', lit = true, glow = false) {
   const geo = creatureGeometry(id);
   if (!geo) return null;
-  const params = { vertexColors: true, color: tint, transparent: true, opacity, depthWrite: false };
-  const mat = lit ? new THREE.MeshStandardMaterial({ ...params, roughness: 0.7 }) : new THREE.MeshBasicMaterial(params);
+  const params = { vertexColors: !glow, color: tint, transparent: true, opacity, depthWrite: false };
+  const mat = lit
+    ? new THREE.MeshStandardMaterial({ ...params, roughness: 0.7 })
+    : new THREE.MeshBasicMaterial({ ...params, blending: glow ? THREE.AdditiveBlending : THREE.NormalBlending, fog: !glow });
   const fx = creatureMotion(mat);
   fx.uStyle.value = motionStyle(id);
   const mesh = new THREE.Mesh(geo, mat);
@@ -91,7 +105,7 @@ export class SeaLife {
 
   /** The sea creatures that could surface this far out. */
   private eligible(off: number) {
-    return SPECIES.filter((s) => s.sea && LOOK[s.id] && (s.minOff ?? 0) <= off && !this.list.some((x) => x.species === s));
+    return SPECIES.filter((s) => s.sea && LOOK[s.id] && (s.minOff ?? 0) <= off && (!s.night || isNight()) && !this.list.some((x) => x.species === s));
   }
 
   /** Bring something up somewhere around `near` (a message in a bottle can force one). */
@@ -104,7 +118,8 @@ export class SeaLife {
       if ([0, 1, 2, 3].some((k) => groundHeight(x + Math.cos(k * 1.57) * 14, z + Math.sin(k * 1.57) * 14) > -4)) continue;
       const pool = this.eligible(off);
       if (!pool.length) continue;
-      const w = pool.map((s) => (s.rarity === 'mythic' ? 1 : 3));
+      // after dark the night legends are what you mostly see
+      const w = pool.map((s) => (s.rarity === 'mythic' ? 1 : 3) * (s.night ? 3 : 1));
       let r = Math.random() * w.reduce((p, q) => p + q, 0);
       const species = pool.find((_, k) => (r -= w[k]) <= 0) ?? pool[0];
       const s = this.build(species, x, z);
@@ -131,6 +146,21 @@ export class SeaLife {
       obj.add(sil.mesh);
       s.mats.push(sil.mat);
       s.swim = sil.swim;
+    } else if (look === 'lumen') {
+      // lit from within: an additive glow in the legend's own colour, with a fainter halo shell
+      const L = LUMEN[species.id];
+      const glow = species.glow ?? species.color;
+      const body = seen(L.model, L.scale, 0.9, glow, false, true) ?? silhouette(glow, 0.8, L.scale);
+      if (body.mat instanceof THREE.MeshBasicMaterial) (body.mat.blending = THREE.AdditiveBlending), (body.mat.fog = false);
+      const halo = seen(L.model, L.scale * 1.12, 0.3, glow, false, true);
+      obj.add(body.mesh);
+      s.mats.push(body.mat);
+      if (halo) {
+        obj.add(halo.mesh);
+        s.mats.push(halo.mat);
+        s.halo = halo.swim;
+      }
+      s.swim = body.swim;
     } else if (look === 'kraken') {
       const sil = seen('kraken_body', 8, 0.6, '#c99aa2') ?? silhouette('#3a0f1c', 0.55, 8);
       obj.add(sil.mesh);
@@ -283,6 +313,7 @@ export class SeaLife {
     for (const s of [...this.list]) {
       s.age += dt;
       if (!boat || s.age > s.life || (boat && Math.hypot(boat.x - s.x, boat.z - s.z) > 420)) this.leave(s);
+      if (s.species.night && !isNight()) this.leave(s); // gone with the dawn
       if (s.fade) {
         s.fade += dt / 3;
         for (const m of s.mats) (m as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - s.fade) * ((m as THREE.MeshBasicMaterial).userData.o ??= (m as THREE.MeshBasicMaterial).opacity);
@@ -303,15 +334,46 @@ export class SeaLife {
       s.at.copy(s.serpent.headPos).setY(0);
       return;
     }
-    const R = s.look === 'whale' ? 10 : s.look === 'glow' ? 7 : s.look === 'turtle' ? 11 : 1.2;
-    const speed = s.look === 'glow' ? 3 : s.look === 'whale' ? 2.2 : 1.4;
+    const lumen = LUMEN[s.species.id];
+    const R = lumen ? lumen.R : s.look === 'whale' ? 10 : s.look === 'glow' ? 7 : s.look === 'turtle' ? 11 : 1.2;
+    const speed = lumen ? lumen.speed : s.look === 'glow' ? 3 : s.look === 'whale' ? 2.2 : 1.4;
     s.ang += (s.dir * speed * dt) / R;
     const x = s.x + Math.cos(s.ang) * R, z = s.z + Math.sin(s.ang) * R;
     // heading along the circle (tangent), in the same yaw convention as the fish (0 = +z)
     const yaw = Math.atan2(-Math.sin(s.ang) * s.dir, Math.cos(s.ang) * s.dir);
     s.at.set(x, 0, z);
     const sil = s.obj.children[0];
-    if (s.look === 'whale' || s.look === 'glow') {
+    if (s.look === 'lumen' && lumen) {
+      const glow = s.species.glow ?? s.species.color;
+      const jelly = lumen.model === 'jelly';
+      s.obj.position.set(x, lumen.y - sink + (jelly ? Math.sin(t * 0.8) * 0.2 : 0), z);
+      s.obj.rotation.y = jelly ? s.obj.rotation.y + dt * 0.15 : yaw;
+      if (s.swim) {
+        s.swim.x += dt * lumen.beat;
+        s.swim.y = jelly ? 0.12 : 0.1;
+        s.halo?.copy(s.swim);
+      }
+      // the sea lights up around it, breathing with its pulse
+      const pulse = 0.8 + 0.2 * Math.sin(t * 1.6);
+      glowAt(x, z, sil.scale.x * 1.5, 1.5 * pulse * (1 - s.fade), glow);
+      glowAt(x, z, sil.scale.x * 3.2, 0.35 * (1 - s.fade), glow);
+      // motes of light drift up off it
+      if (Math.random() < dt * 14) {
+        const a = Math.random() * 6.28, r = Math.random() * sil.scale.x * 0.5;
+        this.particles.emit({ x: x + Math.cos(a) * r, y: 0.1, z: z + Math.sin(a) * r, vy: 0.5 + Math.random() * 0.8, vx: (Math.random() - 0.5) * 0.3, vz: (Math.random() - 0.5) * 0.3, life: 1.6, size: 0.22, color: glow, alpha: 0.95 });
+      }
+      s.spoutT -= dt;
+      if (s.spoutT <= 0) {
+        s.spoutT = 5 + Math.random() * 4;
+        if (lumen.model === 'whitewhale') {
+          // a spout of glittering spray, like a fountain of stars
+          const fx = Math.sin(yaw), fz = Math.cos(yaw);
+          const hx = x + fx * sil.scale.x * 0.35, hz = z + fz * sil.scale.x * 0.35;
+          for (let i = 0; i < 40; i++) this.particles.emit({ x: hx + (Math.random() - 0.5) * 0.4, y: 0.2, z: hz + (Math.random() - 0.5) * 0.4, vx: (Math.random() - 0.5) * 1.4, vy: 5.5 + Math.random() * 2.5, vz: (Math.random() - 0.5) * 1.4, grav: 5, drag: 0.6, life: 1.8, size: 0.3, color: i % 3 ? glow : '#ffffff', alpha: 0.95 });
+          this.ripples.spawn(hx, hz, 5, 1.8, 0.6);
+        } else this.ripples.spawn(x, z, sil.scale.x * 0.6, 2.2, 0.4);
+      }
+    } else if (s.look === 'whale' || s.look === 'glow') {
       s.obj.position.set(x, (s.look === 'whale' ? -1.1 : -0.5) - sink, z);
       s.obj.rotation.y = yaw;
       if (s.swim) {

@@ -10,10 +10,14 @@
 // lure comes for it and circles, and a couple of others drift over for a look. Something unseen can
 // also be sent up as a lone "visitor" (that's how the legends and dragons arrive). One instanced
 // draw call per look.
+//
+// After dark the night shift joins the crowd (rolled in by the picker), and every glowing shadow
+// lights the water around it (world/Glow.ts). Come dawn they slip away and the day fish return.
 
 import * as THREE from 'three';
 import type { Species } from '../data/content';
 import { damp } from '../util/math';
+import { glowAt, isNight } from '../world/Glow';
 import { groundHeight } from '../world/Terrain';
 import { preloadCreatures, silhouetteMaterial, thrust } from './Creatures';
 import { Gait, SHOALING, catchScale, gaitOf, lookGeometry, lookKey } from './Looks';
@@ -396,9 +400,9 @@ export class FishSchool {
       const g = f.gait;
       const visitor = i === this.visitorIdx;
 
-      // comings and goings
+      // comings and goings (the night shift heads off as the sky gets light)
       if (!visitor && f.mode === 'wander' && f.leader < 0) {
-        f.life -= dt;
+        f.life -= f.res.species.night && !isNight() ? dt * 12 : dt;
         if (f.life <= 0) {
           f.mode = 'leave';
           f.timer = 0;
@@ -528,6 +532,9 @@ export class FishSchool {
       sw[slot.n * 3 + 1] = amp;
       sw[slot.n * 3 + 2] = bendTurn;
       slot.n++;
+      // bioluminescence: the water lights up around anything glowing
+      const glow = f.res.species.glow;
+      if (glow && this.group.visible) glowAt(f.pos.x, f.pos.z, 0.9 + f.scale * 1.5, (0.55 + 0.25 * Math.sin(f.phase * 0.45 + this.t * 0.7)) * Math.min(1.6, 0.6 + f.scale * 0.5), glow);
     });
     for (const m of this.meshes.values()) {
       m.mesh.count = m.n;
@@ -560,7 +567,7 @@ export class FishSchool {
     swim.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('aSwim', swim);
     const g = gaitOf(key);
-    const mesh = new THREE.InstancedMesh(geo, silhouetteMaterial(g.style, this.uTime, g.color, g.opacity).mat, cap);
+    const mesh = new THREE.InstancedMesh(geo, silhouetteMaterial(g.style, this.uTime, g.color, g.opacity, g.glow).mat, cap);
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.frustumCulled = false;
     mesh.renderOrder = 1; // after the water so silhouettes read through it

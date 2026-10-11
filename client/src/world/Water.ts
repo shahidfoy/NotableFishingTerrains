@@ -1,10 +1,12 @@
 // Stylized shallow-sea water: depth-tinted and translucent (the sandy seabed and fish show
-// through), animated caustics, lacy shoreline foam that surges in and out, and sun glitter.
+// through), animated caustics, lacy shoreline foam that surges in and out, and sun glitter. At
+// night it glows wherever something bioluminescent swims beneath it (Glow.ts).
 
 import * as THREE from 'three';
 import type { BankDef } from './Seafloor';
 import { SLOPE, WORLD } from './Terrain';
 import type { IslandDef } from './islandField';
+import { NIGHT, takeGlows } from './Glow';
 import { SEA_TIME } from './Underwater';
 
 const vertex = /* glsl */ `
@@ -37,6 +39,10 @@ uniform vec4 uIslP[ISLES];
 // nearest shallow banks out at sea: (x, z, radius, top depth) and their edge phases (Seafloor.ts)
 uniform vec4 uBank[BANKS];
 uniform vec2 uBankP[BANKS];
+// bioluminescence (Glow.ts): (x, z, radius, strength) and colour of the nearest glows, and how dark it is
+uniform vec4 uGlow[GLOWS];
+uniform vec3 uGlowC[GLOWS];
+uniform float uNight;
 varying vec3 vWorld;
 
 vec2 h2(vec2 p) {
@@ -164,6 +170,29 @@ void main() {
   col = mix(col, uTint, foam * 0.95);
   alpha = max(alpha, foam * 0.97);
 
+  // night: light pooling in the water over anything that glows, shimmering through the ripples,
+  // and specks of plankton that wink on in the dark, thickest where something is glowing
+  if (uNight > 0.01) {
+    vec3 glow = vec3(0.0);
+    for (int i = 0; i < GLOWS; i++) {
+      vec4 g = uGlow[i];
+      if (g.w <= 0.0) continue;
+      vec2 d = p - g.xy;
+      float q = dot(d, d) / (g.z * g.z);
+      if (q >= 1.0) continue;
+      float f = 1.0 - q;
+      glow += uGlowC[i] * g.w * f * f;
+    }
+    glow *= 0.6 + 0.8 * vnoise(p * 1.7 + wob * 4.0 + vec2(uTime * 0.5, -uTime * 0.35));
+    float lit = min(1.0, dot(glow, vec3(0.33)));
+    float speck = smoothstep(0.86, 1.0, vnoise(p * 6.0 + wob * 3.0 + vec2(uTime * 0.4, -uTime * 0.3)));
+    speck *= 0.15 + 0.85 * smoothstep(0.45, 0.8, vnoise(p * 0.6 - uTime * 0.12)) + 2.5 * lit;
+    vec3 hue = glow / max(0.001, max(glow.r, max(glow.g, glow.b)));
+    vec3 plankton = mix(vec3(0.3, 0.95, 1.0), hue, min(1.0, lit * 3.0)) * speck * 0.9;
+    col += (glow + plankton) * uNight;
+    alpha = max(alpha, min(0.95, (lit * 0.9 + speck * 0.3) * uNight));
+  }
+
   gl_FragColor = vec4(col, alpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -172,6 +201,7 @@ void main() {
 
 const ISLES = 8;
 const NBANKS = 6;
+const GLOWS = 20;
 
 export class Water {
   mesh: THREE.Mesh;
@@ -180,6 +210,8 @@ export class Water {
   private islP = Array.from({ length: ISLES }, () => new THREE.Vector4());
   private bank = Array.from({ length: NBANKS }, () => new THREE.Vector4(0, 0, 0, 0));
   private bankP = Array.from({ length: NBANKS }, () => new THREE.Vector2());
+  private glow = Array.from({ length: GLOWS }, () => new THREE.Vector4());
+  private glowC = Array.from({ length: GLOWS }, () => new THREE.Color());
 
   constructor(depthTex: THREE.Texture, sunDir: THREE.Vector3) {
     this.uniforms = THREE.UniformsUtils.merge([
@@ -202,8 +234,11 @@ export class Water {
     this.uniforms.uIslP = { value: this.islP };
     this.uniforms.uBank = { value: this.bank };
     this.uniforms.uBankP = { value: this.bankP };
+    this.uniforms.uGlow = { value: this.glow };
+    this.uniforms.uGlowC = { value: this.glowC };
+    this.uniforms.uNight = { value: 0 };
     const mat = new THREE.ShaderMaterial({
-      defines: { ISLES, BANKS: NBANKS, SLOPE: SLOPE.toFixed(1) },
+      defines: { ISLES, BANKS: NBANKS, GLOWS, SLOPE: SLOPE.toFixed(1) },
       vertexShader: vertex,
       fragmentShader: fragment,
       uniforms: this.uniforms,
@@ -243,6 +278,16 @@ export class Water {
     this.uniforms.uTime.value = t;
     SEA_TIME.value = t;
     if (center) this.mesh.position.set(Math.round(center.x), 0, Math.round(center.z));
+    // the glows nearest the camera's focus light the water this frame
+    this.uniforms.uNight.value = NIGHT.value;
+    const glows = takeGlows(center?.x ?? 0, center?.z ?? 0, GLOWS);
+    for (let i = 0; i < GLOWS; i++) {
+      const g = glows[i];
+      if (g) {
+        this.glow[i].set(g.x, g.z, g.r, g.i);
+        this.glowC[i].copy(g.c);
+      } else this.glow[i].w = 0;
+    }
     for (let i = 0; i < ISLES; i++) {
       const isl = islands[i];
       if (isl) {
