@@ -170,6 +170,7 @@ Setup is in [docs/DEPLOY.md](../docs/DEPLOY.md#3-turn-on-the-telegram-bot).
 | `TAMAMO_API_URL` | no | Defaults to `https://tamamogram.com`. |
 | `DATABASE_URL` | **yes** | Postgres connection string. Set it in production. |
 | `DATABASE_CA_CERT` | no | The managed database's CA certificate (PEM), to verify its TLS. |
+| `DATABASE_POOL_MAX` | no | Connections the server may hold. Default 5. Lower it on a small shared cluster. |
 | `DATA_FILE` | no | Without `DATABASE_URL`: the JSON file purchases go to. Default `data/shop.json`. |
 | `TELEGRAM_PURCHASES` | no | `true` to sell inside the Telegram Mini App. Default off. |
 | `TELEGRAM_BOT_TOKEN` | **yes** | Verifies Telegram players' initData. Needed for Telegram sales, achievements and the bot. |

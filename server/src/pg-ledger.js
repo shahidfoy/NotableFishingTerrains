@@ -116,6 +116,9 @@ export function pgOptions(env) {
   const hadSslMode = url.searchParams.has('sslmode');
   url.searchParams.delete('sslmode');
   const options = { connectionString: url.toString(), schema: env.DATABASE_SCHEMA || DEFAULT_SCHEMA };
+  // Connections this server may hold at once (default 5). A small managed cluster shared with other
+  // apps has few slots to give; past them every query fails with "remaining connection slots...".
+  if (Number(env.DATABASE_POOL_MAX) > 0) options.max = Number(env.DATABASE_POOL_MAX);
   if (env.DATABASE_CA_CERT) options.ssl = { ca: env.DATABASE_CA_CERT.replace(/\\n/g, '\n'), rejectUnauthorized: true };
   else if (hadSslMode) options.ssl = true;
   return options;

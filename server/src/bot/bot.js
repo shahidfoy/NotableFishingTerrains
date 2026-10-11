@@ -119,8 +119,14 @@ export class Bot {
     const text = message.text.trim();
     const command = /^\/([a-z_]+)(?:@\w+)?/i.exec(text)?.[1]?.toLowerCase();
 
+    this.log.info(`Telegram update ${update.update_id} from ${from.id}: ${command ? `/${command}` : 'text'}`);
     // Anyone writing to the bot has a chat with it; remember them so they get achievements and news.
-    await this.store.upsertUser({ id: from.id, firstName: from.first_name ?? '', languageCode: from.language_code ?? null, started: true });
+    // If the database is having a bad moment, still answer: the next message remembers them.
+    try {
+      await this.store.upsertUser({ id: from.id, firstName: from.first_name ?? '', languageCode: from.language_code ?? null, started: true });
+    } catch (error) {
+      this.log.error(`Could not save Telegram user ${from.id}, answering anyway: ${error.message}`);
+    }
     if (command === 'start') return this.welcome(chatId, from);
     if (command === 'play' || text === KEY.play) return this.play(chatId);
     if (command === 'achievements' || text === KEY.achievements) return this.achievements(chatId, from.id);
@@ -178,7 +184,7 @@ export class Bot {
     const markup = { inline_keyboard: this.welcomeButtons() };
     const photo = this.welcomePhoto ?? this.config.welcomeImage;
     if (photo) {
-      const answer = await this.api.send('sendPhoto', { chat_id: chatId, photo, caption, parse_mode: 'HTML', reply_markup: markup });
+      const answer = await this.deliver('sendPhoto', { chat_id: chatId, photo, caption, parse_mode: 'HTML', reply_markup: markup });
       if (answer.ok) {
         this.welcomePhoto ??= answer.result.photo?.at(-1)?.file_id ?? null;
         return answer;
@@ -214,7 +220,14 @@ export class Bot {
   }
 
   async achievements(chatId, userId) {
-    const earned = new Set((await this.store.achievementsFor(`tg_${userId}`)).map((a) => a.id));
+    let list;
+    try {
+      list = await this.store.achievementsFor(`tg_${userId}`);
+    } catch (error) {
+      this.log.error(`Could not read achievements for ${userId}: ${error.message}`);
+      return this.send(chatId, '🏆 I could not look up your achievements just now. Try again in a minute!');
+    }
+    const earned = new Set(list.map((a) => a.id));
     const lines = ACHIEVEMENTS.map((a) => (earned.has(a.id) ? `${a.icon} <b>${a.name}</b>` : `🔒 <i>${a.name}</i>`));
     const count = ACHIEVEMENTS.filter((a) => earned.has(a.id)).length;
     const text = [
@@ -319,13 +332,28 @@ export class Bot {
     const reply_markup = { inline_keyboard: [[this.playButton('🎣 Play now')]] };
     const photo = imageUrl(a, this.config.gameUrl);
     return photo
-      ? this.api.send('sendPhoto', { chat_id: chatId, photo, caption: html, parse_mode: 'HTML', reply_markup })
-      : this.api.send('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', reply_markup, link_preview_options: { is_disabled: true } });
+      ? this.deliver('sendPhoto', { chat_id: chatId, photo, caption: html, parse_mode: 'HTML', reply_markup })
+      : this.deliver('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', reply_markup, link_preview_options: { is_disabled: true } });
   }
 
   async send(chatId, text, extra = {}) {
-    const answer = await this.api.send('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...extra });
-    if (!answer.ok) this.log.warn(`sendMessage to ${chatId} failed: ${answer.description}`);
+    return this.deliver('sendMessage', { chat_id: chatId, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, ...extra });
+  }
+
+  /**
+   * Every message goes out through here. If Telegram refuses a button (BUTTON_URL_INVALID and
+   * friends), say which URL it refused and send the message again without the inline buttons: a
+   * reply with no Play button beats no reply at all.
+   */
+  async deliver(method, params) {
+    let answer = await this.api.send(method, params);
+    if (!answer.ok && /BUTTON_|WEB_APP/i.test(answer.description ?? '') && params.reply_markup?.inline_keyboard) {
+      const urls = params.reply_markup.inline_keyboard.flat().map((b) => b.web_app?.url ?? b.url).filter(Boolean);
+      this.log.error(`${method} to ${params.chat_id}: Telegram refused a button (${answer.description}); its URLs were ${urls.join(', ')}. Sending it without buttons.`);
+      const { reply_markup: _, ...bare } = params;
+      answer = await this.api.send(method, bare);
+    }
+    if (!answer.ok) this.log.warn(`${method} to ${params.chat_id} failed: ${answer.description}`);
     return answer;
   }
 }

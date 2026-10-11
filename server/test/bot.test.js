@@ -168,6 +168,44 @@ test('the reply keyboard buttons and commands answer', async () => {
   }
 });
 
+test('a button Telegram refuses is dropped and the message still goes out', async () => {
+  const refuse = (p) => (p.reply_markup?.inline_keyboard ? { ok: false, error_code: 400, description: 'Bad Request: BUTTON_URL_INVALID' } : null);
+  const app = await start({ routes: { sendMessage: refuse, sendPhoto: refuse } });
+  try {
+    await update(app.base, message('/help'));
+    const [refused, retried] = app.telegram.sent();
+    assert.ok(refused.params.reply_markup.inline_keyboard);
+    assert.equal(retried.params.reply_markup, undefined);
+    assert.match(retried.params.text, /How to play/);
+  } finally {
+    await app.close();
+  }
+});
+
+test('a t.me TELEGRAM_GAME_URL is ignored: Play buttons open the game itself', async () => {
+  const app = await start({ env: { TELEGRAM_GAME_URL: 'https://t.me/NotableFishingTerrainsBot/app' } });
+  try {
+    await update(app.base, message('/play'));
+    assert.deepEqual(buttons(app.telegram.sent().at(-1))[0].web_app, { url: 'https://fish.example' });
+  } finally {
+    await app.close();
+  }
+});
+
+test('the bot still answers when the database is down', async () => {
+  const app = await start();
+  try {
+    app.botStore.upsertUser = async () => { throw new Error('remaining connection slots are reserved'); };
+    app.botStore.achievementsFor = async () => { throw new Error('remaining connection slots are reserved'); };
+    await update(app.base, message('/start'));
+    assert.match(app.telegram.sent()[0].params.text, /Welcome aboard/);
+    await update(app.base, message('/achievements'));
+    assert.match(app.telegram.sent().at(-1).params.text, /could not look up/);
+  } finally {
+    await app.close();
+  }
+});
+
 test('group chats are ignored', async () => {
   const app = await start();
   try {

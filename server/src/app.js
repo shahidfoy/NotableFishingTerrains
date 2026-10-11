@@ -279,7 +279,7 @@ function createBot(env, config, store, options, log) {
     log,
     ...(options.sleep ? { sleep: options.sleep } : {}),
     config: {
-      gameUrl: env.TELEGRAM_GAME_URL || config.publicUrl,
+      gameUrl: gameUrl(env.TELEGRAM_GAME_URL, config.publicUrl, log),
       webhookUrl: `${config.publicUrl}/api/telegram/webhook`,
       webhookSecret: config.telegramWebhookSecret,
       welcomeImage: env.TELEGRAM_WELCOME_IMAGE || `${config.publicUrl}/bot/welcome.jpg`,
@@ -287,6 +287,23 @@ function createBot(env, config, store, options, log) {
       xUrl: env.X_URL || '',
     },
   });
+}
+
+/**
+ * What the Play buttons open: the game's own https page. A web_app button cannot open a t.me link
+ * (Telegram answers BUTTON_URL_INVALID), so a TELEGRAM_GAME_URL like that is ignored, loudly.
+ */
+function gameUrl(configured, publicUrl, log) {
+  if (!configured) return publicUrl;
+  let url;
+  try {
+    url = new URL(configured.trim());
+  } catch {
+    url = null;
+  }
+  if (url?.protocol === 'https:' && !/^(t\.me|telegram\.me|telegram\.dog)$/i.test(url.hostname)) return url.toString();
+  log.warn(`TELEGRAM_GAME_URL "${configured}" cannot open a Mini App (it must be the game's own https address, not a t.me link): using ${publicUrl}. Clear it to silence this.`);
+  return publicUrl;
 }
 
 /** Constant-time compare of the secret Telegram sends back on every webhook call. */
