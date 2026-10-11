@@ -128,6 +128,35 @@ Mini App. Plenty of TON games sell for TON anyway, and Telegram mandates TON Con
 Mini Apps, but the written rule is there and enforcement is Telegram's call, which is why this is a
 flag and not the default.
 
+## The Telegram bot
+
+The same server runs [@NotableFishingTerrainsBot](https://t.me/NotableFishingTerrainsBot)
+(`src/bot/`), in webhook mode: Telegram POSTs updates to `/api/telegram/webhook`, which checks
+the `TELEGRAM_WEBHOOK_SECRET` that Telegram sends back with each one. On start the server registers
+the webhook, the commands, the bot description and the **Play** menu button itself.
+
+- **`/start`** sends a greeting with a reply keyboard (Play · Achievements · What's new · How to play ·
+  Notifications), then the game banner (`client/public/bot/welcome.jpg`) with inline buttons: Play
+  (opens the Mini App), How to play, Achievements, What's new, plus Community and X when
+  `TELEGRAM_COMMUNITY_URL` / `X_URL` are set. The keyboard buttons send text, never open the Mini App
+  directly: a Mini App opened from a keyboard button gets no `initData`, so it could not load the
+  player's cloud save.
+- **Achievements.** The game decides what is earned (`client/src/data/achievements.ts`) and, inside
+  Telegram, POSTs the whole earned list to `/api/achievements` with its signed initData. The server
+  keeps the new ones (`achievements` table) and the bot messages the player once: one message per
+  report, so a returning player with ten new ones gets a single summary. Only ids in
+  `src/bot/achievements.js` are accepted (a test keeps the two lists in sync). The bot can only write
+  to players who pressed `/start` or allowed it in the Mini App; the game asks once
+  (`requestWriteAccess`) the first time a player earns something without having allowed it.
+- **Update announcements.** `announcements.json` (newest first) feeds "What's new". An entry with
+  `"broadcast": true` is sent once to every player who wants news, about three minutes after the
+  deploy that adds it comes up healthy. Progress is saved per batch in `bot_broadcasts` under a lease,
+  so a restart resumes and two instances never both send. Entries older than 14 days are never
+  broadcast. Players turn either kind of message off with `/notifications`; a player who blocks the
+  bot is skipped from then on.
+
+Setup is in [docs/DEPLOY.md](../docs/DEPLOY.md#3-turn-on-the-telegram-bot).
+
 ## Configuration
 
 | Variable | Secret? | Notes |
@@ -143,7 +172,13 @@ flag and not the default.
 | `DATABASE_CA_CERT` | no | The managed database's CA certificate (PEM), to verify its TLS. |
 | `DATA_FILE` | no | Without `DATABASE_URL`: the JSON file purchases go to. Default `data/shop.json`. |
 | `TELEGRAM_PURCHASES` | no | `true` to sell inside the Telegram Mini App. Default off. |
-| `TELEGRAM_BOT_TOKEN` | **yes** | Verifies Telegram players' initData. Needed for Telegram sales. |
+| `TELEGRAM_BOT_TOKEN` | **yes** | Verifies Telegram players' initData. Needed for Telegram sales, achievements and the bot. |
+| `TELEGRAM_WEBHOOK_SECRET` | **yes** | Turns the bot on (with an https `PUBLIC_URL`). Telegram echoes it on every update. |
+| `TELEGRAM_COMMUNITY_URL`, `X_URL` | no | Extra buttons under the welcome message. |
+| `TELEGRAM_WELCOME_IMAGE` | no | The welcome banner. Default `<PUBLIC_URL>/bot/welcome.jpg`. |
+| `TELEGRAM_GAME_URL` | no | What the Play buttons open. Default `PUBLIC_URL`. |
+| `ANNOUNCE_DELAY_SECONDS` | no | How long a deploy must stay up before it broadcasts. Default 180. |
+| `BOT_DATA_FILE` | no | Without `DATABASE_URL`: where the bot keeps its data. Default `data/bot.json`. |
 | `PORT` | no | Default 8787. |
 
 The game itself only needs `VITE_GRAM_SHOP_API` at build time (`client/.env.example`), plus

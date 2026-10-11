@@ -7,6 +7,7 @@ import {
   LURES, PALETTES, RARITY_COLOR, REELS, RODS, ROPE_RECIPE, SMELT_COST, SMELT_SECONDS, SPECIES, SPECIES_BY_ID, STRUCTS,
   STRUCT_ORDER, Species, boatCost, boatTripSeconds, boatUpgradeCost, scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost,
 } from '../data/content';
+import { ACHIEVEMENTS } from '../data/achievements';
 import { MAX_DOCK_TILES, dockBoatBonus as dockBoatOf, dockLuck as dockLuckOf } from '../data/grid';
 import { GRAM_ITEMS } from '../data/gram';
 import { HATS, HatDef } from '../data/hats';
@@ -908,7 +909,10 @@ export class Hud {
     const crops = CROPS.map((c) => `<div class="jcard ${hv[c.id] ? '' : 'unknown'}" style="--rar:#6fb34f"><div class="fishart">${icon.crop(hv[c.id] ? c.color : '#9aa39f')}</div><b>${hv[c.id] ? c.name : '???'}</b><small>${hv[c.id] ? `harvested ×${hv[c.id]}` : 'not grown yet'}</small></div>`).join('');
     const fl = this.store.data.foundLog;
     const finds = FINDS.map((f) => `<div class="jcard ${fl[f.id] ? '' : 'unknown'}" style="--rar:#e0922f"><div class="fishart">${icon.island}</div><b>${fl[f.id] ? f.name : '???'}</b><small>${fl[f.id] ? `found ×${fl[f.id]}` : f.minOff ? `islands ${f.minOff}m+ out` : 'on island beaches'}</small></div>`).join('');
+    const got = new Set(this.store.data.ach);
+    const achs = ACHIEVEMENTS.map((a) => `<div class="jcard ach ${got.has(a.id) ? '' : 'unknown'}" style="--rar:#e0b52f"><div class="ach-ic">${got.has(a.id) ? a.icon : '🔒'}</div><b>${a.name}</b><small>${a.info}</small></div>`).join('');
     return `<p class="note">Discovered ${found}/${SPECIES.length} species · aquarium luck +${this.store.aquariumLuck.toFixed(2)}</p>
+      <p class="note">Achievements · ${ACHIEVEMENTS.filter((a) => got.has(a.id)).length}/${ACHIEVEMENTS.length}</p><div class="grid">${achs}</div>
       ${groups}<p class="note">Garden</p><div class="grid">${crops}</div>
       <p class="note">Island treasures · ${this.store.data.sea.charted.length} islands charted</p><div class="grid">${finds}</div>`;
   }

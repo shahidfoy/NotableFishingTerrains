@@ -33,3 +33,40 @@ create table if not exists {{schema}}.purchases (
 );
 
 create index if not exists purchases_by_player on {{schema}}.purchases (player_id, granted_at);
+
+-- ---- The Telegram bot (src/bot/) ----------------------------------------------------------------
+-- bot_users        everyone the bot may message: they pressed /start, or the Mini App said they allow it.
+-- achievements     one row per player per achievement: reported again and again, notified once.
+-- bot_broadcasts   one row per announcement (announcements.json) sent to everyone after a deploy;
+--                  the lease and cursor let a broadcast resume where a restarted instance left off,
+--                  and stop two instances sending it twice.
+
+create table if not exists {{schema}}.bot_users (
+  user_id            bigint primary key,           -- Telegram user id (= their private chat id)
+  first_name         text not null default '',
+  language_code      text,
+  started            boolean not null default false, -- pressed /start in the bot chat
+  can_write          boolean not null default false, -- allows_write_to_pm from the Mini App
+  news               boolean not null default true,  -- wants game update announcements
+  achievement_alerts boolean not null default true,  -- wants a message per achievement
+  blocked_at         timestamptz,                    -- the bot got 403: stop until they come back
+  created_at         timestamptz not null default now(),
+  updated_at         timestamptz not null default now()
+);
+
+create table if not exists {{schema}}.achievements (
+  player_id      text not null,                    -- 'tg_<telegram user id>', as in purchases
+  achievement_id text not null,
+  earned_at      timestamptz not null default now(),
+  primary key (player_id, achievement_id)
+);
+
+create table if not exists {{schema}}.bot_broadcasts (
+  announcement_id text primary key,
+  started_at      timestamptz not null default now(),
+  finished_at     timestamptz,
+  last_user_id    bigint not null default 0,         -- last user_id handled (users go in id order)
+  sent            integer not null default 0,
+  failed          integer not null default 0,
+  lease_until     timestamptz
+);

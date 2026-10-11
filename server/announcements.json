@@ -1,0 +1,10 @@
+[
+  {
+    "id": "2026-10-achievements",
+    "date": "2026-10-11",
+    "title": "Achievements are here!",
+    "text": "There are now <b>23 achievements</b> to earn, from your <b>First Bite</b> to taming every <b>sea dragon</b>. 🐉\n\n🏆 Find them in your <b>Journal</b>, and I will message you here each time you unlock one.\n🔔 Send /notifications to choose what I message you about.",
+    "image": "bot/welcome.jpg",
+    "broadcast": true
+  }
+]
