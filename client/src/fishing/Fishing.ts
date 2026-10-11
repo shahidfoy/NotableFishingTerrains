@@ -19,6 +19,7 @@ import { FishSchool, Resident, fishGeometry } from './FishSchool';
 import { creatureMotion, preloadCreatures } from './Creatures';
 import { catchScale, gaitOf, isCreatureLook, lookGeometry, lookKey } from './Looks';
 import { SIGHTING_IDS } from '../world/SeaLife';
+import { glowAt, isNight } from '../world/Glow';
 import type { DragonSea } from './Serpent';
 
 type Phase = 'idle' | 'windup' | 'casting' | 'waiting' | 'nibble' | 'bite' | 'fight' | 'landing' | 'reelback' | 'haul';
@@ -33,6 +34,8 @@ const catchOf = (species: Species, size: number): CatchInfo => {
 const SEEN: Record<Species['rarity'], number> = { common: 1, uncommon: 0.7, rare: 0.4, epic: 0.25, legendary: 0.15, mythic: 0 };
 /** Odds that something unseen comes up from the deep instead of a shadow you can see. */
 const UNSEEN_CHANCE = 0.1;
+/** How much likelier the night-shift species are to show as shadows after dark. */
+const NIGHT_CROWD = 2;
 /** Where the bobber landed — decides which species can possibly be on the other end. */
 interface Spot { depth: number; offshore: number; reef: boolean; sea: boolean; island: boolean; hotspot: Species | null }
 /** What the open ocean adds to a cast (only set while you are out on your boat). */
@@ -395,6 +398,7 @@ export class Fishing {
       if (gear && s.shrine && !this.store.hasShrine) return false;
       if (s.sea && !spot.sea) return false;
       if (s.island && !spot.island) return false;
+      if (s.night && !isNight()) return false;
       return true;
     });
   }
@@ -437,7 +441,8 @@ export class Fishing {
     const pool = this.candidates(spot, false).filter((s) => s.kind !== 'dragon' && !SIGHTING_IDS.has(s.id) && SEEN[s.rarity] > 0);
     if (!pool.length) return null;
     const reef = 1 + this.store.nurseryRare(spot.offshore, sea);
-    const w = pool.map((s) => s.weight * (1 + luck * RARITY_LUCK[s.rarity]) * SEEN[s.rarity] * (NURSERY_DRAWS.has(s.rarity) ? reef : 1));
+    // after dark the night shift crowds in, so the water glows all around the base
+    const w = pool.map((s) => s.weight * (1 + luck * RARITY_LUCK[s.rarity]) * SEEN[s.rarity] * (NURSERY_DRAWS.has(s.rarity) ? reef : 1) * (s.night ? NIGHT_CROWD : 1));
     let r = Math.random() * w.reduce((p, q) => p + q, 0);
     let species = pool[0];
     for (let i = 0; i < pool.length; i++) if ((r -= w[i]) <= 0) { species = pool[i]; break; }
@@ -460,6 +465,10 @@ export class Fishing {
     this.castFrom.copy(this.bobPos);
     if (this.biter >= 0) this.school.hide(this.biter);
     this.hookedMat.color.set(species.color);
+    // the night shift keeps glowing on the line
+    this.hookedMat.emissive.set(species.glow ?? '#000000');
+    this.creatureMat.emissive.set(species.glow ?? '#000000');
+    this.hookedMat.emissiveIntensity = this.creatureMat.emissiveIntensity = 0.55;
     // the same shape and motion as the shadow that took the bait: painted model or tinted outline
     const key = lookKey(species);
     const geo = DRAGON_LOOKS[species.id] ? null : lookGeometry(key);
@@ -639,6 +648,10 @@ export class Fishing {
       }
     }
     this.dip = Math.max(0, this.dip - dt * 2.5);
+    // at night the plankton sparks around the bobber, and a glowing catch lights the water as it fights
+    if (this.bobber.visible && this.bobPos.y < 0.4) glowAt(this.bobPos.x, this.bobPos.z, 0.9 + this.dip * 1.4, 0.15 + this.dip * 0.6, '#5fe6ff');
+    const glow = this.catch?.species.glow;
+    if (glow && this.hooked.visible && this.hooked.position.y < 0.5) glowAt(this.hooked.position.x, this.hooked.position.z, 1.2 + this.hooked.scale.x * 1.4, 1, glow);
     this.bobber.position.copy(this.bobPos);
     this.line.mesh.visible = showLine;
     if (showLine) this.line.update(tip, this.bobPos, sag, (this.camera as THREE.PerspectiveCamera).position);

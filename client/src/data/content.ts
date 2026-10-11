@@ -30,6 +30,10 @@ export interface Species {
   sea?: boolean;
   /** Only found in the lagoons around the islands out at sea. */
   island?: boolean;
+  /** Only about after dark (see world/Glow.ts): the bioluminescent night shift. */
+  night?: boolean;
+  /** The colour it glows in the dark: its shadow lights up and the water around it glows. */
+  glow?: string;
   pearls?: number; // rare currency dropped on landing
   scales?: number; // dragon scales dropped on landing
 }
@@ -105,6 +109,22 @@ const SPECIES_BASE: Species[] = [
   { id: 'seakraken', name: 'Kraken', rarity: 'mythic', kind: 'myth', price: 22000, size: [900, 1600], weight: 0.035, minDepth: 5.6, fight: 5.0, color: '#9a2f45', minRod: 6, minLure: 6, sea: true, minOff: 550, pearls: 5, scales: 1 },
   { id: 'islandturtle', name: 'Island Turtle', rarity: 'mythic', kind: 'myth', price: 30000, size: [1500, 3000], weight: 0.025, minDepth: 5, fight: 5.4, color: '#5f8a5a', minRod: 7, minLure: 6, sea: true, minOff: 400, pearls: 6, scales: 2 },
   { id: 'worldserpent', name: 'World Serpent', rarity: 'mythic', kind: 'myth', price: 70000, size: [2500, 5000], weight: 0.012, minDepth: 5.8, fight: 6.2, color: '#2f6b5a', minRod: 8, minLure: 7, sea: true, minOff: 750, pearls: 12, scales: 5 },
+
+  // ---- the night shift: only about after dark, and every one of them glows. Shoals of lanternfish
+  // and drifting jellies light the water up around the base; far out, the night legends surface.
+  { id: 'lanternfish', name: 'Lanternfish', rarity: 'common', kind: 'fish', price: 7, size: [6, 15], weight: 36, minDepth: 0.8, fight: 0.5, color: '#3f5a86', glow: '#5fe6ff', night: true },
+  { id: 'combjelly', name: 'Comb Jelly', rarity: 'common', kind: 'odd', price: 10, size: [6, 18], weight: 20, minDepth: 1, fight: 0.3, color: '#bfe9ff', glow: '#7ffcff', night: true },
+  { id: 'hatchetfish', name: 'Hatchetfish', rarity: 'uncommon', kind: 'fish', price: 36, size: [6, 14], weight: 9, minDepth: 1.8, fight: 0.7, color: '#c9d6e6', glow: '#9fd0ff', night: true },
+  { id: 'crystaljelly', name: 'Crystal Jelly', rarity: 'uncommon', kind: 'odd', price: 40, size: [10, 28], weight: 10, minDepth: 1.2, fight: 0.4, color: '#c8ffe8', glow: '#5dffb0', night: true },
+  { id: 'fireflysquid', name: 'Firefly Squid', rarity: 'uncommon', kind: 'ceph', price: 54, size: [8, 16], weight: 8, minDepth: 1.5, fight: 0.9, color: '#5a7ad0', glow: '#3fa8ff', night: true },
+  { id: 'lionsmane', name: "Lion's Mane Jelly", rarity: 'rare', kind: 'odd', price: 160, size: [60, 200], weight: 3, minDepth: 2.5, fight: 1.1, color: '#e8a05a', glow: '#ffb05a', minRod: 2, minOff: 14, night: true },
+  { id: 'viperfish', name: 'Viperfish', rarity: 'rare', kind: 'fish', price: 180, size: [20, 35], weight: 2.6, minDepth: 3.5, fight: 1.5, color: '#2c3d52', glow: '#7ff7e8', minRod: 2, minOff: 16, night: true },
+  { id: 'moonkoi', name: 'Moonlit Koi', rarity: 'epic', kind: 'fish', price: 520, size: [40, 70], weight: 1, minDepth: 0.8, fight: 1.5, color: '#dfe8ff', glow: '#cfe0ff', minLure: 3, night: true },
+  { id: 'crownjelly', name: 'Abyssal Crown Jelly', rarity: 'epic', kind: 'odd', price: 760, size: [40, 120], weight: 0.8, minDepth: 4.5, fight: 1.7, color: '#a03a5a', glow: '#ff4f8a', minRod: 4, minLure: 3, minOff: 22, night: true },
+  // night legends: sightings out at sea that light up the water for metres around them
+  { id: 'auroraray', name: 'Aurora Ray', rarity: 'legendary', kind: 'myth', price: 3000, size: [260, 500], weight: 0.26, minDepth: 4, fight: 2.9, color: '#2f4f86', glow: '#6dffc4', minRod: 4, minLure: 4, sea: true, minOff: 150, night: true, pearls: 1 },
+  { id: 'starwhale', name: 'Starlight Whale', rarity: 'mythic', kind: 'myth', price: 26000, size: [1200, 1800], weight: 0.03, minDepth: 5.5, fight: 5.0, color: '#1f3a6a', glow: '#9fe8ff', minRod: 6, minLure: 6, sea: true, minOff: 320, night: true, pearls: 5, scales: 1 },
+  { id: 'phantommedusa', name: 'Phantom Medusa', rarity: 'mythic', kind: 'myth', price: 40000, size: [800, 1600], weight: 0.02, minDepth: 5.5, fight: 5.6, color: '#5a2f8a', glow: '#d79bff', minRod: 7, minLure: 7, sea: true, minOff: 500, night: true, pearls: 8, scales: 3 },
 ];
 
 export const SPECIES: Species[] = SPECIES_BASE.map((s) => ({ ...s, price: Math.round(s.price * FISH_REWARD) }));

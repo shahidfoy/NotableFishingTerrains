@@ -144,9 +144,11 @@ export function creatureMotion<M extends THREE.Material>(mat: M, uSwim = { value
  * A shadow seen through the water: the animal's motion, soft edges where its body turns away from
  * the eye, a shimmer from the waves overhead, and the deeper it swims the fainter and more
  * water-coloured it gets. For instanced meshes (per-instance `aSwim`) or single ones (`uSwim`).
+ * With `glow` it is lit from within instead: it pulses with its body rhythm and stays bright deep down.
  */
-export function silhouetteMaterial(style: number, uTime: { value: number }, color = SILHOUETTE, opacity = 0.5) {
-  const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false });
+export function silhouetteMaterial(style: number, uTime: { value: number }, color = SILHOUETTE, opacity = 0.5, glow = false) {
+  // a glowing creature adds its light instead of darkening the water, and fog doesn't grey it out
+  const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, blending: glow ? THREE.AdditiveBlending : THREE.NormalBlending, fog: !glow });
   const uStyle = { value: style };
   const uSwim = { value: new THREE.Vector3(0, 0.08, 0) };
   mat.onBeforeCompile = (sh) => {
@@ -158,7 +160,8 @@ export function silhouetteMaterial(style: number, uTime: { value: number }, colo
       .replace('#include <common>', `#include <common>${DECLARE}
 uniform float uTime;
 varying float vSilDepth;
-varying float vSilFacing;`)
+varying float vSilFacing;
+varying float vSilPulse;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>${MOVE}
 transformed.x += 0.012 * sin(uTime * 1.9 + position.z * 4.0 + position.x * 3.0);
 transformed.z += 0.01 * cos(uTime * 1.5 + position.x * 4.0);`)
@@ -170,16 +173,25 @@ transformed.z += 0.01 * cos(uTime * 1.5 + position.x * 4.0);`)
 #endif
 vec4 silW = silM * vec4(transformed, 1.0);
 vSilDepth = silW.y;
+vSilPulse = 0.75 + 0.25 * sin(CSW.x * 0.45 + uTime * 0.7);
 vSilFacing = abs(dot(normalize(mat3(silM) * normal), normalize(cameraPosition - silW.xyz)));`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
 uniform vec3 uWater;
 varying float vSilDepth;
-varying float vSilFacing;`)
+varying float vSilFacing;
+varying float vSilPulse;`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 float silDeep = clamp((-vSilDepth - 0.4) / 3.0, 0.0, 1.0);
+#ifdef SIL_GLOW
+// lit from within: brightest through the thick of the body, pulsing, a soft rim where it turns away
+diffuseColor.rgb *= vSilPulse * (0.55 + 0.75 * smoothstep(0.1, 0.9, vSilFacing));
+diffuseColor.a *= mix(1.0, 0.7, silDeep);
+#else
 diffuseColor.a *= smoothstep(0.02, 0.45, vSilFacing) * mix(1.0, 0.4, silDeep);
-diffuseColor.rgb = mix(diffuseColor.rgb, uWater, silDeep * 0.55);`);
+diffuseColor.rgb = mix(diffuseColor.rgb, uWater, silDeep * 0.55);
+#endif`);
   };
+  if (glow) mat.defines = { SIL_GLOW: '' };
   return { mat, uStyle, uSwim };
 }

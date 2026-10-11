@@ -3,11 +3,13 @@
 // date and a rough latitude (the time zone says which hemisphere), so sunrise, sunset and the
 // length of the day shift with the seasons too. Everything that sets the mood reads from here:
 // sky, fog, the sun (or moon) light and its shadows, the water's tint and glitter, plus stars and
-// a moon at night and a warm lantern glow around the player so the deck stays readable.
+// a moon at night and a warm lantern glow around the player so the deck stays readable. After
+// dark the night-shift creatures come out and the water glows around them (Glow.ts).
 //
 // Testing: add ?hour=21.5 to the URL to pin the clock to that local time.
 
 import * as THREE from 'three';
+import { NIGHT } from './Glow';
 import { setSeaDeep } from './Underwater';
 import type { Water } from './Water';
 
@@ -154,7 +156,7 @@ export class DayNight {
     const h = (x: string, y: string) => '#' + mixHex(x, y, t).getHexString();
     this.state = { e: el, top: h(a.top, b.top), mid: h(a.mid, b.mid), hor: h(a.hor, b.hor), hemiSky: h(a.hemiSky, b.hemiSky), hemiGnd: h(a.hemiGnd, b.hemiGnd), hemiI: n(a.hemiI, b.hemiI), key: h(a.key, b.key), keyI: n(a.keyI, b.keyI), tint: h(a.tint, b.tint), spec: n(a.spec, b.spec), stars: n(a.stars, b.stars), lamp: n(a.lamp, b.lamp) };
     const s = this.state;
-    this.night = s.lamp;
+    this.night = NIGHT.value = s.lamp;
 
     // the key light follows the sun while it is up and the moon once it has set; clamp how low it
     // gets so shadows don't stretch across the whole sea at dawn and dusk

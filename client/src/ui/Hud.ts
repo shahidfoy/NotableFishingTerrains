@@ -85,6 +85,7 @@ function requirement(s: Species) {
     s.minRod ? `Rod Lv ${s.minRod}` : '',
     s.minLure ? `Lure Lv ${s.minLure}` : '',
     s.shrine ? 'Dragon Shrine' : '',
+    s.night ? 'only at night' : '',
   ].filter(Boolean).join(' · ');
 }
 
