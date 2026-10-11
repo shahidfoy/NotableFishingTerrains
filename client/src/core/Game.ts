@@ -14,6 +14,8 @@ import { Fishing } from '../fishing/Fishing';
 import { Player } from '../player/Player';
 import { loadCustomAvatar } from '../player/Vrm';
 import { GramShop } from '../shop/GramShop';
+import { AchievementSync } from '../state/AchievementSync';
+import type { Achievement } from '../data/achievements';
 import { createSaveService, saveOk } from '../state/SaveService';
 import { Store, Structure, defaultSave } from '../state/Store';
 import { haptic } from '../telegram';
@@ -38,6 +40,8 @@ import { Input } from './Input';
 const HORIZON = '#cde6e0';
 /** Store tip bit: the how-to-play sheet has been shown once (2 and 4 are taken). */
 const TIP_HELP = 8;
+/** Store tip bit: asked once for permission for the bot to message achievements (16 is taken). */
+const TIP_BOT_ASKED = 32;
 
 export class Game {
   private renderer!: THREE.WebGLRenderer;
@@ -50,6 +54,10 @@ export class Game {
   /** The GRAM shop, on web builds that have a shop server (null otherwise, and in Telegram). */
   private gram = GramShop.available ? new GramShop() : null;
   private gramSyncedAt = 0;
+  /** Inside Telegram: reports achievements to the server, so the bot can message the player. */
+  private achSync = new AchievementSync(() => this.store.data.ach);
+  /** Achievement toasts waiting their turn, so a catch that earns three shows all three. */
+  private achQueue: Achievement[] = [];
   private water!: Water;
   private particles = new Particles();
   private ripples = new Ripples();
@@ -123,6 +131,7 @@ export class Game {
       else if (e.kind === 'smoked') this.hud.floatAt({ x: c.x, y: c.y + 2.4, z: c.z }, e.text, 'loot');
       else for (let i = 0; i < 14; i++) this.particles.emit({ x: c.x + (Math.random() - 0.5), y: c.y + 1.3, z: c.z + (Math.random() - 0.5), vx: (Math.random() - 0.5) * 2, vy: 1.5, vz: (Math.random() - 0.5) * 2, grav: 9, life: 0.6, size: 0.1, color: '#7cc8ef', alpha: 0.9 });
     };
+    this.store.onAchieve = (list) => this.achieved(list);
     this.store.onChange(() => {
       this.dirty = true;
       this.player.setHat(this.hatFor());
@@ -171,6 +180,34 @@ export class Game {
     if (!this.store.hasTip(4)) this.hud.hint('Tap drifting debris to hook wood & rope', 'good');
     this.welcomeBack(offline);
     this.initGram();
+    // registers this player with the bot, and catches up anything earned since the last report
+    this.achSync.report(4000);
+  }
+
+  /** New achievements: a toast for each, a buzz, and a message from the bot inside Telegram. */
+  private achieved(list: Achievement[]) {
+    const idle = !this.achQueue.length;
+    this.achQueue.push(...list);
+    // after the catch card's own toasts (a new hat shows at 1.2 s for 2.4 s)
+    if (idle) this.nextAchievementToast(4000);
+    if (!AchievementSync.available) return;
+    // the bot can only write to players who allowed it: ask once, at the moment it means something
+    if (!this.achSync.canMessage && !this.store.hasTip(TIP_BOT_ASKED)) {
+      this.store.setTip(TIP_BOT_ASKED);
+      setTimeout(() => this.achSync.askToMessage().finally(() => this.achSync.report(0)), 2500);
+      return;
+    }
+    this.achSync.report();
+  }
+
+  private nextAchievementToast(delay: number) {
+    setTimeout(() => {
+      const a = this.achQueue.shift();
+      if (!a) return;
+      this.hud.toast(`${a.icon} Achievement: ${a.name}! (Journal)`, 'good');
+      haptic.notify('success');
+      if (this.achQueue.length) this.nextAchievementToast(2600);
+    }, delay);
   }
 
   /**

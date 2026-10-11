@@ -1,10 +1,15 @@
 import { createServer } from 'node:http';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { TamamoServer, TamamoError, constructWebhookEvent } from '@tamamo/sdk/server';
 import { CATALOG, isItem } from './catalog.js';
 import { FileLedger } from './ledger.js';
 import { PgLedger, pgOptions } from './pg-ledger.js';
-import { telegramUserId } from './telegram.js';
+import { telegramUser, telegramUserId } from './telegram.js';
+import { isAchievement } from './bot/achievements.js';
+import { loadAnnouncements } from './bot/announcements.js';
+import { TelegramApi } from './bot/api.js';
+import { Bot } from './bot/bot.js';
+import { FileBotStore, PgBotStore } from './bot/store.js';
 
 /**
  * The GRAM shop backend. Plain node:http, so there is nothing to read but the payment flow:
@@ -14,6 +19,13 @@ import { telegramUserId } from './telegram.js';
  *   GET  /api/shop/inventory                 what this player has paid for - the game delivers from this
  *   POST /api/shop/buy                       create a Tamamo payment for this player (secret key)
  *   POST /api/tamamo/webhook                 verify the signature, record the purchase exactly once
+ *
+ * and the Telegram bot (src/bot/), when TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET are set:
+ *
+ *   POST /api/telegram/webhook               updates from Telegram (checked against the secret token)
+ *   POST /api/achievements                   the game reports what this Telegram player has earned;
+ *                                            new ones are recorded and the bot messages the player
+ *   GET  /api/health                         for the host's health check
  *
  * Everything sits under /api so the game's static host can route that prefix here and serve the
  * game itself, keeping one origin (and so a plain first-party cookie) for both.
@@ -31,6 +43,9 @@ export function createApp(env = process.env, options = {}) {
     // token, which is how the server checks who a Telegram player is.
     botToken: env.TELEGRAM_BOT_TOKEN ?? '',
     telegramPurchases: env.TELEGRAM_PURCHASES === 'true',
+    // The bot also needs a secret Telegram sends back with every update (so nobody else can post
+    // fake ones) and an https game URL (Telegram only opens Mini Apps over https).
+    telegramWebhookSecret: env.TELEGRAM_WEBHOOK_SECRET ?? '',
   };
   const secure = config.publicUrl.startsWith('https://');
   // Postgres when DATABASE_URL is set (production); otherwise a JSON file, for local development.
@@ -40,6 +55,12 @@ export function createApp(env = process.env, options = {}) {
     ? new TamamoServer({ secretKey: config.secretKey, apiBaseUrl: config.apiBaseUrl, fetch: options.fetch })
     : null;
   const log = options.log ?? console;
+  // What the bot remembers lives next to the purchases: Postgres in production, a JSON file locally.
+  // Achievements are recorded whenever the bot token is set (it is how a player is verified);
+  // messaging them also needs the webhook secret and an https URL (createBot).
+  const botStore = !config.botToken ? null : options.botStore
+    ?? (ledger instanceof PgLedger ? new PgBotStore(ledger) : new FileBotStore(env.BOT_DATA_FILE || 'data/bot.json'));
+  const bot = botStore ? createBot(env, config, botStore, options, log) : null;
 
   /**
    * Who is buying, or null when the request claims an identity it cannot prove (answer 401).
@@ -85,7 +106,7 @@ export function createApp(env = process.env, options = {}) {
     return ledger.grantsFor(playerId);
   }
 
-  return createServer(async (req, res) => {
+  const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://local');
     try {
       // ---- Tamamo webhook: raw body, verify, record once ------------------------------------
@@ -108,6 +129,65 @@ export function createApp(env = process.env, options = {}) {
         }
         return send(res, 200, { received: true, outcome });
       }
+
+      // ---- Telegram bot: updates from Telegram ------------------------------------------------
+      if (req.method === 'POST' && url.pathname === '/api/telegram/webhook') {
+        if (!bot) return send(res, 404, { error: 'NOT_FOUND' });
+        if (!sameSecret(req.headers['x-telegram-bot-api-secret-token'], config.telegramWebhookSecret)) {
+          log.warn('Rejected a Telegram update without the right secret token');
+          return send(res, 401, { error: 'invalid secret' });
+        }
+        let update;
+        try {
+          update = JSON.parse(await readBody(req));
+        } catch {
+          return send(res, 400, { error: 'INVALID_REQUEST' });
+        }
+        // 200 once it is genuine, even if handling failed: Telegram would redeliver it forever.
+        try {
+          await bot.handleUpdate(update);
+        } catch (error) {
+          log.error(`Telegram update ${update?.update_id} failed: ${error.message}`);
+        }
+        return send(res, 200, { ok: true });
+      }
+
+      // ---- Achievements: the game says what this Telegram player has earned --------------------
+      if (req.method === 'POST' && url.pathname === '/api/achievements') {
+        if (!botStore) return send(res, 503, { error: 'BOT_NOT_CONFIGURED', message: 'TELEGRAM_BOT_TOKEN is not set on the server' });
+        if (!String(req.headers['content-type']).startsWith('application/json')) {
+          return send(res, 415, { error: 'INVALID_REQUEST', message: 'Send JSON' });
+        }
+        // Telegram players only: the bot can only ever message a Telegram account.
+        const user = telegramUser(String(req.headers['x-telegram-init-data'] ?? ''), config.botToken);
+        if (!user) return send(res, 401, { error: 'AUTHENTICATION_REQUIRED', message: 'Telegram sign-in could not be verified' });
+        let body;
+        try {
+          body = JSON.parse((await readBody(req)) || '{}');
+        } catch {
+          return send(res, 400, { error: 'INVALID_REQUEST', message: 'Body is not JSON' });
+        }
+        // Only ids the bot has words for; the rules live in the game (Phase 1 trusts the client's save).
+        const earned = Array.isArray(body.earned) ? body.earned.filter(isAchievement).slice(0, 100) : [];
+        // initData says whether they allowed messages when the game opened; `writeAccess` is the game
+        // saying they have just granted it (requestWriteAccess). Either way it only reaches their own chat.
+        await botStore.upsertUser({
+          id: user.id, firstName: user.firstName, languageCode: user.languageCode,
+          canWrite: user.allowsWriteToPm || body.writeAccess === true || undefined,
+        });
+        const fresh = await botStore.recordAchievements(`tg_${user.id}`, earned);
+        let notified = false;
+        if (fresh.length && bot) {
+          try {
+            notified = await bot.notifyAchievements(user.id, fresh);
+          } catch (error) {
+            log.warn(`Could not message ${user.id} about ${fresh.join(', ')}: ${error.message}`);
+          }
+        }
+        return send(res, 200, { recorded: fresh, notified });
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/health') return send(res, 200, { ok: true });
 
       if (req.method === 'GET' && url.pathname === '/api/shop/config') {
         // Only values that are safe in a browser. Never the secret key or the webhook secret.
@@ -181,6 +261,40 @@ export function createApp(env = process.env, options = {}) {
       send(res, 500, { error: 'INTERNAL_ERROR' });
     }
   });
+  server.bot = bot; // src/index.js registers the webhook and runs the post-deploy broadcast
+  return server;
+}
+
+/** The bot, or null without a webhook secret or an https URL. */
+function createBot(env, config, store, options, log) {
+  if (!config.telegramWebhookSecret) return null;
+  if (!config.publicUrl.startsWith('https://')) {
+    log.warn('TELEGRAM_WEBHOOK_SECRET is set but PUBLIC_URL is not https: the bot stays off (Telegram needs https for the webhook and the Mini App).');
+    return null;
+  }
+  return new Bot({
+    api: new TelegramApi(config.botToken, { fetch: options.telegramFetch, apiBaseUrl: env.TELEGRAM_API_URL || undefined }),
+    store,
+    announcements: options.announcements ?? loadAnnouncements(),
+    log,
+    ...(options.sleep ? { sleep: options.sleep } : {}),
+    config: {
+      gameUrl: env.TELEGRAM_GAME_URL || config.publicUrl,
+      webhookUrl: `${config.publicUrl}/api/telegram/webhook`,
+      webhookSecret: config.telegramWebhookSecret,
+      welcomeImage: env.TELEGRAM_WELCOME_IMAGE || `${config.publicUrl}/bot/welcome.jpg`,
+      communityUrl: env.TELEGRAM_COMMUNITY_URL || '',
+      xUrl: env.X_URL || '',
+    },
+  });
+}
+
+/** Constant-time compare of the secret Telegram sends back on every webhook call. */
+function sameSecret(given, expected) {
+  if (!expected || typeof given !== 'string') return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 function readBody(req) {

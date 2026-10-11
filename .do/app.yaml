@@ -42,6 +42,9 @@ services:
   http_port: 8787
   instance_count: 1
   instance_size_slug: apps-s-1vcpu-0.5gb
+  # Only a deploy that answers here goes live; the bot announces updates only after that (docs/DEPLOY.md).
+  health_check:
+    http_path: /api/health
   envs:
   - { key: PUBLIC_URL, scope: RUN_TIME, value: "${APP_URL}" }   # change to your custom domain if you add one
   - { key: DATABASE_SCHEMA, scope: RUN_TIME, value: fishing_terrains }
@@ -53,6 +56,9 @@ services:
   - { key: TAMAMO_WEBHOOK_SECRET, scope: RUN_TIME, type: SECRET, value: SET_IN_DASHBOARD }
   - { key: TONCONNECT_ICON_URL, scope: RUN_TIME, value: "${APP_URL}/icon-512.png" }
   - { key: TELEGRAM_PURCHASES, scope: RUN_TIME, value: "false" }
+  # The Telegram bot (docs/DEPLOY.md, step 3)
+  - { key: TELEGRAM_BOT_TOKEN, scope: RUN_TIME, type: SECRET, value: SET_IN_DASHBOARD }
+  - { key: TELEGRAM_WEBHOOK_SECRET, scope: RUN_TIME, type: SECRET, value: SET_IN_DASHBOARD }
 static_sites:
 - build_command: npm run build
   environment_slug: node-js

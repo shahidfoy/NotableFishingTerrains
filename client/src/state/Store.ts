@@ -11,6 +11,7 @@ import {
   NURSERY_RANGE, SMELT_COST, SMELT_SECONDS, SPECIES, STRUCTS, StructType, TREE_LOOT, TREE_REGROW_MS, TreeKind, boatCost, boatLootPool, boatTripSeconds, boatUpgradeCost, boatYield,
   nurseryRare, nurseryReach, scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost, wetSeconds,
 } from '../data/content';
+import { ACHIEVEMENTS, Achievement } from '../data/achievements';
 import { GRAM_ITEMS, GramGrant } from '../data/gram';
 import { HATS, HAT_BY_ID } from '../data/hats';
 import { ROD_SKIN_BY_ID } from '../data/rodSkins';
@@ -67,6 +68,8 @@ export interface SaveData {
   rodSkins: string[]; // finishes owned
   /** GRAM purchases already delivered into this save, by Tamamo payment id (see deliverGram). */
   gram: string[];
+  /** Achievements earned (data/achievements.ts), in the order they were earned. */
+  ach: string[];
   cooler: CatchEntry[];
   tiles: string[];
   structs: Structure[];
@@ -112,6 +115,7 @@ export const defaultSave = (): SaveData => ({
   rodSkin: 'classic',
   rodSkins: ['classic'],
   gram: [],
+  ach: [],
   cooler: [],
   tiles: START_TILES,
   structs: [{ id: 'home', type: 'house', i: -1, j: -1, level: 1, rot: 0, pal: 0 }],
@@ -144,6 +148,8 @@ export class Store {
   private dockSet: Set<string>;
   /** Side-effect notifications for the view (floating text etc.). */
   onEvent?: (e: StoreEvent) => void;
+  /** Achievements just earned, in play (not the ones credited to an older save on load). */
+  onAchieve?: (list: Achievement[]) => void;
   constructor(public data: SaveData) {
     // older saves predate crafting, reels, docks and the pearl economy: fill in new fields
     for (const m of MATS) data.mats[m] ??= 0;
@@ -163,6 +169,9 @@ export class Store {
     data.finds ??= {};
     data.foundLog ??= {};
     for (const h of HATS) if (h.unlock?.some((id) => data.journal[id]) && !data.hats.includes(h.id)) data.hats.push(h.id);
+    // saves from before achievements: credit what they already did, quietly (no toasts on load)
+    data.ach ??= [];
+    this.checkAchievements();
     this.tileSet = new Set(data.tiles);
     this.dockSet = new Set(data.dock);
   }
@@ -172,7 +181,18 @@ export class Store {
     return () => this.listeners.delete(fn);
   }
   emit() {
+    const earned = this.checkAchievements();
+    if (earned.length) this.onAchieve?.(earned);
     for (const fn of this.listeners) fn();
+  }
+
+  // ---------- achievements ----------
+  /** Award every achievement the save now qualifies for; returns the new ones. */
+  checkAchievements(): Achievement[] {
+    const have = new Set(this.data.ach);
+    const earned = ACHIEVEMENTS.filter((a) => !have.has(a.id) && a.done(this.data));
+    for (const a of earned) this.data.ach.push(a.id);
+    return earned;
   }
 
   // ---------- derived stats ----------

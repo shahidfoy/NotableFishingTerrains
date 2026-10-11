@@ -12,7 +12,15 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
  *
  * where data_check_string is every field except `hash`, as `key=value`, sorted by key, joined by "\n".
  */
-export function telegramUserId(initData, botToken, { maxAgeSeconds = 86400, now = Date.now() / 1000 } = {}) {
+export function telegramUserId(initData, botToken, options) {
+  return telegramUser(initData, botToken, options)?.id ?? null;
+}
+
+/**
+ * The Telegram user a genuine initData vouches for, or null (same checks as telegramUserId):
+ * { id, firstName, languageCode, allowsWriteToPm } - the last says whether the bot may message them.
+ */
+export function telegramUser(initData, botToken, { maxAgeSeconds = 86400, now = Date.now() / 1000 } = {}) {
   if (!initData || !botToken) return null;
   const params = new URLSearchParams(initData);
   const hash = params.get('hash');
@@ -30,8 +38,14 @@ export function telegramUserId(initData, botToken, { maxAgeSeconds = 86400, now 
   const authDate = Number(params.get('auth_date'));
   if (!Number.isFinite(authDate) || now - authDate > maxAgeSeconds) return null;
   try {
-    const id = JSON.parse(params.get('user') ?? 'null')?.id;
-    return Number.isSafeInteger(id) ? id : null;
+    const user = JSON.parse(params.get('user') ?? 'null');
+    if (!Number.isSafeInteger(user?.id)) return null;
+    return {
+      id: user.id,
+      firstName: typeof user.first_name === 'string' ? user.first_name.slice(0, 64) : '',
+      languageCode: typeof user.language_code === 'string' ? user.language_code.slice(0, 16) : null,
+      allowsWriteToPm: user.allows_write_to_pm === true,
+    };
   } catch {
     return null;
   }
