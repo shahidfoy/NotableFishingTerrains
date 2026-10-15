@@ -116,6 +116,9 @@ site it was: the SDK and TON Connect sit in lazy chunks that are never fetched.
 ## Adapting it to your game
 
 1. Copy `server/` and replace `catalog.js` with your items. Run `npm run setup-products` once.
+   A picture at `demo/gram_shop/<externalProductId>.png` (PNG or JPEG, at least 64 x 64, up to
+   10 MB) is uploaded to each product the script creates; for an existing product, upload it in the
+   dashboard or with `tamamo.products.setImage`.
 2. Replace `player()` in `app.js` with your authentication, if you have one.
 3. Point `DATABASE_URL` at your Postgres (or port `PgLedger` to your database: two tables, unique
    keys on event id and payment id).

@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="44%" r="72%">
+      <stop offset="0" stop-color="#2b4f6e"/><stop offset="0.55" stop-color="#16294a"/><stop offset="1" stop-color="#0a1226"/>
+    </radialGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#c9a8ff" stop-opacity="0.6"/><stop offset="0.5" stop-color="#7c5fc0" stop-opacity="0.22"/><stop offset="1" stop-color="#4a3a8a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="shell" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#a27ee8"/><stop offset="0.35" stop-color="#6a45b8"/><stop offset="0.7" stop-color="#432a8c"/><stop offset="1" stop-color="#22164f"/>
+    </linearGradient>
+    <linearGradient id="inner" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#cdb6ff"/><stop offset="0.35" stop-color="#9270dc"/><stop offset="0.7" stop-color="#5d4bb0"/><stop offset="1" stop-color="#2f6f94"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7ff0e0" stop-opacity="0"/><stop offset="0.45" stop-color="#7ff0e0" stop-opacity="0.28"/>
+      <stop offset="0.6" stop-color="#ffd27a" stop-opacity="0.22"/><stop offset="1" stop-color="#ffd27a" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#fff0a8"/><stop offset="0.5" stop-color="#e8b93e"/><stop offset="1" stop-color="#a87a1c"/>
+    </linearGradient>
+    <clipPath id="scale"><path d="M512 168 C 640 236 760 300 812 382 C 800 560 760 720 690 846 L 334 846 C 264 720 224 560 212 382 C 264 300 384 236 512 168 Z"/></clipPath>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="20"/></filter>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <!-- light from the surface, far above -->
+  <g fill="#9fd8ff" opacity="0.07">
+    <path d="M300 0 L380 0 L250 1024 L150 1024 Z"/><path d="M560 0 L610 0 L560 1024 L470 1024 Z"/><path d="M780 0 L860 0 L960 1024 L860 1024 Z"/>
+  </g>
+  <circle cx="512" cy="500" r="420" fill="url(#glow)"/>
+  <!-- bubbles and sparkles -->
+  <g fill="none" stroke="#bfe8ff" stroke-width="4" opacity="0.6">
+    <circle cx="150" cy="300" r="16"/><circle cx="180" cy="230" r="9"/><circle cx="168" cy="180" r="6"/>
+    <circle cx="880" cy="640" r="18"/><circle cx="900" cy="560" r="10"/><circle cx="888" cy="505" r="6"/>
+    <circle cx="830" cy="190" r="8"/><circle cx="210" cy="760" r="11"/>
+  </g>
+  <g fill="#fff3d6">
+    <path d="M800 260 l8 22 22 8 -22 8 -8 22 -8 -22 -22 -8 22 -8z" opacity="0.9"/>
+    <path d="M232 470 l6 16 16 6 -16 6 -6 16 -6 -16 -16 -6 16 -6z" opacity="0.8"/>
+    <path d="M760 880 l6 16 16 6 -16 6 -6 16 -6 -16 -16 -6 16 -6z" opacity="0.7"/>
+    <circle cx="300" cy="140" r="4"/><circle cx="700" cy="120" r="3"/><circle cx="120" cy="560" r="3"/><circle cx="940" cy="400" r="4"/>
+  </g>
+  <!-- the dragon's hide behind it, a few scales overlapping in the gloom -->
+  <g fill="#3a2a78" stroke="#140f30" stroke-width="10" stroke-linejoin="round" opacity="0.55">
+    <path d="M200 520 C 264 556 324 588 350 630 C 344 720 324 800 290 862 L 110 862 C 76 800 56 720 50 630 C 76 588 136 556 200 520 Z"/>
+    <path d="M824 520 C 888 556 948 588 974 630 C 968 720 948 800 914 862 L 734 862 C 700 800 680 720 674 630 C 700 588 760 556 824 520 Z"/>
+  </g>
+  <!-- the scale -->
+  <ellipse cx="512" cy="880" rx="250" ry="40" fill="#000" opacity="0.45" filter="url(#soft)"/>
+  <path d="M512 168 C 640 236 760 300 812 382 C 800 560 760 720 690 846 L 334 846 C 264 720 224 560 212 382 C 264 300 384 236 512 168 Z"
+        fill="url(#shell)" stroke="#1c1640" stroke-width="14" stroke-linejoin="round"/>
+  <path d="M512 248 C 604 296 690 344 728 404 C 718 548 688 676 636 780 L 388 780 C 336 676 306 548 296 404 C 334 344 420 296 512 248 Z"
+        fill="url(#inner)" stroke="#2c2160" stroke-width="8" stroke-linejoin="round"/>
+  <g clip-path="url(#scale)">
+    <!-- growth ridges, fanning from the root of the scale -->
+    <g fill="none" stroke="#2c2160" stroke-width="5" stroke-linecap="round" opacity="0.35">
+      <path d="M512 260 L512 770"/><path d="M512 260 Q470 520 430 770"/><path d="M512 260 Q554 520 594 770"/>
+      <path d="M512 260 Q420 480 350 700"/><path d="M512 260 Q604 480 674 700"/>
+    </g>
+    <g fill="none" stroke="#ffffff" stroke-width="4" opacity="0.18">
+      <path d="M330 560 Q512 610 694 560"/><path d="M350 660 Q512 706 674 660"/><path d="M318 460 Q512 510 706 460"/>
+    </g>
+    <rect x="0" y="0" width="1024" height="1024" fill="url(#sheen)" transform="rotate(-12 512 512)"/>
+  </g>
+  <!-- highlights -->
+  <path d="M478 214 C 400 256 318 300 262 372 C 270 420 280 470 290 520 C 300 430 360 330 478 214 Z" fill="#ffffff" opacity="0.32"/>
+  <ellipse cx="420" cy="360" rx="44" ry="18" fill="#ffffff" opacity="0.55" transform="rotate(-38 420 360)"/>
+  <!-- gold rim along the base, where it grew from the dragon -->
+  <path d="M334 846 L 690 846" stroke="url(#gold)" stroke-width="16" stroke-linecap="round"/>
+  <circle cx="512" cy="846" r="20" fill="url(#gold)" stroke="#7a5512" stroke-width="4"/>
+</svg>
