@@ -98,6 +98,13 @@ amount, so the webhook and the ledger work exactly as for GRAM prices. If no fre
 creating the payment fails with `PRICE_UNAVAILABLE`, which the server passes on as a 503 and the
 shop shows as "try again shortly"; nothing is charged. The shop's button shows the dollar price.
 
+**Switch wallet.** The shop shows which wallet will pay and a **Switch wallet** button, which calls
+`tonConnectUI.disconnect()`. TON Connect remembers a session in the browser, and a wallet can forget
+it on its side (common with Telegram Wallet); the approval request then goes nowhere and the player
+waits on "Confirm the transaction" forever. Disconnecting ends that wait and the next purchase opens
+the wallet picker. The abandoned payment stays open, so a late approval in the old wallet still
+delivers. `@tamamo/sdk` 1.2.0 also gives up on its own after 3 minutes (`WALLET_NO_RESPONSE`).
+
 **Repeatable items.** `once: false` in `catalog.js` lets the server create a payment for an item the
 player already bought, and `repeat: true` in `data/gram.ts` keeps the shop from showing it as
 "Owned". Each payment id is still delivered exactly once, so every payment is exactly one scale.

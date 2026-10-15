@@ -687,6 +687,7 @@ export class Game {
       case 'gramBuy': this.gram?.buy(arg!); haptic.impact('light'); return;
       case 'gramDismiss': this.gram?.dismiss(); return;
       case 'gramRetry': this.gram?.retry(); return;
+      case 'gramSwitchWallet': this.gram?.switchWallet(); return;
       case 'playAs': return this.playAs(arg ?? '');
       case 'plant':
         r = s.plant(id, arg!);
