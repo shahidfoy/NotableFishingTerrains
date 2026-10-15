@@ -76,6 +76,8 @@ export class GramShop {
   private sdk: Promise<{ tamamo: Tamamo; TamamoError: typeof TamamoErrorType; stageLabel: (s: PurchaseStage) => string }> | null = null;
   private syncing: Promise<GramGrant[]> | null = null;
   private ton: TonConnectUI | null = null;
+  /** A purchase is under way, from the tap - before anything is on screen. */
+  private buying = false;
   /** The player dropped the wallet mid-purchase, so the purchase's failure is expected, not an error. */
   private switched = false;
   /** What TON Connect last said went wrong (it reports more than it throws), for the failure report. */
@@ -136,8 +138,29 @@ export class GramShop {
 
   /** Buy one item: the whole flow, reported through `view.busy`. Never throws. */
   async buy(item: string) {
-    if (this.view.busy && !this.view.busy.done) return;
-    const { tamamo, TamamoError, stageLabel } = await this.loadSdk();
+    // Claimed before the first await: loading the SDK and waiting for the wallet session take a few
+    // seconds, and a second tap in that gap started a second purchase - two requests in the wallet,
+    // two confirmations, and two charges if both were approved.
+    if (this.buying || (this.view.busy && !this.view.busy.done)) return;
+    this.buying = true;
+    try {
+      await this.purchase(item);
+    } finally {
+      this.buying = false;
+    }
+  }
+
+  private async purchase(item: string) {
+    // the panel (and the disabled price buttons) appear at once, not after the waits below
+    this.set({ busy: { item, stage: 'creating_payment', text: 'Getting ready…', done: false } });
+    let sdk;
+    try {
+      sdk = await this.loadSdk();
+    } catch (err) {
+      console.warn('GRAM shop SDK failed to load', err);
+      return this.set({ busy: { item, stage: 'error', text: "Couldn't load the shop. Check your connection and try again.", done: true } });
+    }
+    const { tamamo, TamamoError, stageLabel } = sdk;
     this.switched = false;
     this.walletEvent = null;
     // TON Connect restores the last wallet session from storage after the page loads, which takes a

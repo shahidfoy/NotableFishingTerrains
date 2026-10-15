@@ -19,7 +19,7 @@ function fakeTamamo(routes = {}) {
     const { pathname } = new URL(url);
     const key = `${init.method ?? 'GET'} ${pathname}`;
     calls.push({ key, url, init });
-    const body = typeof routes[key] === 'function' ? routes[key](init) : routes[key];
+    const body = await (typeof routes[key] === 'function' ? routes[key](init) : routes[key]);
     if (body === undefined) return new Response(JSON.stringify({ error: { code: 'NOT_FOUND' } }), { status: 404 });
     if (body instanceof Response) return body;
     return new Response(JSON.stringify(body), { status: 200 });
@@ -233,6 +233,24 @@ test('buying again while the last payment still waits for the wallet pays that s
     assert.equal(first.id, 'pay_1');
     const keys = app.calls.filter((c) => c.key === 'POST /api/v1/payments').map((c) => c.init.headers['Idempotency-Key']);
     assert.equal(new Set(keys).size, 1, 'replayed with the first attempt\'s key');
+  } finally {
+    await app.close();
+  }
+});
+
+test('two buys at the same moment for one item make one payment, not two', async () => {
+  const app = await start({
+    // Tamamo takes a moment to create a payment, which is when the second tap gets in
+    'POST /api/v1/payments': (create => async (init) => { await new Promise((r) => setTimeout(r, 50)); return create(init); })(paymentsByKey()),
+    'GET /api/v1/payments/pay_1': () => ({ id: 'pay_1', status: 'awaiting_wallet', expiresAt: new Date(Date.now() + 240_000).toISOString() }),
+  });
+  try {
+    const { cookie } = await signIn(app.base);
+    const [a, b] = await Promise.all([buyAs(app.base, cookie, 'dragon_scale', 'tap-1'), buyAs(app.base, cookie, 'dragon_scale', 'tap-2')]);
+    const ids = [(await a.json()).id, (await b.json()).id];
+    assert.deepEqual(ids, ['pay_1', 'pay_1']);
+    const keys = app.calls.filter((c) => c.key === 'POST /api/v1/payments').map((c) => c.init.headers['Idempotency-Key']);
+    assert.equal(new Set(keys).size, 1, 'the second replayed the first payment instead of creating another');
   } finally {
     await app.close();
   }
