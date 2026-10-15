@@ -117,6 +117,14 @@ item is ever paid for twice anyway, both payments are recorded and the server lo
 Tamamo records a second transfer for one payment (`payment.extra_transfer` in its dashboard). Either
 way the money is in the game wallet, and the refund comes from there.
 
+**When a purchase fails in the browser.** Neither server sees a wallet that never answers or a
+request the wallet refuses, so the shop posts each failure to `POST /api/shop/report` and the server
+logs it on one line: `Purchase failed in the browser: <player> <item> at <step> -> <code>: <message> |
+payment … | wallet … | ton-connect … | <platform>`. `ton-connect` is what TON Connect itself last
+reported (its `ton-connect-ui-*` window events), which is often more specific than the error thrown.
+No secrets or addresses are sent; reports are rate-limited per player. Every buy also logs whether it
+created a payment, reused the open one, or is still waiting on a signed one.
+
 **Repeatable items.** `once: false` in `catalog.js` lets the server create a payment for an item the
 player already bought, and `repeat: true` in `data/gram.ts` keeps the shop from showing it as
 "Owned". Each payment id is still delivered exactly once, so every payment is exactly one scale.

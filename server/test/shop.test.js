@@ -325,6 +325,35 @@ test('a one-of-a-kind item paid for twice is recorded and flagged for a refund',
   }
 });
 
+test('a purchase that failed in the browser is logged on one clipped line, rate-limited per player', async () => {
+  const warnings = [];
+  const ledger = new FileLedger(join(mkdtempSync(join(tmpdir(), 'nft-shop-')), 'shop.json'));
+  const server = createApp({ TAMAMO_WEBHOOK_SECRET: WEBHOOK_SECRET, TAMAMO_SECRET_KEY: SECRET_KEY, TAMAMO_API_URL: 'https://tamamo.test' },
+    { ledger, fetch: fakeTamamo().fetch, log: { ...quiet, warn: (m) => m.startsWith('Purchase failed') && warnings.push(m) } });
+  await new Promise((resolve) => server.listen(0, resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const { cookie, playerId } = await signIn(base);
+    const report = (body) => fetch(`${base}/api/shop/report`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: JSON.stringify(body),
+    });
+    const res = await report({ item: 'dragon_scale', stage: 'awaiting_wallet_confirmation', code: 'WALLET_ERROR',
+      message: 'Transaction was not sent\nFAKE LOG LINE', paymentId: 'pay_1', wallet: 'Tonkeeper',
+      walletEvent: 'transaction-signing-failed: Bad request (code 1)', platform: 'browser-android', switched: true });
+    assert.equal(res.status, 204);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], new RegExp(`^Purchase failed in the browser: ${playerId} dragon_scale at awaiting_wallet_confirmation -> WALLET_ERROR`));
+    assert.match(warnings[0], /wallet Tonkeeper \| ton-connect transaction-signing-failed: Bad request \(code 1\) \| browser-android \| after Switch wallet$/);
+    assert.ok(!warnings[0].includes('\n'), 'a newline in the message cannot start a fake log line');
+
+    for (let i = 0; i < 19; i++) await report({ code: 'X' });
+    assert.equal((await report({ code: 'X' })).status, 429);
+    assert.equal(warnings.length, 20);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
 test('a USD-priced item with no current rate is a 503 the player can retry', async () => {
   const app = await start({
     'POST /api/v1/payments': () => new Response(JSON.stringify({ error: { code: 'PRICE_UNAVAILABLE', message: 'no rate' } }), { status: 503 }),
