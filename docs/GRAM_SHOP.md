@@ -112,7 +112,10 @@ player taps the price again. So `POST /api/shop/buy` remembers the latest paymen
 (`open_payments`: its id and idempotency key, never its secret) and, while it still waits for the
 wallet with time left to approve, hands the retry that same payment - Tamamo returns it, client
 secret included, for the same idempotency key. One signed and landing answers `409
-PAYMENT_IN_PROGRESS`, and the shop waits for it instead of asking the wallet again. If a one-of-a-kind
+PAYMENT_IN_PROGRESS`, and the shop waits for it instead of asking the wallet again. Two buys for one item
+at the same moment (a double tap, two tabs) are handled one after the other, so the second reuses
+the first's payment; and the shop claims a purchase on the tap itself, before it loads anything, so
+a second tap while it loads does nothing. If a one-of-a-kind
 item is ever paid for twice anyway, both payments are recorded and the server logs `REFUND NEEDED`;
 Tamamo records a second transfer for one payment (`payment.extra_transfer` in its dashboard). Either
 way the money is in the game wallet, and the refund comes from there.

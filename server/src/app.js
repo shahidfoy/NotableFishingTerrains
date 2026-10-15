@@ -128,6 +128,24 @@ export function createApp(env = process.env, options = {}) {
     }
   }
 
+  /**
+   * Waits for any buy already running for this key, then holds it; call the result to let the next
+   * one in. In-process: enough for one shop instance, which is how it is deployed.
+   */
+  const buyLocks = new Map();
+  async function buyLock(key) {
+    const before = buyLocks.get(key) ?? Promise.resolve();
+    let release;
+    const mine = new Promise((resolve) => { release = resolve; });
+    const chained = before.then(() => mine);
+    buyLocks.set(key, chained);
+    await before;
+    return () => {
+      release();
+      if (buyLocks.get(key) === chained) buyLocks.delete(key);
+    };
+  }
+
   /** At most 20 failure reports per player per 10 minutes, so a looping client cannot flood the log. */
   const reports = new Map();
   function reportAllowed(playerId) {
@@ -273,6 +291,9 @@ export function createApp(env = process.env, options = {}) {
         if (CATALOG[productId].once && await ledger.owns(playerId, productId)) {
           return send(res, 409, { error: 'ALREADY_OWNED', message: 'You already own this item' });
         }
+        // One at a time per player and item: two taps (or two tabs) at once would otherwise both find
+        // no open payment and create two - two wallet requests for one purchase.
+        const release = await buyLock(`${playerId}|${productId}`);
         try {
           // A retry of a purchase still waiting for the wallet pays that same payment. The player
           // tapping "buy" again because the wallet seemed silent is common on phones and in the Mini
@@ -319,6 +340,8 @@ export function createApp(env = process.env, options = {}) {
           // PRICE_UNAVAILABLE: a USD-priced item with no fresh GRAM rate. Nothing was created; the
           // player can simply try again, so say so with a 503 rather than blaming Tamamo.
           return send(res, code === 'PRICE_UNAVAILABLE' ? 503 : 502, { error: code, message: error.message });
+        } finally {
+          release();
         }
       }
 
