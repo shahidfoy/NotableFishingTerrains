@@ -21,6 +21,7 @@ function fakeTamamo(routes = {}) {
     calls.push({ key, url, init });
     const body = typeof routes[key] === 'function' ? routes[key](init) : routes[key];
     if (body === undefined) return new Response(JSON.stringify({ error: { code: 'NOT_FOUND' } }), { status: 404 });
+    if (body instanceof Response) return body;
     return new Response(JSON.stringify(body), { status: 200 });
   };
   return { fetch, calls };
@@ -183,6 +184,37 @@ test('buying refuses unknown items, non-JSON bodies and items the player already
   }
 });
 
+test('a dragon scale can be bought again after the first one was delivered', async () => {
+  const app = await start({ 'POST /api/v1/payments': { id: 'pay_9', clientSecret: 's' } });
+  try {
+    const { cookie, playerId } = await signIn(app.base);
+    await deliver(app.base, confirmed({ playerId, externalProductId: 'dragon_scale' }));
+    const again = await fetch(`${app.base}/api/shop/buy`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: JSON.stringify({ productId: 'dragon_scale' }),
+    });
+    assert.equal(again.status, 200);
+    assert.equal(app.calls.filter((c) => c.key === 'POST /api/v1/payments').length, 1);
+  } finally {
+    await app.close();
+  }
+});
+
+test('a USD-priced item with no current rate is a 503 the player can retry', async () => {
+  const app = await start({
+    'POST /api/v1/payments': () => new Response(JSON.stringify({ error: { code: 'PRICE_UNAVAILABLE', message: 'no rate' } }), { status: 503 }),
+  });
+  try {
+    const { cookie } = await signIn(app.base);
+    const res = await fetch(`${app.base}/api/shop/buy`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: JSON.stringify({ productId: 'dragon_scale' }),
+    });
+    assert.equal(res.status, 503);
+    assert.equal((await res.json()).error, 'PRICE_UNAVAILABLE');
+  } finally {
+    await app.close();
+  }
+});
+
 test('inventory lists what the webhook delivered, for this player only', async () => {
   const app = await start();
   try {
@@ -257,7 +289,7 @@ test('config and the manifest never carry a secret', async () => {
     const config = await (await fetch(`${app.base}/api/shop/config`)).json();
     assert.equal(config.enabled, true);
     assert.equal(config.manifestUrl, 'https://fish.example/api/shop/tonconnect-manifest.json');
-    assert.deepEqual(config.items, ['starter_kit', 'kitsune_kasa', 'tidecaller_rod']);
+    assert.deepEqual(config.items, ['starter_kit', 'kitsune_kasa', 'tidecaller_rod', 'dragon_scale']);
     const text = JSON.stringify(config) + (await (await fetch(config.manifestUrl.replace('https://fish.example', app.base))).text());
     assert.ok(!text.includes('tm_test_sk_'), 'the secret key must never reach the browser');
     assert.ok(!text.includes('whsec_'), 'the webhook secret must never reach the browser');

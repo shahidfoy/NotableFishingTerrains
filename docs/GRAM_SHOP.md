@@ -1,6 +1,6 @@
 # The GRAM shop: a reference integration of Tamamo Payments
 
-Notable Fishing Terrains sells three items for **GRAM** (TON's coin) with
+Notable Fishing Terrains sells four items for **GRAM** (TON's coin) with
 [Tamamo Payments](https://tamamogram.com/docs/payments). It is written to be copied: if your game
 is a browser game with a client-side save (three.js, Phaser, PixiJS, a canvas engine), on the web
 or as a Telegram Mini App, this is the whole pattern end to end.
@@ -10,6 +10,7 @@ or as a Telegram Mini App, this is the whole pattern end to end.
 | Starter Kit | `starter_kit` | 1 GRAM | A bundle of consumables, applied once per payment |
 | Kitsune Kasa | `kitsune_kasa` | 3 GRAM | A cosmetic you own for good (a hat) |
 | Tidecaller Rod | `tidecaller_rod` | 5 GRAM | A cosmetic upgrade to existing gear (a rod finish, looks only) |
+| Dragon Scale | `dragon_scale` | 1 USD, paid in GRAM | A material bought any number of times, priced in a national currency |
 
 To run it, see [`server/README.md`](../server/README.md).
 
@@ -85,9 +86,21 @@ one receives a GRAM item without paying, and that everyone who paid receives it.
 **Prices from Tamamo.** The shop lists `tamamo.getProducts()` filtered to the ids this build can
 deliver. Change a price in the dashboard and every player sees it; the client never sends a price.
 
-**Nothing pay-to-win.** Cosmetics, plus one early crate of common materials. Coins, pearls and dragon
-scales stay drop-only, as `ARCHITECTURE.md` §5 promises, and the rod finish changes how the rod
-looks, never how it fishes.
+**Almost nothing pay-to-win.** Cosmetics, one early crate of common materials, and dragon scales one
+at a time. Coins and pearls stay drop-only, and the rod finish changes how the rod looks, never how
+it fishes. Dragon scales are the deliberate exception to `ARCHITECTURE.md`'s drop-only rule: the top
+rung of a gear ladder still needs pearls too, so a scale shortens the climb without buying it.
+
+**A price in dollars.** The Dragon Scale is priced at 1 USD (`fiatPrice` + `fiatCurrency`, from
+`@tamamo/sdk` 1.1.0, and the Tamamo deployment must enable fiat pricing). The player still pays
+GRAM: Tamamo converts the price at the market rate when the payment is created and keeps that
+amount, so the webhook and the ledger work exactly as for GRAM prices. If no fresh rate exists,
+creating the payment fails with `PRICE_UNAVAILABLE`, which the server passes on as a 503 and the
+shop shows as "try again shortly"; nothing is charged. The shop's button shows the dollar price.
+
+**Repeatable items.** `once: false` in `catalog.js` lets the server create a payment for an item the
+player already bought, and `repeat: true` in `data/gram.ts` keeps the shop from showing it as
+"Owned". Each payment id is still delivered exactly once, so every payment is exactly one scale.
 
 **Inside Telegram only when you opt in.** Telegram's developer terms say digital goods sold inside a
 Mini App must be paid with Telegram Stars (and that anything sold elsewhere should also be buyable
@@ -103,6 +116,9 @@ site it was: the SDK and TON Connect sit in lazy chunks that are never fetched.
 ## Adapting it to your game
 
 1. Copy `server/` and replace `catalog.js` with your items. Run `npm run setup-products` once.
+   A picture at `demo/gram_shop/<externalProductId>.png` (PNG or JPEG, at least 64 x 64, up to
+   10 MB) is uploaded to each product the script creates; for an existing product, upload it in the
+   dashboard or with `tamamo.products.setImage`.
 2. Replace `player()` in `app.js` with your authentication, if you have one.
 3. Point `DATABASE_URL` at your Postgres (or port `PgLedger` to your database: two tables, unique
    keys on event id and payment id).

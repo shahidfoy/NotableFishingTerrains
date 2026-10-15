@@ -6,6 +6,8 @@
  * (client/src/data/gram.ts), because the save is still client-side in Phase 1.
  *
  * Prices live in Tamamo. scripts/setup-products.js creates the products from this table once;
+ * an item is priced either in GRAM (priceGram) or in a national currency (fiatPrice + fiatCurrency,
+ * converted to GRAM by Tamamo each time a payment is created; @tamamo/sdk 1.1.0 and up);
  * after that the dashboard is the source of truth and the game shows whatever price Tamamo
  * returns, so neither this file nor a modified client can change what something costs.
  */
@@ -27,6 +29,14 @@ export const CATALOG = {
     description: 'A pearl-teal rod finish with a gold reel and a glowing tip. Looks only: it fishes like your current rod.',
     priceGram: '5',
     once: true,
+  },
+  dragon_scale: {
+    name: 'Dragon Scale',
+    description: 'One dragon scale, for the top rung of a gear ladder. Paid in GRAM at the going rate for 1 USD.',
+    fiatPrice: '1',
+    fiatCurrency: 'USD',
+    // a material, not a keepsake: buy as many as you like, each payment delivers one
+    once: false,
   },
 };
 
