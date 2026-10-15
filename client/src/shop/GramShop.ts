@@ -16,6 +16,7 @@
 // The SDK and TON Connect are loaded on first use, so the game's own bundle never includes them.
 
 import type { Product, PurchaseStage, Tamamo, TamamoError as TamamoErrorType } from '@tamamo/sdk';
+import type { TonConnectUI } from '@tonconnect/ui';
 import type { GramGrant } from '../data/gram';
 import { tg } from '../telegram';
 
@@ -42,6 +43,8 @@ export interface ShopView {
   products: Product[];
   /** Item ids the server says this player has paid for. */
   owned: Set<string>;
+  /** The connected wallet's name, or null while none is connected. */
+  wallet: string | null;
   /** The purchase in progress (or just finished), one at a time. */
   busy: { item: string; stage: ShopStage; text: string; done: boolean } | null;
 }
@@ -63,7 +66,7 @@ export class GramShop {
   /** Built with a shop server, and (inside Telegram) built to sell there too. */
   static readonly available = !!API && (!tg || IN_TELEGRAM);
 
-  readonly view: ShopView = { status: 'idle', note: '', mode: null, products: [], owned: new Set(), busy: null };
+  readonly view: ShopView = { status: 'idle', note: '', mode: null, products: [], owned: new Set(), wallet: null, busy: null };
   /** The view changed: redraw. */
   onChange: () => void = () => {};
   /** The server listed purchases: deliver whichever this save has not had yet. */
@@ -72,6 +75,9 @@ export class GramShop {
   private config: ShopConfig | null = null;
   private sdk: Promise<{ tamamo: Tamamo; TamamoError: typeof TamamoErrorType; stageLabel: (s: PurchaseStage) => string }> | null = null;
   private syncing: Promise<GramGrant[]> | null = null;
+  private ton: TonConnectUI | null = null;
+  /** The player dropped the wallet mid-purchase, so the purchase's failure is expected, not an error. */
+  private switched = false;
 
   /**
    * Ask the server what this player has paid for and hand it to the game. Cheap and idempotent:
@@ -130,6 +136,7 @@ export class GramShop {
   async buy(item: string) {
     if (this.view.busy && !this.view.busy.done) return;
     const { tamamo, TamamoError, stageLabel } = await this.loadSdk();
+    this.switched = false;
     const stage = (s: ShopStage, text: string, done = false) => this.set({ busy: { item, stage: s, text, done } });
     stage('creating_payment', stageLabel('creating_payment'));
     // one id per attempt: if the request is retried, the server returns the same payment
@@ -160,15 +167,36 @@ export class GramShop {
       stage('pending', 'Payment confirmed ✓ Your item will arrive in a moment — no need to buy again.', true);
     } catch (err) {
       const code = err instanceof TamamoError ? err.code : '';
-      const text = code === 'ALREADY_OWNED' ? 'You already own this one.'
+      const text = this.switched ? 'Wallet disconnected. Tap the price to pay with another wallet.'
+        : code === 'ALREADY_OWNED' ? 'You already own this one.'
         : code === 'SHOP_NOT_CONFIGURED' || code === 'TELEGRAM_PURCHASES_DISABLED' ? 'The shop is closed right now. Nothing was charged.'
         : code === 'AUTHENTICATION_REQUIRED' ? 'We could not confirm your Telegram account. Reopen the game and try again.'
+        // no answer from the wallet (@tamamo/sdk 1.2.0 gives up and disconnects it), or it errored
+        : code === 'WALLET_NO_RESPONSE' ? "Your wallet didn't answer, so we disconnected it. Tap the price to connect again. If you did approve it, your item will still arrive."
+        : code === 'WALLET_ERROR' ? "The payment didn't go through. Nothing was charged. Try again, or switch wallet."
         : err instanceof TamamoError ? err.playerMessage
         : 'Something went wrong. Nothing was charged — please try again.';
-      if (!(err instanceof TamamoError)) console.error(err);
+      if (!(err instanceof TamamoError) && !this.switched) console.error(err);
       stage('error', text, true);
       if (code === 'ALREADY_OWNED') this.sync();
     }
+  }
+
+  /**
+   * Forget the connected wallet, so the next purchase opens the wallet picker. The way out when a
+   * wallet has dropped its TON Connect session but this page still remembers it: requests go to
+   * the bridge and nothing answers. Disconnecting also abandons a request still waiting, which
+   * ends that purchase; its payment stays open, so if the old wallet does approve it, it arrives.
+   */
+  async switchWallet() {
+    if (!this.ton) return;
+    this.switched = !!this.view.busy && !this.view.busy.done;
+    try {
+      await this.ton.disconnect();
+    } catch (err) {
+      console.warn('Could not disconnect the wallet', err); // already gone: nothing to undo
+    }
+    this.set({ wallet: null });
   }
 
   /** Close the finished purchase panel. */
@@ -184,6 +212,9 @@ export class GramShop {
         manifestUrl: config.manifestUrl,
         ...(tg && TELEGRAM_APP_URL ? { actionsConfiguration: { twaReturnUrl: TELEGRAM_APP_URL } } : {}),
       });
+      this.ton = tonConnectUI;
+      // TON Connect restores the last session from storage on its own; show which wallet it is
+      tonConnectUI.onStatusChange((w) => this.set({ wallet: w ? ('name' in w && w.name) || w.device.appName : null }));
       const tamamo = new sdk.Tamamo({
         publishableKey: config.publishableKey,
         projectId: config.projectId || undefined,

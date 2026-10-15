@@ -694,6 +694,8 @@ export class Hud {
           return `<li class="${state}">${state === 'done' ? '✓' : '•'} ${label}</li>`;
         }).join('')}</ol>`}
       </div>${busy.done ? '<button class="btn" data-act="gramDismiss">OK</button>' : ''}</div>` : '';
+    // which wallet pays, and a way to drop it: a wallet that forgot this game never answers
+    const wallet = v.wallet ? `<div class="row gram-wallet"><div class="grow"><small>Paying with <b>${esc(v.wallet)}</b>${busy?.stage === 'awaiting_wallet_confirmation' ? ' · Nothing showing up in your wallet? Switch it.' : ''}</small></div><button class="btn" data-act="gramSwitchWallet">Switch wallet</button></div>` : '';
     const rows = v.products.map((p) => {
       const id = p.externalProductId;
       const kind = GRAM_ITEMS[id];
@@ -705,7 +707,7 @@ export class Hud {
         : `<i class="ic big">${kind?.hat ? icon.hat : kind?.rodSkin ? icon.rod : kind?.mats?.scale ? icon.scale : icon.bag}</i>`;
       return `<div class="row">${pic}<div class="grow"><b>${esc(p.name)}</b><small>${esc(p.description ?? '')}</small></div>${right}</div>`;
     }).join('');
-    return intro + panel + (rows || '<p class="note">Nothing on the shelves right now.</p>')
+    return intro + panel + wallet + (rows || '<p class="note">Nothing on the shelves right now.</p>')
       + '<p class="note">Payments by Tamamo. Coins and pearls are never for sale — those come from fishing. USD prices are paid in GRAM at the current rate.</p>';
   }
 
