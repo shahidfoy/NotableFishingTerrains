@@ -17,7 +17,7 @@ const implementations = {
   postgres: async () => {
     const ledger = new PgLedger({ connectionString: DATABASE_URL });
     await ledger.ready;
-    await ledger.pool.query('truncate fishing_terrains.tamamo_events, fishing_terrains.purchases');
+    await ledger.pool.query('truncate fishing_terrains.tamamo_events, fishing_terrains.purchases, fishing_terrains.open_payments');
     return ledger;
   },
 };
@@ -29,6 +29,21 @@ const confirmed = (overrides = {}) => ({
 
 for (const [name, open] of Object.entries(implementations)) {
   const skip = name === 'postgres' && !DATABASE_URL ? 'set TEST_DATABASE_URL to run against Postgres' : false;
+
+  test(`${name} ledger: remembers the latest payment per player and item, for retries`, { skip }, async () => {
+    const ledger = await open();
+    try {
+      assert.equal(await ledger.latestPayment('tg_1001', 'dragon_scale'), null);
+      const expiresAt = '2026-10-15T20:00:00.000Z';
+      await ledger.rememberPayment({ playerId: 'tg_1001', item: 'dragon_scale', paymentId: 'pay_1', idempotencyKey: 'k1', expiresAt });
+      await ledger.rememberPayment({ playerId: 'tg_1001', item: 'dragon_scale', paymentId: 'pay_2', idempotencyKey: 'k2', expiresAt });
+      assert.deepEqual(await ledger.latestPayment('tg_1001', 'dragon_scale'), { paymentId: 'pay_2', idempotencyKey: 'k2', expiresAt });
+      assert.equal(await ledger.latestPayment('tg_1001', 'kitsune_kasa'), null);
+      assert.equal(await ledger.latestPayment('tg_2002', 'dragon_scale'), null);
+    } finally {
+      await ledger.close();
+    }
+  });
 
   test(`${name} ledger: records a confirmed payment once, by event id and by payment id`, { skip }, async () => {
     const ledger = await open();

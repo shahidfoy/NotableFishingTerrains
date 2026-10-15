@@ -69,6 +69,27 @@ export class PgLedger {
     return rowCount > 0;
   }
 
+  async latestPayment(playerId, item) {
+    await this.ready;
+    const { rows } = await this.pool.query(
+      `select payment_id, idempotency_key, expires_at from ${this.schema}.open_payments where player_id = $1 and item = $2`,
+      [playerId, item]);
+    return rows[0]
+      ? { paymentId: rows[0].payment_id, idempotencyKey: rows[0].idempotency_key, expiresAt: rows[0].expires_at.toISOString() }
+      : null;
+  }
+
+  async rememberPayment({ playerId, item, paymentId, idempotencyKey, expiresAt }) {
+    await this.ready;
+    await this.pool.query(
+      `insert into ${this.schema}.open_payments (player_id, item, payment_id, idempotency_key, expires_at)
+       values ($1, $2, $3, $4, $5)
+       on conflict (player_id, item) do update
+         set payment_id = excluded.payment_id, idempotency_key = excluded.idempotency_key,
+             expires_at = excluded.expires_at, created_at = now()`,
+      [playerId, item, paymentId, idempotencyKey, expiresAt]);
+  }
+
   close() {
     return this.pool.end();
   }

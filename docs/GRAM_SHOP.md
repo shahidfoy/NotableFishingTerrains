@@ -105,6 +105,18 @@ waits on "Confirm the transaction" forever. Disconnecting ends that wait and the
 the wallet picker. The abandoned payment stays open, so a late approval in the old wallet still
 delivers. `@tamamo/sdk` 1.2.0 also gives up on its own after 3 minutes (`WALLET_NO_RESPONSE`).
 
+**One open payment per item.** Every payment the server creates becomes a request the player's
+wallet may still be holding, and a player who approves two of them pays twice. On a phone, and above
+all in the Telegram Mini App, the page often reloads on the way back from the wallet app, and the
+player taps the price again. So `POST /api/shop/buy` remembers the latest payment per player and item
+(`open_payments`: its id and idempotency key, never its secret) and, while it still waits for the
+wallet with time left to approve, hands the retry that same payment - Tamamo returns it, client
+secret included, for the same idempotency key. One signed and landing answers `409
+PAYMENT_IN_PROGRESS`, and the shop waits for it instead of asking the wallet again. If a one-of-a-kind
+item is ever paid for twice anyway, both payments are recorded and the server logs `REFUND NEEDED`;
+Tamamo records a second transfer for one payment (`payment.extra_transfer` in its dashboard). Either
+way the money is in the game wallet, and the refund comes from there.
+
 **Repeatable items.** `once: false` in `catalog.js` lets the server create a payment for an item the
 player already bought, and `repeat: true` in `data/gram.ts` keeps the shop from showing it as
 "Owned". Each payment id is still delivered exactly once, so every payment is exactly one scale.
