@@ -12,9 +12,12 @@ const tamamo = new TamamoServer({ secretKey: process.env.TAMAMO_SECRET_KEY, apiB
 for (const [externalProductId, item] of Object.entries(CATALOG)) {
   try {
     const product = await tamamo.products.create({
-      externalProductId, name: item.name, description: item.description, priceGram: item.priceGram,
+      externalProductId, name: item.name, description: item.description,
+      ...(item.fiatPrice ? { fiatPrice: item.fiatPrice, fiatCurrency: item.fiatCurrency } : { priceGram: item.priceGram }),
     });
-    console.log(`created ${product.externalProductId}: ${product.priceGram} GRAM`);
+    console.log(product.pricing === 'fiat'
+      ? `created ${product.externalProductId}: ${product.fiatPrice} ${product.fiatCurrency} (paid in GRAM)`
+      : `created ${product.externalProductId}: ${product.priceGram} GRAM`);
   } catch (error) {
     if (error instanceof TamamoError && error.code === 'PRODUCT_ID_TAKEN') {
       console.log(`exists  ${externalProductId}`);

@@ -5,8 +5,8 @@
 // returns, so a price is changed in the Tamamo dashboard and never by shipping a new client.
 // Ids must match server/src/catalog.js.
 //
-// No pay-to-win (ARCHITECTURE.md §5): cosmetics, plus one early-game crate of common materials.
-// Coins, pearls and dragon scales are never for sale.
+// Mostly cosmetics, plus one early-game crate of common materials. Coins and pearls are never for
+// sale; dragon scales are the one drop-only material also sold, one per payment.
 
 import type { Mat } from './content';
 
@@ -21,6 +21,8 @@ export interface GramItem {
   hat?: string;
   /** A rod finish from data/rodSkins.ts, owned for good and fitted. */
   rodSkin?: string;
+  /** Can be bought again and again (server/src/catalog.js `once: false`), so never shown as owned. */
+  repeat?: boolean;
 }
 
 export const GRAM_ITEMS: Record<string, GramItem> = {
@@ -31,6 +33,7 @@ export const GRAM_ITEMS: Record<string, GramItem> = {
   },
   kitsune_kasa: { label: 'Kitsune Kasa', hat: 'kitsune' },
   tidecaller_rod: { label: 'Tidecaller Rod', rodSkin: 'tidecaller' },
+  dragon_scale: { label: 'Dragon Scale', mats: { scale: 1 }, repeat: true },
 };
 
 /** One purchase as the shop server reports it. `paymentId` is unique per purchase. */

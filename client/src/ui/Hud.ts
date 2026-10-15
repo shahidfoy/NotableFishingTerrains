@@ -14,6 +14,7 @@ import { HATS, HatDef } from '../data/hats';
 import { ROD_SKIN_BY_ID } from '../data/rodSkins';
 import { RESIDENTS } from '../data/residents';
 import { ENGINES, HOLDS, HULLS, SHIP_STYLES, SONARS, STYLE_SLOTS, ShipPart, holdSlots, sonarRange } from '../data/ships';
+import type { Product } from '@tamamo/sdk';
 import type { CatchInfo, FightView } from '../fishing/Fishing';
 import { GramShop, ShopStage } from '../shop/GramShop';
 import { Store } from '../state/Store';
@@ -74,6 +75,15 @@ const GEAR_ICON: Record<GearKind, string> = { rod: icon.rod, reel: icon.reel, lu
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 /** GRAM-shop hats only exist where the shop does: hidden in builds without one, and in Telegram unless it sells there. */
 const hatShown = (hat: HatDef, owned: string[]) => !hat.gram || GramShop.available || owned.includes(hat.id);
+/** A shop price as Tamamo set it: "3 GRAM", or "$1.00" for an item priced in USD (paid in GRAM at the day's rate). */
+const gramPrice = (p: Product) => {
+  if (p.pricing !== 'fiat' || !p.fiatPrice || !p.fiatCurrency) return `${p.priceGram} GRAM`;
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency: p.fiatCurrency }).format(Number(p.fiatPrice));
+  } catch {
+    return `${p.fiatPrice} ${p.fiatCurrency}`;
+  }
+};
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 /** Every species has its own illustration (see fishArt.ts). */
 const art = (s: Species) => speciesArt(s);
@@ -686,17 +696,17 @@ export class Hud {
       </div>${busy.done ? '<button class="btn" data-act="gramDismiss">OK</button>' : ''}</div>` : '';
     const rows = v.products.map((p) => {
       const id = p.externalProductId;
-      const owned = v.owned.has(id) || this.store.ownsGram(id);
-      const right = owned ? '<span class="max">Owned</span>'
-        : `<button class="btn buy" data-act="gramBuy" data-arg="${esc(id)}" ${busy && !busy.done ? 'disabled' : ''}>${esc(p.priceGram)} GRAM</button>`;
-      // the picture uploaded to Tamamo if there is one, else the item's own kind of icon
       const kind = GRAM_ITEMS[id];
+      const owned = !kind?.repeat && (v.owned.has(id) || this.store.ownsGram(id));
+      const right = owned ? '<span class="max">Owned</span>'
+        : `<button class="btn buy" data-act="gramBuy" data-arg="${esc(id)}" ${busy && !busy.done ? 'disabled' : ''}>${esc(gramPrice(p))}</button>`;
+      // the picture uploaded to Tamamo if there is one, else the item's own kind of icon
       const pic = p.imageUrl ? `<img class="gram-pic" src="${esc(p.imageUrl)}" alt="" />`
-        : `<i class="ic big">${kind?.hat ? icon.hat : kind?.rodSkin ? icon.rod : icon.bag}</i>`;
+        : `<i class="ic big">${kind?.hat ? icon.hat : kind?.rodSkin ? icon.rod : kind?.mats?.scale ? icon.scale : icon.bag}</i>`;
       return `<div class="row">${pic}<div class="grow"><b>${esc(p.name)}</b><small>${esc(p.description ?? '')}</small></div>${right}</div>`;
     }).join('');
     return intro + panel + (rows || '<p class="note">Nothing on the shelves right now.</p>')
-      + '<p class="note">Payments by Tamamo. Coins, pearls and dragon scales are never for sale — those come from fishing.</p>';
+      + '<p class="note">Payments by Tamamo. Coins and pearls are never for sale — those come from fishing. USD prices are paid in GRAM at the current rate.</p>';
   }
 
   private boathouseHtml() {
@@ -989,7 +999,7 @@ export class Hud {
       <p class="note">Materials</p>
       <div class="row"><i class="ic big">${icon.rope}</i><div class="grow"><b>Rope</b><small>Twist 3 fiber into rope · have ${d.mats.rope}</small></div>${rope(1)}${rope(5)}${rope(20)}</div>
       <div class="row"><i class="ic big">${icon.metal}</i><div class="grow"><b>Metal</b><small>${s.has('smelter') ? 'Tap your Smelter to melt scrap into metal.' : 'Build a Smelter to melt scrap into metal.'} · have ${d.mats.metal}</small></div></div>
-      <div class="row"><i class="ic big">${icon.pearl}</i><div class="grow"><b>Pearls &amp; dragon scales</b><small>Only from legendary catches, dragons and sunken chests — the top of every gear ladder needs them. Have ${d.mats.pearl} pearls, ${d.mats.scale} scales.</small></div></div>
+      <div class="row"><i class="ic big">${icon.pearl}</i><div class="grow"><b>Pearls &amp; dragon scales</b><small>Only from legendary catches, dragons and sunken chests — the top of every gear ladder needs them.${this.gram ? ' Dragon scales are also in the GRAM shop.' : ''} Have ${d.mats.pearl} pearls, ${d.mats.scale} scales.</small></div></div>
       <p class="note">Gear</p>${this.gearHtml()}`;
   }
 

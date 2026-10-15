@@ -220,7 +220,8 @@ create table structure (
 create table inventory (player_id bigint references player(id) on delete cascade,
   item text not null, qty int not null, primary key (player_id, item));
   -- wood, fiber, scrap, rope, metal, pearl, scale, water, seed:*, crop:*
-  -- pearl and scale are drop-only: the server must never grant them outside catch resolution
+  -- pearl is drop-only: the server must never grant it outside catch resolution; scale also from a
+  -- confirmed GRAM-shop payment (one per payment id), never from anything else
 create table boat (                          -- boats land materials, never coins
   id uuid primary key, player_id bigint references player(id) on delete cascade,
   level smallint not null, palette smallint not null, cosmetic text, slot smallint not null,
@@ -349,8 +350,9 @@ things stopped meaning anything. The rebuild:
 - **Buildings and boats pay in materials and time**, which are consumed by upgrade costs that
   scale at 2.15^level — a Lv 8 market wants over a thousand wood, so a big fleet is a supply
   line rather than a money printer.
-- **Pearls and dragon scales are drop-only.** They come off legendary catches, dragons and
-  sunken chests, and the last two rungs of every gear ladder need them. Boat loot deliberately
+- **Pearls are drop-only; dragon scales nearly so.** They come off legendary catches, dragons and
+  sunken chests, and the last two rungs of every gear ladder need them. The one exception: the GRAM
+  shop sells single dragon scales (1 USD each, `docs/GRAM_SHOP.md`); pearls are never for sale. Boat loot deliberately
   excludes them (an early build let a maxed fleet mine ~48 pearls per night, which would have
   let the fleet buy the endgame outright).
 - **The fight curve** puts the fish's strength on one exponent (`pull = fight^0.6`), which both

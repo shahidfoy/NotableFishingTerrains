@@ -251,7 +251,9 @@ export function createApp(env = process.env, options = {}) {
         } catch (error) {
           const code = error instanceof TamamoError ? error.code : 'INTERNAL_ERROR';
           log.warn(`Could not create a payment for ${productId}: ${code} ${error.message}`);
-          return send(res, 502, { error: code, message: error.message });
+          // PRICE_UNAVAILABLE: a USD-priced item with no fresh GRAM rate. Nothing was created; the
+          // player can simply try again, so say so with a 503 rather than blaming Tamamo.
+          return send(res, code === 'PRICE_UNAVAILABLE' ? 503 : 502, { error: code, message: error.message });
         }
       }
 
