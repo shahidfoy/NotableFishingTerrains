@@ -78,6 +78,8 @@ export class GramShop {
   private ton: TonConnectUI | null = null;
   /** The player dropped the wallet mid-purchase, so the purchase's failure is expected, not an error. */
   private switched = false;
+  /** What TON Connect last said went wrong (it reports more than it throws), for the failure report. */
+  private walletEvent: string | null = null;
 
   /**
    * Ask the server what this player has paid for and hand it to the game. Cheap and idempotent:
@@ -137,7 +139,18 @@ export class GramShop {
     if (this.view.busy && !this.view.busy.done) return;
     const { tamamo, TamamoError, stageLabel } = await this.loadSdk();
     this.switched = false;
-    const stage = (s: ShopStage, text: string, done = false) => this.set({ busy: { item, stage: s, text, done } });
+    this.walletEvent = null;
+    // TON Connect restores the last wallet session from storage after the page loads, which takes a
+    // moment - and on a phone the page has often just reloaded on the way back from a wallet app.
+    // Buying before it finishes looks like "no wallet", so the player is asked to connect again (and
+    // approves twice: once to connect, once to pay). Wait for it, briefly.
+    await Promise.race([this.ton?.connectionRestored, sleep(4000)]).catch(() => undefined);
+    let reached: ShopStage = 'creating_payment';
+    let paymentId: string | null = null;
+    const stage = (s: ShopStage, text: string, done = false) => {
+      if (s !== 'error' && s !== 'cancelled' && s !== 'failed') reached = s;
+      this.set({ busy: { item, stage: s, text, done } });
+    };
     stage('creating_payment', stageLabel('creating_payment'));
     // one id per attempt: if the request is retried, the server returns the same payment
     // (getRandomValues, not randomUUID, which is missing on plain-http LAN dev servers)
@@ -153,6 +166,7 @@ export class GramShop {
           });
           const body = await res.json().catch(() => ({}));
           if (!res.ok) throw new TamamoError(body.error ?? 'INTERNAL_ERROR', body.message ?? `HTTP ${res.status}`, res.status);
+          paymentId = body.id;
           return body as { id: string; clientSecret: string };
         },
         onStage: (s) => stage(s, stageLabel(s)),
@@ -185,6 +199,10 @@ export class GramShop {
         : err instanceof TamamoError ? err.playerMessage
         : 'Something went wrong. Nothing was charged — please try again.';
       if (!(err instanceof TamamoError) && !this.switched) console.error(err);
+      if (code !== 'ALREADY_OWNED') {
+        this.report({ item, stage: reached, paymentId, code: code || 'UNEXPECTED', message: String((err as Error)?.message ?? err),
+          switched: this.switched });
+      }
       stage('error', text, true);
       if (code === 'ALREADY_OWNED') this.sync();
     }
@@ -207,6 +225,23 @@ export class GramShop {
     this.set({ wallet: null });
   }
 
+  /**
+   * Tell the shop server why a purchase failed here, in the player's browser, where neither server can
+   * see: which step, what the SDK or the wallet said, which wallet and where. Only what is needed to
+   * debug it - never a client secret or an address. Best effort.
+   */
+  private report(failure: { item: string; stage: ShopStage; paymentId: string | null; code: string; message: string; switched: boolean }) {
+    const ua = navigator.userAgent;
+    const device = /android/i.test(ua) ? 'android' : /iphone|ipad/i.test(ua) ? 'ios' : /mobile/i.test(ua) ? 'mobile' : 'desktop';
+    void fetch(`${API}/shop/report`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { ...identity(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...failure, wallet: this.view.wallet, walletEvent: this.walletEvent,
+        platform: tg ? `telegram-${tg.platform ?? 'unknown'}` : `browser-${device}` }),
+    }).catch(() => undefined);
+  }
+
   /** Close the finished purchase panel. */
   dismiss() {
     if (this.view.busy?.done) this.set({ busy: null });
@@ -221,6 +256,13 @@ export class GramShop {
         ...(tg && TELEGRAM_APP_URL ? { actionsConfiguration: { twaReturnUrl: TELEGRAM_APP_URL } } : {}),
       });
       this.ton = tonConnectUI;
+      // TON Connect announces its own failures as window events; keep the last for the failure report
+      for (const type of ['connection-error', 'transaction-signing-failed']) {
+        window.addEventListener(`ton-connect-ui-${type}`, (e) => {
+          const d = (e as CustomEvent<{ error_message?: string; error_code?: number | null }>).detail ?? {};
+          this.walletEvent = `${type}: ${d.error_message ?? '?'}${d.error_code != null ? ` (code ${d.error_code})` : ''}`;
+        });
+      }
       // TON Connect restores the last session from storage on its own; show which wallet it is
       tonConnectUI.onStatusChange((w) => this.set({ wallet: w ? ('name' in w && w.name) || w.device.appName : null }));
       const tamamo = new sdk.Tamamo({

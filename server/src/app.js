@@ -19,6 +19,7 @@ import { FileBotStore, PgBotStore } from './bot/store.js';
  *   GET  /api/shop/inventory                 what this player has paid for - the game delivers from this
  *   POST /api/shop/buy                       create a Tamamo payment for this player (secret key), or
  *                                            hand back the one a retried purchase is still paying
+ *   POST /api/shop/report                    the game says why a purchase failed in the player's browser
  *   POST /api/tamamo/webhook                 verify the signature, record the purchase exactly once
  *
  * and the Telegram bot (src/bot/), when TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET are set:
@@ -125,6 +126,18 @@ export function createApp(env = process.env, options = {}) {
       log.error(`REFUND NEEDED: ${playerId} paid ${paid.length} times for ${item}, which they can own once: `
         + `${paid.map((g) => g.paymentId).join(', ')}. Keep the first, refund the rest from the game wallet.`);
     }
+  }
+
+  /** At most 20 failure reports per player per 10 minutes, so a looping client cannot flood the log. */
+  const reports = new Map();
+  function reportAllowed(playerId) {
+    const now = Date.now();
+    const recent = (reports.get(playerId) ?? []).filter((t) => now - t < 10 * 60_000);
+    if (recent.length >= 20) return false;
+    recent.push(now);
+    reports.set(playerId, recent);
+    if (reports.size > 10_000) reports.delete(reports.keys().next().value); // forget the oldest player
+    return true;
   }
 
   const server = createServer(async (req, res) => {
@@ -276,10 +289,12 @@ export function createApp(env = process.env, options = {}) {
             if (current.status === 'awaiting_wallet' && Date.parse(current.expiresAt) - Date.now() > REUSE_MIN_LEFT_MS) {
               // same key, same request: Tamamo returns the same payment with its client secret
               const same = await tamamo.payments.create({ productId, playerId }, { idempotencyKey: latest.idempotencyKey });
+              log.info(`Buy ${productId} for ${playerId}: reusing ${same.id}, still waiting for the wallet`);
               return send(res, 200, { id: same.id, clientSecret: same.clientSecret });
             }
             if (current.status === 'submitted' || current.status === 'confirming') {
               // signed and on its way: asking the wallet again could only charge them twice
+              log.info(`Buy ${productId} for ${playerId}: ${latest.paymentId} is ${current.status}, not asking again`);
               return send(res, 409, { error: 'PAYMENT_IN_PROGRESS', message: 'Your last payment for this item is being confirmed' });
             }
             if (current.status === 'confirmed' && CATALOG[productId].once) {
@@ -295,6 +310,7 @@ export function createApp(env = process.env, options = {}) {
           const payment = await tamamo.payments.create({ productId, playerId }, { idempotencyKey });
           await ledger.rememberPayment({ playerId, item: productId, paymentId: payment.id, idempotencyKey, expiresAt: payment.expiresAt })
             .catch((error) => log.warn(`Could not remember ${payment.id} for retries: ${error.message}`));
+          log.info(`Buy ${productId} for ${playerId}: created ${payment.id}`);
           // The client gets exactly what it needs to pay this one payment, and nothing else.
           return send(res, 200, { id: payment.id, clientSecret: payment.clientSecret });
         } catch (error) {
@@ -304,6 +320,28 @@ export function createApp(env = process.env, options = {}) {
           // player can simply try again, so say so with a 503 rather than blaming Tamamo.
           return send(res, code === 'PRICE_UNAVAILABLE' ? 503 : 502, { error: code, message: error.message });
         }
+      }
+
+      // ---- A purchase failed in the player's browser: put it in the log ----------------------------
+      if (req.method === 'POST' && url.pathname === '/api/shop/report') {
+        if (!String(req.headers['content-type']).startsWith('application/json')) {
+          return send(res, 415, { error: 'INVALID_REQUEST', message: 'Send JSON' });
+        }
+        const playerId = player(req, res);
+        if (!playerId) return send(res, 401, { error: 'AUTHENTICATION_REQUIRED', message: 'Telegram sign-in could not be verified' });
+        if (!reportAllowed(playerId)) return send(res, 429, { error: 'RATE_LIMITED' });
+        let body;
+        try {
+          body = JSON.parse((await readBody(req, 4096)) || '{}');
+        } catch {
+          return send(res, 400, { error: 'INVALID_REQUEST', message: 'Body is not JSON' });
+        }
+        // Anyone can post here, so every field is clipped to one plain line: nothing can forge log lines.
+        const f = (key, max = 120) => String(body[key] ?? '-').replace(/[^\x20-\x7e]/g, ' ').slice(0, max);
+        log.warn(`Purchase failed in the browser: ${playerId} ${f('item', 40)} at ${f('stage', 40)} -> ${f('code', 40)}: ${f('message', 300)}`
+          + ` | payment ${f('paymentId', 40)} | wallet ${f('wallet', 60)} | ton-connect ${f('walletEvent', 300)}`
+          + ` | ${f('platform', 40)}${body.switched ? ' | after Switch wallet' : ''}`);
+        return send(res, 204);
       }
 
       send(res, 404, { error: 'NOT_FOUND' });
@@ -365,13 +403,13 @@ function sameSecret(given, expected) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-function readBody(req) {
+function readBody(req, limit = 256 * 1024) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
     req.on('data', (chunk) => {
       size += chunk.length;
-      if (size > 256 * 1024) {
+      if (size > limit) {
         reject(new Error('body too large'));
         req.destroy();
         return;
