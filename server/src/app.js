@@ -17,7 +17,8 @@ import { FileBotStore, PgBotStore } from './bot/store.js';
  *   GET  /api/shop/config                    what the browser may know (publishable key, manifest URL)
  *   GET  /api/shop/tonconnect-manifest.json  the TON Connect manifest wallets fetch
  *   GET  /api/shop/inventory                 what this player has paid for - the game delivers from this
- *   POST /api/shop/buy                       create a Tamamo payment for this player (secret key)
+ *   POST /api/shop/buy                       create a Tamamo payment for this player (secret key), or
+ *                                            hand back the one a retried purchase is still paying
  *   POST /api/tamamo/webhook                 verify the signature, record the purchase exactly once
  *
  * and the Telegram bot (src/bot/), when TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET are set:
@@ -30,6 +31,11 @@ import { FileBotStore, PgBotStore } from './bot/store.js';
  * Everything sits under /api so the game's static host can route that prefix here and serve the
  * game itself, keeping one origin (and so a plain first-party cookie) for both.
  */
+/** How long past expiresAt Tamamo still looks for its transfer (TAMAMO_PAYMENTS_EXPIRY_GRACE). */
+const PAYMENT_GRACE_MS = 2 * 60 * 1000;
+/** Too little time left to open a wallet and approve: start a new payment instead of reusing it. */
+const REUSE_MIN_LEFT_MS = 45 * 1000;
+
 export function createApp(env = process.env, options = {}) {
   const config = {
     secretKey: env.TAMAMO_SECRET_KEY ?? '',
@@ -97,6 +103,7 @@ export function createApp(env = process.env, options = {}) {
         for (const entitlement of await tamamo.entitlements.list({ playerId })) {
           if (await ledger.restore(entitlement)) {
             log.info(`Delivered ${entitlement.paymentId} (${entitlement.externalProductId}) from Tamamo's entitlements; the webhook has not arrived yet`);
+            await warnIfPaidTwice(playerId, entitlement.externalProductId);
           }
         }
       } catch (error) {
@@ -104,6 +111,20 @@ export function createApp(env = process.env, options = {}) {
       }
     }
     return ledger.grantsFor(playerId);
+  }
+
+  /**
+   * A one-of-a-kind item paid for twice: two payments, each with the player's approval, both
+   * confirmed. Every payment is recorded (the money was paid), but only one can be delivered, so the
+   * other is owed back. Tamamo never holds the money; whoever owns the game wallet refunds it.
+   */
+  async function warnIfPaidTwice(playerId, item) {
+    if (!CATALOG[item]?.once) return;
+    const paid = (await ledger.grantsFor(playerId)).filter((g) => g.item === item);
+    if (paid.length > 1) {
+      log.error(`REFUND NEEDED: ${playerId} paid ${paid.length} times for ${item}, which they can own once: `
+        + `${paid.map((g) => g.paymentId).join(', ')}. Keep the first, refund the rest from the game wallet.`);
+    }
   }
 
   const server = createServer(async (req, res) => {
@@ -122,6 +143,7 @@ export function createApp(env = process.env, options = {}) {
         // If the ledger throws (database down), the 500 below makes Tamamo retry the delivery later.
         const outcome = await ledger.applyEvent(event);
         log.info(`Webhook ${event.id} ${event.event} ${event.paymentId ?? ''} -> ${outcome}`);
+        if (outcome === 'granted') await warnIfPaidTwice(event.playerId, event.externalProductId);
         if (outcome === 'unknown_product' || outcome === 'no_player') {
           // Paid, but not deliverable by this build. Still answer 200 (a retry cannot fix it), and
           // shout: someone created a product the game does not know, or a payment without a player.
@@ -238,14 +260,41 @@ export function createApp(env = process.env, options = {}) {
         if (CATALOG[productId].once && await ledger.owns(playerId, productId)) {
           return send(res, 409, { error: 'ALREADY_OWNED', message: 'You already own this item' });
         }
-        // The client sends a fresh id per purchase attempt; scoping it to the player means a retried
-        // request returns the same payment instead of creating a second one.
-        const attempt = String(req.headers['idempotency-key'] ?? '').slice(0, 64);
         try {
-          const payment = await tamamo.payments.create(
-            { productId, playerId },
-            attempt ? { idempotencyKey: `${playerId}:${attempt}` } : {},
-          );
+          // A retry of a purchase still waiting for the wallet pays that same payment. The player
+          // tapping "buy" again because the wallet seemed silent is common on phones and in the Mini
+          // App (the page often reloads on the way back from the wallet app), and every new payment
+          // is one more request the wallet may still hold: approving two would charge twice.
+          const latest = await ledger.latestPayment(playerId, productId);
+          if (latest && Date.parse(latest.expiresAt) + PAYMENT_GRACE_MS > Date.now()) {
+            // re-read, which also checks the chain; one Tamamo no longer has (keys switched between
+            // test and live) is simply not reused
+            const current = await tamamo.payments.retrieve(latest.paymentId).catch((error) => {
+              if (error instanceof TamamoError && error.code === 'PAYMENT_NOT_FOUND') return { status: 'gone' };
+              throw error;
+            });
+            if (current.status === 'awaiting_wallet' && Date.parse(current.expiresAt) - Date.now() > REUSE_MIN_LEFT_MS) {
+              // same key, same request: Tamamo returns the same payment with its client secret
+              const same = await tamamo.payments.create({ productId, playerId }, { idempotencyKey: latest.idempotencyKey });
+              return send(res, 200, { id: same.id, clientSecret: same.clientSecret });
+            }
+            if (current.status === 'submitted' || current.status === 'confirming') {
+              // signed and on its way: asking the wallet again could only charge them twice
+              return send(res, 409, { error: 'PAYMENT_IN_PROGRESS', message: 'Your last payment for this item is being confirmed' });
+            }
+            if (current.status === 'confirmed' && CATALOG[productId].once) {
+              return send(res, 409, { error: 'ALREADY_OWNED', message: 'You already own this item' });
+            }
+            // confirmed (a repeatable item), cancelled, expired or failed - or about to expire, too
+            // late to approve: a new purchase
+          }
+          // The client sends a fresh id per purchase attempt; scoping it to the player means a retried
+          // request returns the same payment instead of creating a second one.
+          const attempt = String(req.headers['idempotency-key'] ?? '').slice(0, 64) || randomBytes(12).toString('hex');
+          const idempotencyKey = `${playerId}:${attempt}`;
+          const payment = await tamamo.payments.create({ productId, playerId }, { idempotencyKey });
+          await ledger.rememberPayment({ playerId, item: productId, paymentId: payment.id, idempotencyKey, expiresAt: payment.expiresAt })
+            .catch((error) => log.warn(`Could not remember ${payment.id} for retries: ${error.message}`));
           // The client gets exactly what it needs to pay this one payment, and nothing else.
           return send(res, 200, { id: payment.id, clientSecret: payment.clientSecret });
         } catch (error) {

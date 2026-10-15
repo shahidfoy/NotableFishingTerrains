@@ -167,6 +167,14 @@ export class GramShop {
       stage('pending', 'Payment confirmed ✓ Your item will arrive in a moment — no need to buy again.', true);
     } catch (err) {
       const code = err instanceof TamamoError ? err.code : '';
+      if (code === 'PAYMENT_IN_PROGRESS') {
+        // The server will not open a second payment while the last one is signed and landing:
+        // that is how a player would pay twice. It arrives on its own; keep checking.
+        stage('pending', 'Your last payment for this is still being confirmed. It will arrive in a moment — no need to pay again.', true);
+        const before = (await this.sync()).length;
+        for (let i = 0; i < 12 && (await this.sync()).length === before; i++) await sleep(2500);
+        return;
+      }
       const text = this.switched ? 'Wallet disconnected. Tap the price to pay with another wallet.'
         : code === 'ALREADY_OWNED' ? 'You already own this one.'
         : code === 'SHOP_NOT_CONFIGURED' || code === 'TELEGRAM_PURCHASES_DISABLED' ? 'The shop is closed right now. Nothing was charged.'

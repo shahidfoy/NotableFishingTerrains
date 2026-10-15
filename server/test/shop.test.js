@@ -199,6 +199,132 @@ test('a dragon scale can be bought again after the first one was delivered', asy
   }
 });
 
+/** A fake POST /api/v1/payments that, like Tamamo, returns the same payment for the same idempotency key. */
+function paymentsByKey(minutesLeft = 5) {
+  const byKey = new Map();
+  return (init) => {
+    const key = init.headers['Idempotency-Key'];
+    if (!byKey.has(key)) {
+      byKey.set(key, { id: `pay_${byKey.size + 1}`, clientSecret: `pay_${byKey.size + 1}_secret`, status: 'awaiting_wallet',
+        expiresAt: new Date(Date.now() + minutesLeft * 60_000).toISOString() });
+    }
+    return byKey.get(key);
+  };
+}
+
+async function buyAs(base, cookie, productId, attempt) {
+  return fetch(`${base}/api/shop/buy`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie, 'Idempotency-Key': attempt },
+    body: JSON.stringify({ productId }),
+  });
+}
+
+test('buying again while the last payment still waits for the wallet pays that same payment', async () => {
+  const create = paymentsByKey();
+  const app = await start({
+    'POST /api/v1/payments': create,
+    'GET /api/v1/payments/pay_1': () => ({ id: 'pay_1', status: 'awaiting_wallet', expiresAt: new Date(Date.now() + 240_000).toISOString() }),
+  });
+  try {
+    const { cookie } = await signIn(app.base);
+    const first = await (await buyAs(app.base, cookie, 'dragon_scale', 'attempt-1')).json();
+    const retry = await (await buyAs(app.base, cookie, 'dragon_scale', 'attempt-2')).json();
+    assert.deepEqual(retry, first, 'the same payment and client secret, not a second payment');
+    assert.equal(first.id, 'pay_1');
+    const keys = app.calls.filter((c) => c.key === 'POST /api/v1/payments').map((c) => c.init.headers['Idempotency-Key']);
+    assert.equal(new Set(keys).size, 1, 'replayed with the first attempt\'s key');
+  } finally {
+    await app.close();
+  }
+});
+
+test('a payment already signed is not asked for again, and a finished one makes way for a new purchase', async () => {
+  let status = 'submitted';
+  const create = paymentsByKey();
+  const app = await start({
+    'POST /api/v1/payments': create,
+    'GET /api/v1/payments/pay_1': () => ({ id: 'pay_1', status, expiresAt: new Date(Date.now() + 240_000).toISOString() }),
+  });
+  try {
+    const { cookie } = await signIn(app.base);
+    await buyAs(app.base, cookie, 'dragon_scale', 'attempt-1');
+    const signed = await buyAs(app.base, cookie, 'dragon_scale', 'attempt-2');
+    assert.equal(signed.status, 409);
+    assert.equal((await signed.json()).error, 'PAYMENT_IN_PROGRESS');
+
+    status = 'confirmed'; // a dragon scale can be bought again once the last one is paid
+    const next = await (await buyAs(app.base, cookie, 'dragon_scale', 'attempt-3')).json();
+    assert.equal(next.id, 'pay_2');
+  } finally {
+    await app.close();
+  }
+});
+
+test('a one-of-a-kind item confirmed but not yet delivered cannot be bought a second time', async () => {
+  const app = await start({
+    'POST /api/v1/payments': paymentsByKey(),
+    'GET /api/v1/payments/pay_1': { id: 'pay_1', status: 'confirmed', expiresAt: new Date(Date.now() + 240_000).toISOString() },
+  });
+  try {
+    const { cookie } = await signIn(app.base);
+    await buyAs(app.base, cookie, 'kitsune_kasa', 'attempt-1');
+    const again = await buyAs(app.base, cookie, 'kitsune_kasa', 'attempt-2');
+    assert.equal(again.status, 409);
+    assert.equal((await again.json()).error, 'ALREADY_OWNED');
+  } finally {
+    await app.close();
+  }
+});
+
+test('a payment about to expire is not reused: too late to approve it', async () => {
+  const app = await start({
+    'POST /api/v1/payments': paymentsByKey(0.5),
+    'GET /api/v1/payments/pay_1': { id: 'pay_1', status: 'awaiting_wallet', expiresAt: new Date(Date.now() + 20_000).toISOString() },
+  });
+  try {
+    const { cookie } = await signIn(app.base);
+    await buyAs(app.base, cookie, 'dragon_scale', 'attempt-1');
+    const next = await (await buyAs(app.base, cookie, 'dragon_scale', 'attempt-2')).json();
+    assert.equal(next.id, 'pay_2');
+  } finally {
+    await app.close();
+  }
+});
+
+test('a remembered payment Tamamo no longer has is not reused', async () => {
+  const app = await start({
+    'POST /api/v1/payments': paymentsByKey(),
+    'GET /api/v1/payments/pay_1': () => new Response(JSON.stringify({ error: { code: 'PAYMENT_NOT_FOUND', message: 'No such payment' } }), { status: 404 }),
+  });
+  try {
+    const { cookie } = await signIn(app.base);
+    await buyAs(app.base, cookie, 'dragon_scale', 'attempt-1');
+    const next = await buyAs(app.base, cookie, 'dragon_scale', 'attempt-2');
+    assert.equal(next.status, 200);
+    assert.equal((await next.json()).id, 'pay_2');
+  } finally {
+    await app.close();
+  }
+});
+
+test('a one-of-a-kind item paid for twice is recorded and flagged for a refund', async () => {
+  const errors = [];
+  const ledger = new FileLedger(join(mkdtempSync(join(tmpdir(), 'nft-shop-')), 'shop.json'));
+  const server = createApp({ TAMAMO_WEBHOOK_SECRET: WEBHOOK_SECRET, TAMAMO_SECRET_KEY: SECRET_KEY, TAMAMO_API_URL: 'https://tamamo.test' },
+    { ledger, fetch: fakeTamamo().fetch, log: { ...quiet, error: (m) => errors.push(m) } });
+  await new Promise((resolve) => server.listen(0, resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await deliver(base, confirmed());
+    assert.deepEqual(errors, []);
+    await deliver(base, confirmed({ id: 'evt_2', paymentId: 'pay_2' }));
+    assert.equal((await ledger.grantsFor('p_player_a')).length, 2, 'both payments are on the record');
+    assert.match(errors.join('\n'), /REFUND NEEDED: p_player_a paid 2 times for kitsune_kasa, .*: pay_1, pay_2\./);
+  } finally {
+    await new Promise((r) => server.close(r));
+  }
+});
+
 test('a USD-priced item with no current rate is a 503 the player can retry', async () => {
   const app = await start({
     'POST /api/v1/payments': () => new Response(JSON.stringify({ error: { code: 'PRICE_UNAVAILABLE', message: 'no rate' } }), { status: 503 }),

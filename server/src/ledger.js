@@ -19,6 +19,9 @@ import { isItem } from './catalog.js';
  *   restore(entitlement)      -> true when it recorded a purchase the webhook had not
  *   grantsFor(playerId)       -> [{ paymentId, item, grantedAt }] oldest first
  *   owns(playerId, item)      -> boolean
+ *   latestPayment(playerId, item)       -> { paymentId, idempotencyKey, expiresAt } | null
+ *   rememberPayment({ playerId, item, paymentId, idempotencyKey, expiresAt })
+ *                                        the payment the next retry of this purchase should reuse
  */
 
 /** Why a confirmed payment cannot be recorded as a purchase, or null when it can. */
@@ -62,6 +65,7 @@ export class FileLedger {
     } catch {
       this.state = { events: {}, grants: {} };
     }
+    this.state.open ??= {};
   }
 
   /** Apply a VERIFIED Tamamo webhook event. Never call this with an unchecked body. */
@@ -91,6 +95,15 @@ export class FileLedger {
 
   async owns(playerId, item) {
     return Object.values(this.state.grants).some((g) => g.playerId === playerId && g.item === item);
+  }
+
+  async latestPayment(playerId, item) {
+    return this.state.open[`${playerId}|${item}`] ?? null;
+  }
+
+  async rememberPayment({ playerId, item, paymentId, idempotencyKey, expiresAt }) {
+    this.state.open[`${playerId}|${item}`] = { paymentId, idempotencyKey, expiresAt };
+    this.save();
   }
 
   async close() {}

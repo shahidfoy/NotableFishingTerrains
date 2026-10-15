@@ -34,6 +34,20 @@ create table if not exists {{schema}}.purchases (
 
 create index if not exists purchases_by_player on {{schema}}.purchases (player_id, granted_at);
 
+-- The latest payment created for each player and item, so a retried purchase pays THAT payment
+-- instead of opening another one. Each open payment is a request the player's wallet may still be
+-- holding; two of them for one item is how a player ends up charged twice. No secret is kept: the
+-- idempotency key makes Tamamo hand the same payment and client secret back.
+create table if not exists {{schema}}.open_payments (
+  player_id        text not null,
+  item             text not null,
+  payment_id       text not null,
+  idempotency_key  text not null,
+  expires_at       timestamptz not null,
+  created_at       timestamptz not null default now(),
+  primary key (player_id, item)
+);
+
 -- ---- The Telegram bot (src/bot/) ----------------------------------------------------------------
 -- bot_users        everyone the bot may message: they pressed /start, or the Mini App said they allow it.
 -- achievements     one row per player per achievement: reported again and again, notified once.
