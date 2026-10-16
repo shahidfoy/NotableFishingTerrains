@@ -218,7 +218,10 @@ export class GramShop {
         : code === 'AUTHENTICATION_REQUIRED' ? 'We could not confirm your Telegram account. Reopen the game and try again.'
         // no answer from the wallet (@tamamo/sdk 1.2.0 gives up and disconnects it), or it errored
         : code === 'WALLET_NO_RESPONSE' ? "Your wallet didn't answer, so we disconnected it. Tap the price to connect again. If you did approve it, your item will still arrive."
-        : code === 'WALLET_ERROR' ? "The payment didn't go through. Nothing was charged. Try again, or switch wallet."
+        // the request reached the wallet and may yet be approved (@tamamo/sdk 1.3.0 watched for it for 2 minutes)
+        : code === 'WALLET_PENDING' ? "We haven't seen your payment yet. If you approved it in your wallet, it will still arrive — please don't pay again."
+        // only when the request never reached the wallet (1.3.0 waits for it otherwise)
+        : code === 'WALLET_ERROR' ? "The payment didn't go through. Try again, or switch wallet."
         : err instanceof TamamoError ? err.playerMessage
         : 'Something went wrong. Nothing was charged — please try again.';
       if (!(err instanceof TamamoError) && !this.switched) console.error(err);
@@ -276,6 +279,12 @@ export class GramShop {
       // TON Connect draws its own wallet picker above the canvas; the SDK opens it when needed.
       const tonConnectUI = new ton.TonConnectUI({
         manifestUrl: config.manifestUrl,
+        // On Android TON Connect closes its "confirm in your wallet" sheet on any back navigation,
+        // and closing it abandons the purchase on this page, while the wallet keeps the request.
+        // Coming back from the wallet app in Telegram for Android triggers exactly that: the player
+        // approved, the shop said it failed, and they paid again. The sheet's own close button
+        // still works.
+        enableAndroidBackHandler: false,
         ...(tg && TELEGRAM_APP_URL ? { actionsConfiguration: { twaReturnUrl: TELEGRAM_APP_URL } } : {}),
       });
       this.ton = tonConnectUI;
