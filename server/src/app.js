@@ -173,7 +173,10 @@ export function createApp(env = process.env, options = {}) {
         }
         // If the ledger throws (database down), the 500 below makes Tamamo retry the delivery later.
         const outcome = await ledger.applyEvent(event);
-        log.info(`Webhook ${event.id} ${event.event} ${event.paymentId ?? ''} -> ${outcome}`);
+        // duplicate_payment: this payment is already recorded (usually from Tamamo's entitlements, a
+        // moment before its webhook). One payment, one charge - not a second purchase.
+        log.info(`Webhook ${event.id} ${event.event} ${event.paymentId ?? ''} -> ${outcome}`
+          + (outcome === 'duplicate_payment' ? ' (already delivered; not a second charge)' : ''));
         if (outcome === 'granted') await warnIfPaidTwice(event.playerId, event.externalProductId);
         if (outcome === 'unknown_product' || outcome === 'no_player') {
           // Paid, but not deliverable by this build. Still answer 200 (a retry cannot fix it), and

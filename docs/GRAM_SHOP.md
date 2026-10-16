@@ -120,6 +120,17 @@ item is ever paid for twice anyway, both payments are recorded and the server lo
 Tamamo records a second transfer for one payment (`payment.extra_transfer` in its dashboard). Either
 way the money is in the game wallet, and the refund comes from there.
 
+**A closed "confirm" sheet is not a failed payment.** On Android, TON Connect closes its "confirm in
+your wallet" sheet on any back navigation, which in Telegram for Android includes coming back from
+the wallet app, and on a tap outside it. `sendTransaction` then throws "Transaction was not sent",
+but the request is already in the wallet, and the player has often just approved it. The shop used
+to say "Nothing was charged", the player tapped again, approved the reused payment a second time,
+and paid twice (`payment.extra_transfer` in Tamamo). Now the shop turns off TON Connect's Android
+back handler (`enableAndroidBackHandler: false`). `@tamamo/sdk` 1.3.0 also keeps watching for the
+transfer for 2 minutes whenever the wallet flow ends after the request was sent. It only ends with
+`WALLET_PENDING` ("please don't pay again") if nothing arrives, and it won't send the same payment
+to the wallet again within that window, even after a reload.
+
 **When a purchase fails in the browser.** Neither server sees a wallet that never answers or a
 request the wallet refuses, so the shop posts each failure to `POST /api/shop/report` and the server
 logs it on one line: `Purchase failed in the browser: <player> <item> at <step> -> <code>: <message> |
