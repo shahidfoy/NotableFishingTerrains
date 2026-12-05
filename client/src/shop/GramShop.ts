@@ -32,8 +32,36 @@ const IN_TELEGRAM = import.meta.env.VITE_GRAM_SHOP_IN_TELEGRAM === 'true';
 /** The Mini App's t.me link, so a wallet app sends the player back into Telegram after approving. */
 const TELEGRAM_APP_URL = import.meta.env.VITE_TELEGRAM_APP_URL as `${string}://${string}` | undefined;
 
-/** Who the player is, for the shop server: Telegram's signed initData inside the Mini App, else the cookie. */
-const identity = (): Record<string, string> => (tg?.initData ? { 'X-Telegram-Init-Data': tg.initData } : {});
+/**
+ * The web player's id, kept beside the save. The server's cookie is not enough: on Tamamo the game
+ * runs in an iframe on another site, and browsers do not send a first-party cookie from there, so
+ * every request was a new anonymous player - a purchase landed on one id and the inventory was
+ * asked for another. localStorage works in that iframe (it is where the save lives), so the id
+ * lives there too and goes in a header. The server hands it out on the first inventory call.
+ */
+const PLAYER_KEY = 'nft_shop_player';
+const storedPlayer = (): string | null => {
+  try {
+    return localStorage.getItem(PLAYER_KEY);
+  } catch {
+    return null; // storage blocked: fall back to the cookie
+  }
+};
+const rememberPlayer = (id: unknown) => {
+  if (typeof id !== 'string' || !/^p_[A-Za-z0-9_-]{22}$/.test(id) || storedPlayer() === id) return;
+  try {
+    localStorage.setItem(PLAYER_KEY, id);
+  } catch {
+    /* storage blocked: the cookie is all there is */
+  }
+};
+
+/** Who the player is, for the shop server: Telegram's signed initData inside the Mini App, else the stored id (or the cookie). */
+const identity = (): Record<string, string> => {
+  if (tg?.initData) return { 'X-Telegram-Init-Data': tg.initData };
+  const id = storedPlayer();
+  return id ? { 'X-Player-Id': id } : {};
+};
 
 /** How a purchase is paid: in GRAM, or in the game's token. */
 export type Currency = 'GRAM' | 'JETTON';
@@ -112,7 +140,8 @@ export class GramShop {
       try {
         const res = await fetch(`${API}/shop/inventory`, { credentials: 'same-origin', headers: identity() });
         if (!res.ok) return [];
-        const { items } = (await res.json()) as { items: GramGrant[] };
+        const { items, playerId } = (await res.json()) as { items: GramGrant[]; playerId?: string };
+        if (!tg?.initData) rememberPlayer(playerId);
         this.view.owned = new Set(items.map((g) => g.item));
         this.onGrants(items);
         this.onChange();
@@ -184,6 +213,8 @@ export class GramShop {
       return this.set({ busy: { item, currency, stage: 'error', text: "Couldn't load the shop. Check your connection and try again.", done: true } });
     }
     const { tamamo, TamamoError, stageLabel } = sdk;
+    // a purchase must go to the player whose inventory the game reads: get an id first if there is none
+    if (!tg?.initData && !storedPlayer()) await this.sync();
     this.switched = false;
     this.walletEvent = null;
     // TON Connect restores the last wallet session from storage after the page loads, which takes a

@@ -34,6 +34,8 @@ import { FileBotStore, PgBotStore } from './bot/store.js';
  * Everything sits under /api so the game's static host can route that prefix here and serve the
  * game itself, keeping one origin (and so a plain first-party cookie) for both.
  */
+/** A web player's id: the cookie's value, or the X-Player-Id header the game sends back. */
+const PLAYER_ID = /^p_[A-Za-z0-9_-]{22}$/;
 /** How long past expiresAt Tamamo still looks for its transfer (TAMAMO_PAYMENTS_EXPIRY_GRACE). */
 const PAYMENT_GRACE_MS = 2 * 60 * 1000;
 /** Too little time left to open a wallet and approve: start a new payment instead of reusing it. */
@@ -91,8 +93,14 @@ export function createApp(env = process.env, options = {}) {
       const id = telegramUserId(String(initData), config.botToken);
       return id === null ? null : `tg_${id}`;
     }
+    // The game keeps the id beside its save and sends it back: inside the Tamamo iframe the cookie
+    // below never comes back (a cross-site frame), so it alone made every request a new player.
+    // The id is the same unguessable bearer value as the cookie, and a cross-site page cannot send a
+    // custom header without a CORS preflight this server never answers.
+    const sent = req.headers['x-player-id'];
+    if (typeof sent === 'string' && PLAYER_ID.test(sent)) return sent;
     const existing = cookie(req, 'nft_player');
-    if (existing && /^p_[A-Za-z0-9_-]{22}$/.test(existing)) return existing;
+    if (existing && PLAYER_ID.test(existing)) return existing;
     const id = `p_${randomBytes(16).toString('base64url')}`;
     res.setHeader('Set-Cookie',
       `nft_player=${id}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Lax${secure ? '; Secure' : ''}`);
