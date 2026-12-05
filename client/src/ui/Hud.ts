@@ -100,6 +100,11 @@ function patchChildren(el: HTMLElement, html: string) {
   });
   for (let i = next.length; i < now.length; i++) now[i].remove();
 }
+/** "4250000" -> "4,250,000": token prices run into the millions. Works on the decimal string, so no rounding. */
+const groupDigits = (decimal: string) => {
+  const [whole, frac] = decimal.split('.');
+  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (frac ? `.${frac}` : '');
+};
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 /** Every species has its own illustration (see fishArt.ts). */
 const art = (s: Species) => speciesArt(s);
@@ -726,7 +731,7 @@ export class Hud {
     ];
     const at = busy ? order.indexOf(busy.stage) : -1;
     const busyProduct = busy && v.products.find((p) => p.externalProductId === busy.item);
-    const busyPrice = busyProduct ? (busy.currency === 'JETTON' && busyProduct.jetton ? `${busyProduct.jetton.priceDisplay} ${busyProduct.jetton.symbol}` : gramPrice(busyProduct)) : '';
+    const busyPrice = busyProduct ? (busy.currency === 'JETTON' && busyProduct.jetton ? `${groupDigits(busyProduct.jetton.priceDisplay)} ${busyProduct.jetton.symbol}` : gramPrice(busyProduct)) : '';
     const panel = busy ? `<div class="row gram-busy ${busy.stage === 'error' ? 'bad' : busy.stage === 'delivered' ? 'good' : ''}"><div class="grow">
         <b>${esc(busyProduct?.name ?? busy.item)}${busyPrice ? ` <span class="gram-for">· ${esc(busyPrice)}</span>` : ''}</b>
         <small>${esc(busy.text)}</small>
@@ -743,7 +748,7 @@ export class Hud {
       const owned = !kind?.repeat && (v.owned.has(id) || this.store.ownsGram(id));
       const tokenPrice = token && p.jetton ? p.jetton : null;
       const prices = owned ? '<span class="max">Owned</span>' : `<div class="gram-prices">
-          ${tokenPrice ? `<button class="btn buy token" data-act="gramBuyToken" data-arg="${esc(id)}" ${locked ? 'disabled' : ''}>${esc(tokenPrice.priceDisplay)} ${esc(tokenPrice.symbol)}<span class="deal">Best price</span></button>` : ''}
+          ${tokenPrice ? `<button class="btn buy token" data-act="gramBuyToken" data-arg="${esc(id)}" ${locked ? 'disabled' : ''}>${esc(groupDigits(tokenPrice.priceDisplay))} ${esc(tokenPrice.symbol)}<span class="deal">Best price</span></button>` : ''}
           <button class="btn buy" data-act="gramBuy" data-arg="${esc(id)}" ${locked ? 'disabled' : ''}>${esc(gramPrice(p))}</button>
         </div>`;
       // the picture uploaded to Tamamo if there is one, else the hat's colour, else the item's kind of icon

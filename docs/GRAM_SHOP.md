@@ -168,7 +168,9 @@ first, so a wallet still holding the old request can never charge twice. To turn
    (Payments > Settings > Your token). The deploy needs `TAMAMO_PAYMENTS_JETTONS_ENABLED=true`.
 2. Give each product a token price, in the dashboard or with
    `TOKEN_PER_GRAM=<tokens per GRAM> npm run setup-products` (25% under the GRAM price by default,
-   `TOKEN_DISCOUNT` to change it, `TOKEN_REPRICE=true` to redo existing prices).
+   `TOKEN_DISCOUNT` to change it, `TOKEN_REPRICE=true` to redo existing prices, and
+   `TOKEN_DECIMALS=9` to send base units before step 1 is done). Prices are rounded down to three
+   significant figures, and the shop shows them with thousands separators (4,250,000 TONFISH).
 3. `TOKEN_PAYMENTS=true` on the server, and a client built with `@tamamo/sdk` 1.4.0 or later.
    With an older SDK, or no token price on an item, the shop simply shows GRAM only.
 

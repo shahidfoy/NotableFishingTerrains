@@ -4,9 +4,11 @@
 //
 // Token prices ($TONFISH): with TOKEN_PER_GRAM set (how many tokens one GRAM buys on the market
 // today), every product without a token price gets one: its GRAM price x TOKEN_PER_GRAM, less
-// TOKEN_DISCOUNT (default 0.25, i.e. 25% cheaper than paying in GRAM), rounded up to a whole token.
-// TOKEN_REPRICE=true reprices products that already have one. Tamamo must already accept the token
-// (dashboard > Payments > Settings > Your token) - it supplies the decimals.
+// TOKEN_DISCOUNT (default 0.25, i.e. 25% cheaper than paying in GRAM), rounded down to three
+// significant figures (4,257,000 -> 4,250,000: a price a player can read, and never less of a discount).
+// TOKEN_REPRICE=true reprices products that already have one. Tamamo supplies the token's decimals
+// once it accepts the token (dashboard > Payments > Settings > Your token); before that, set
+// TOKEN_DECIMALS (9 for $TONFISH) and the prices are sent in base units instead.
 import { readFile } from 'node:fs/promises';
 import { TamamoServer, TamamoError } from '@tamamo/sdk/server';
 import { CATALOG } from '../src/catalog.js';
@@ -24,7 +26,20 @@ if (perGram !== null && !(perGram > 0 && discount >= 0 && discount < 1)) {
   process.exit(1);
 }
 /** "150" for a product whose GRAM price is 5 at 40 tokens per GRAM and a 25% discount. Display math only: Tamamo stores the exact units. */
-const tokenPrice = (priceGram) => String(Math.max(1, Math.ceil(Number(priceGram) * perGram * (1 - discount))));
+const tokenPrice = (priceGram) => {
+  const exact = Number(priceGram) * perGram * (1 - discount);
+  if (exact < 1) return String(Math.max(0.001, Math.floor(exact * 1000) / 1000)); // a token worth more than the item
+  const step = 10 ** Math.max(0, Math.floor(Math.log10(exact)) - 2);
+  return String(Math.floor(exact / step) * step);
+};
+
+const decimals = process.env.TOKEN_DECIMALS ? Number(process.env.TOKEN_DECIMALS) : null;
+/** "2.5" -> base units as a string, exactly (no floating point past this point). */
+const toUnits = (tokens) => {
+  const [whole, frac = ''] = tokens.split('.');
+  return (BigInt(whole) * 10n ** BigInt(decimals) + BigInt((frac + '0'.repeat(decimals)).slice(0, decimals) || '0')).toString();
+};
+const priceInput = (tokens) => (decimals === null ? { jettonPriceTokens: tokens } : { jettonPrice: toUnits(tokens) });
 
 const tamamo = new TamamoServer({ secretKey: process.env.TAMAMO_SECRET_KEY, apiBaseUrl: process.env.TAMAMO_API_URL || undefined });
 
@@ -53,7 +68,7 @@ for (const [externalProductId, item] of Object.entries(CATALOG)) {
   }
   // A USD-priced item uses what it costs in GRAM right now (priceGram is null without a fresh rate).
   if (perGram !== null && product.priceGram && (!product.jettonPrice || process.env.TOKEN_REPRICE === 'true')) {
-    const updated = await tamamo.products.update(externalProductId, { jettonPriceTokens: tokenPrice(product.priceGram) });
+    const updated = await tamamo.products.update(externalProductId, priceInput(tokenPrice(product.priceGram)));
     console.log(`        ${externalProductId}: ${updated.jetton?.priceDisplay ?? tokenPrice(product.priceGram)} ${updated.jetton?.symbol ?? 'tokens'}`
       + ` (vs ${product.priceGram} GRAM)`);
   }
