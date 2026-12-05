@@ -648,3 +648,37 @@ test('Tamamo not taking the token for an item is a 409 the shop can explain, not
     await app.close();
   }
 });
+
+// ---- Inside the Tamamo iframe the cookie never comes back ---------------------------------------
+
+test('a player id sent in X-Player-Id is who buys and whose inventory is read, with no cookie at all', async () => {
+  const app = await start({ 'POST /api/v1/payments': paymentsByKey() });
+  try {
+    // first contact, as from a cross-site iframe: no cookie, no header - the game stores the id it gets
+    const first = await (await fetch(`${app.base}/api/shop/inventory`)).json();
+    const headers = { 'X-Player-Id': first.playerId };
+    const buy = await fetch(`${app.base}/api/shop/buy`, {
+      method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ productId: 'tonfish_beanie' }),
+    });
+    assert.equal(buy.status, 200);
+    const create = app.calls.find((c) => c.key === 'POST /api/v1/payments');
+    assert.equal(JSON.parse(create.init.body).playerId, first.playerId, 'the purchase goes to the stored id, not a new one');
+    await deliver(app.base, confirmed({ playerId: first.playerId, externalProductId: 'tonfish_beanie' }));
+    const inventory = await (await fetch(`${app.base}/api/shop/inventory`, { headers })).json();
+    assert.equal(inventory.playerId, first.playerId);
+    assert.deepEqual(inventory.items.map((g) => g.item), ['tonfish_beanie']);
+  } finally {
+    await app.close();
+  }
+});
+
+test('a malformed X-Player-Id is ignored, never trusted', async () => {
+  const app = await start();
+  try {
+    const { cookie, playerId } = await signIn(app.base);
+    const res = await (await fetch(`${app.base}/api/shop/inventory`, { headers: { Cookie: cookie, 'X-Player-Id': 'admin' } })).json();
+    assert.equal(res.playerId, playerId, 'falls back to the cookie');
+  } finally {
+    await app.close();
+  }
+});

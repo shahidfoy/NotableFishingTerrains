@@ -27,7 +27,7 @@ know, or Tamamo's own entitlement records read with the secret key.
 
 ```
 player taps "3 GRAM"
-  → server creates the payment (secret key, player = Telegram account or cookie)  → { id, clientSecret }
+  → server creates the payment (secret key, player = Telegram account, or the id the game stores)  → { id, clientSecret }
   → @tamamo/sdk: connect TON wallet, approve one transfer
   → Tamamo verifies the transfer on chain → signed webhook → server records it once
   → game asks GET /api/shop/inventory → delivers what it has not delivered yet
@@ -69,8 +69,12 @@ Telegram account and follow it to every device; a forged or stale initData gets 
 fallback identity.
 
 **An anonymous cookie as the player, on the web.** The web version has no accounts, so the server
-issues a random id in an `HttpOnly`, `SameSite=Lax` cookie on first contact. Swap `player()` in
-`app.js` for your real login and every purchase follows the player to any device.
+issues a random id on first contact: in an `HttpOnly`, `SameSite=Lax` cookie, and in the inventory
+response, which the game keeps in `localStorage` beside its save and sends back as `X-Player-Id`.
+The header is what counts when the game is embedded on another site (it runs in an iframe on
+Tamamo): browsers do not send the cookie from a cross-site frame, so with the cookie alone every
+request was a new player, and a purchase was recorded for an id the game never asked about again.
+Swap `player()` in `app.js` for your real login and every purchase follows the player to any device.
 
 **Postgres for the record of purchases.** Two tables with unique keys on event id and payment id do
 all the deduplication, so any number of server instances can take webhooks at once, and nothing is
