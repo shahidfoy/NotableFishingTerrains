@@ -282,3 +282,28 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .modes, .sidebtns, .seabar, .seamap { transition: opacity 0.25s ease, visibility 0.25s; }
 .hud.fishing .pill.mats, .hud.fishing [data-income] { display: none; }
 .hud.fishing .modes, .hud.fishing .sidebtns, .hud.fishing .seabar, .hud.fishing .seamap { opacity: 0; visibility: hidden; pointer-events: none; }
+
+/* ---------- sheets scroll on their own: a swipe inside one never pans the game behind it or bounces
+   the page, and the shop tabs stay put while the list scrolls under them. */
+.sheet .body { flex: 1 1 auto; min-height: 0; overscroll-behavior: contain; touch-action: pan-y; }
+.sheet .body > .tabs:first-child { position: sticky; top: -4px; z-index: 2; background: var(--cream); padding: 4px 0 6px; margin-top: -4px; }
+
+/* GRAM shop, v2: sections, two prices per item ($TONFISH the cheaper), and the purchase panel pinned
+   to the bottom of the sheet so it is visible whichever item was tapped. */
+.gram-h { margin: 8px 4px 0; font-size: 15px; font-weight: 700; letter-spacing: 0.02em; text-transform: uppercase; color: var(--ink-soft); }
+.gram-intro { background: #e9f6ff; border-color: #0b6aa6; }
+.gram-item .grow { flex-basis: 50%; }
+.gram-item.owned { opacity: 0.75; }
+.gram-pic { width: 48px; height: 48px; }
+.swatch-pic { display: grid; place-items: center; }
+.swatch-pic .ic { width: 26px; height: 26px; color: var(--cream); filter: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.35)); }
+.gram-prices { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-left: auto; }
+.btn.token { background: #0098ea; color: #fff; }
+.btn.buy.token { position: relative; padding-right: 14px; }
+.btn.buy.token .deal { position: absolute; top: -9px; right: 8px; background: var(--ink); color: var(--cream); font-size: 10px; line-height: 1; padding: 3px 6px; border-radius: 999px; font-weight: 700; }
+.gram-for { font-weight: 500; color: var(--ink-soft); font-size: 14px; }
+.sheet .body > .gram-busy:last-child { position: sticky; bottom: -16px; z-index: 2; box-shadow: 0 -4px 12px rgba(30, 50, 50, 0.18); margin-bottom: -8px; }
+@media (max-width: 420px) {
+  .gram-prices { width: 100%; }
+  .gram-prices .btn { flex: 1 1 0; justify-content: center; }
+}

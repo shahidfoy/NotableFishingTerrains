@@ -10,13 +10,13 @@ import {
 import { ACHIEVEMENTS } from '../data/achievements';
 import { MAX_DOCK_TILES, dockBoatBonus as dockBoatOf, dockLuck as dockLuckOf } from '../data/grid';
 import { GRAM_ITEMS } from '../data/gram';
-import { HATS, HatDef } from '../data/hats';
+import { HAT_BY_ID, HATS, HatDef } from '../data/hats';
 import { ROD_SKIN_BY_ID } from '../data/rodSkins';
 import { RESIDENTS } from '../data/residents';
 import { ENGINES, HOLDS, HULLS, SHIP_STYLES, SONARS, STYLE_SLOTS, ShipPart, holdSlots, sonarRange } from '../data/ships';
 import type { Product } from '@tamamo/sdk';
 import type { CatchInfo, FightView } from '../fishing/Fishing';
-import { GramShop, ShopStage } from '../shop/GramShop';
+import { GramShop, ShopProduct, ShopStage } from '../shop/GramShop';
 import { Store } from '../state/Store';
 import { backButton } from '../telegram';
 import { speciesArt } from './fishArt';
@@ -84,6 +84,22 @@ const gramPrice = (p: Product) => {
     return `${p.fiatPrice} ${p.fiatCurrency}`;
   }
 };
+/**
+ * Make `el`'s children match `html`, replacing only the top-level children that differ. Unchanged
+ * rows (and the scroll position, and a button mid-press) are left alone.
+ */
+function patchChildren(el: HTMLElement, html: string) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  const next = Array.from(tpl.content.childNodes).filter((n) => n.nodeType !== Node.TEXT_NODE || n.textContent!.trim());
+  const now = Array.from(el.childNodes);
+  next.forEach((node, i) => {
+    const old = now[i];
+    if (!old) el.appendChild(node);
+    else if (!old.isEqualNode(node)) el.replaceChild(node, old);
+  });
+  for (let i = next.length; i < now.length; i++) now[i].remove();
+}
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 /** Every species has its own illustration (see fishArt.ts). */
 const art = (s: Species) => speciesArt(s);
@@ -583,6 +599,8 @@ export class Hud {
     const kind = this.open;
     this.open = null;
     this.sheet.classList.add('hidden');
+    // the next sheet starts from the top, even one of the same kind
+    delete (this.sheet.querySelector('.sheet-inner') as HTMLElement).dataset.kind;
     backButton.hide();
     this.hd.closed(kind);
   }
@@ -593,7 +611,6 @@ export class Hud {
 
   private renderSheet() {
     const inner = this.sheet.querySelector('.sheet-inner') as HTMLElement;
-    const scroll = inner.querySelector('.body')?.scrollTop ?? 0;
     const views: Record<SheetKind, () => [string, string]> = {
       shop: () => ['Shop', this.shopHtml()],
       bag: () => ['Bag', this.bagHtml()],
@@ -614,8 +631,21 @@ export class Hud {
     if (!this.open) return;
     const [title, body] = views[this.open]();
     if (!body) return this.closeSheet();
-    inner.innerHTML = `<header><h1>${title}</h1><button class="x" data-act="close">${icon.close}</button></header><div class="body">${body}</div>`;
-    (inner.querySelector('.body') as HTMLElement).scrollTop = scroll;
+    // Sheets with live numbers redraw twice a second (Game.ts). Rebuilding the whole sheet each time
+    // replaced the scrolling element under the player's finger, which stops a swipe dead on phones,
+    // and the button they had pressed, which swallows the tap. So the sheet is built once per kind
+    // and after that only the rows whose HTML changed are swapped.
+    const kind = this.open;
+    const fresh = inner.dataset.kind !== kind || !inner.querySelector('.body');
+    if (fresh) {
+      inner.dataset.kind = kind;
+      inner.innerHTML = `<header><h1></h1><button class="x" data-act="close">${icon.close}</button></header><div class="body"></div>`;
+    }
+    const h1 = inner.querySelector('h1') as HTMLElement;
+    if (h1.innerHTML !== title) h1.innerHTML = title;
+    const bodyEl = inner.querySelector('.body') as HTMLElement;
+    patchChildren(bodyEl, body);
+    if (fresh) bodyEl.scrollTop = 0;
   }
 
   /** Everyone who lives on the base (and who could): play as any of them for their perk. */
@@ -670,13 +700,22 @@ export class Hud {
     return `<div class="row"><i class="ic big">${icon.rod}</i><div class="grow"><b>Rod finish</b><small>Looks only — your ${this.store.rodTier.name} fishes the same in any finish</small><div class="chips">${btns}</div></div></div>`;
   }
 
-  /** The GRAM shop (web only): items paid with Tamamo, delivered by the shop server. */
+  /**
+   * The GRAM shop (web only): items paid with Tamamo, delivered by the shop server. Hats first, then
+   * everything else; each item shows its GRAM price and, when the shop takes $TONFISH, its lower
+   * token price beside it. The purchase panel sticks to the bottom of the sheet so it stays in view
+   * whichever item was tapped.
+   */
   private gramHtml(gram: GramShop) {
     const v = gram.view;
-    const intro = `<p class="note">Support the game with <b>GRAM</b>, TON's coin. You pay from your own TON wallet and the item arrives a few seconds later.${v.mode === 'test' ? ' <b>Test mode:</b> pay with free testnet GRAM.' : ''}</p>`;
+    const token = v.token;
+    const intro = token
+      ? `<div class="row gram-intro"><div class="grow"><b>Pay with GRAM or ${esc(token.symbol)}</b><small>Everything costs less in <b>${esc(token.symbol)}</b>, the game's own token. You pay from your own TON wallet and the item arrives a few seconds later.${v.mode === 'test' ? ' <b>Test mode:</b> testnet coins only.' : ''}</small></div><button class="btn token" data-act="gramGetToken">Get ${esc(token.symbol)}</button></div>`
+      : `<p class="note">Support the game with <b>GRAM</b>, TON's coin. You pay from your own TON wallet and the item arrives a few seconds later.${v.mode === 'test' ? ' <b>Test mode:</b> pay with free testnet GRAM.' : ''}</p>`;
     if (v.status === 'idle' || v.status === 'loading') return intro + '<p class="note">Opening the shop…</p>';
     if (v.status === 'closed') return intro + `<p class="note">${esc(v.note)}</p><button class="btn wide" data-act="gramRetry">Try again</button>`;
     const busy = v.busy;
+    const locked = !!busy && !busy.done;
     // each step is lit from one stage and ticked from a later one; a connected wallet skips the first
     const order: ShopStage[] = ['creating_payment', 'connecting_wallet', 'awaiting_wallet_confirmation', 'processing', 'confirmed', 'delivering', 'pending', 'delivered'];
     const steps: [string, ShopStage, ShopStage][] = [
@@ -686,8 +725,10 @@ export class Hud {
       ['Delivered', 'delivering', 'delivered'],
     ];
     const at = busy ? order.indexOf(busy.stage) : -1;
+    const busyProduct = busy && v.products.find((p) => p.externalProductId === busy.item);
+    const busyPrice = busyProduct ? (busy.currency === 'JETTON' && busyProduct.jetton ? `${busyProduct.jetton.priceDisplay} ${busyProduct.jetton.symbol}` : gramPrice(busyProduct)) : '';
     const panel = busy ? `<div class="row gram-busy ${busy.stage === 'error' ? 'bad' : busy.stage === 'delivered' ? 'good' : ''}"><div class="grow">
-        <b>${esc(v.products.find((p) => p.externalProductId === busy.item)?.name ?? busy.item)}</b>
+        <b>${esc(busyProduct?.name ?? busy.item)}${busyPrice ? ` <span class="gram-for">· ${esc(busyPrice)}</span>` : ''}</b>
         <small>${esc(busy.text)}</small>
         ${busy.stage === 'error' ? '' : `<ol class="steps">${steps.map(([label, from, done]) => {
           const state = at >= order.indexOf(done) ? 'done' : at >= order.indexOf(from) ? 'on' : '';
@@ -696,19 +737,29 @@ export class Hud {
       </div>${busy.done ? '<button class="btn" data-act="gramDismiss">OK</button>' : ''}</div>` : '';
     // which wallet pays, and a way to drop it: a wallet that forgot this game never answers
     const wallet = v.wallet ? `<div class="row gram-wallet"><div class="grow"><small>Paying with <b>${esc(v.wallet)}</b>${busy?.stage === 'awaiting_wallet_confirmation' ? ' · Nothing showing up in your wallet? Switch it.' : ''}</small></div><button class="btn" data-act="gramSwitchWallet">Switch wallet</button></div>` : '';
-    const rows = v.products.map((p) => {
+    const card = (p: ShopProduct) => {
       const id = p.externalProductId;
       const kind = GRAM_ITEMS[id];
       const owned = !kind?.repeat && (v.owned.has(id) || this.store.ownsGram(id));
-      const right = owned ? '<span class="max">Owned</span>'
-        : `<button class="btn buy" data-act="gramBuy" data-arg="${esc(id)}" ${busy && !busy.done ? 'disabled' : ''}>${esc(gramPrice(p))}</button>`;
-      // the picture uploaded to Tamamo if there is one, else the item's own kind of icon
-      const pic = p.imageUrl ? `<img class="gram-pic" src="${esc(p.imageUrl)}" alt="" />`
-        : `<i class="ic big">${kind?.hat ? icon.hat : kind?.rodSkin ? icon.rod : kind?.mats?.scale ? icon.scale : icon.bag}</i>`;
-      return `<div class="row">${pic}<div class="grow"><b>${esc(p.name)}</b><small>${esc(p.description ?? '')}</small></div>${right}</div>`;
-    }).join('');
-    return intro + panel + wallet + (rows || '<p class="note">Nothing on the shelves right now.</p>')
-      + '<p class="note">Payments by Tamamo. Coins and pearls are never for sale — those come from fishing. USD prices are paid in GRAM at the current rate.</p>';
+      const tokenPrice = token && p.jetton ? p.jetton : null;
+      const prices = owned ? '<span class="max">Owned</span>' : `<div class="gram-prices">
+          ${tokenPrice ? `<button class="btn buy token" data-act="gramBuyToken" data-arg="${esc(id)}" ${locked ? 'disabled' : ''}>${esc(tokenPrice.priceDisplay)} ${esc(tokenPrice.symbol)}<span class="deal">Best price</span></button>` : ''}
+          <button class="btn buy" data-act="gramBuy" data-arg="${esc(id)}" ${locked ? 'disabled' : ''}>${esc(gramPrice(p))}</button>
+        </div>`;
+      // the picture uploaded to Tamamo if there is one, else the hat's colour, else the item's kind of icon
+      const hat = kind?.hat ? HAT_BY_ID[kind.hat] : undefined;
+      const pic = p.imageUrl ? `<img class="gram-pic" src="${esc(p.imageUrl)}" alt="" loading="lazy" width="48" height="48" />`
+        : hat ? `<span class="gram-pic swatch-pic" style="background:${hat.color}"><i class="ic">${icon.hat}</i></span>`
+        : `<i class="ic big">${kind?.hat || kind?.hats ? icon.hat : kind?.rodSkin ? icon.rod : kind?.mats?.scale ? icon.scale : icon.bag}</i>`;
+      return `<div class="row gram-item${owned ? ' owned' : ''}">${pic}<div class="grow"><b>${esc(p.name)}</b><small>${esc(p.description ?? '')}</small></div>${prices}</div>`;
+    };
+    const isHat = (p: ShopProduct) => { const k = GRAM_ITEMS[p.externalProductId]; return !!(k?.hat || k?.hats); };
+    const hats = v.products.filter(isHat), other = v.products.filter((p) => !isHat(p));
+    const section = (title: string, list: ShopProduct[]) => list.length ? `<h2 class="gram-h">${title}</h2>${list.map(card).join('')}` : '';
+    const shelves = section('Hats', hats) + section('Gear &amp; supplies', other);
+    return intro + wallet + (shelves || '<p class="note">Nothing on the shelves right now.</p>')
+      + `<p class="note">Payments by Tamamo. Coins and pearls are never for sale — those come from fishing. USD prices are paid in GRAM at the current rate.${token ? ` Paying in ${esc(token.symbol)} needs a little GRAM in the wallet for the network fee (most of it comes back).` : ''}</p>`
+      + panel;
   }
 
   private boathouseHtml() {

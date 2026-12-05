@@ -36,6 +36,7 @@ user needs `create` on the database if you skip the `authorization` line above. 
 | `TAMAMO_PROJECT_ID`, `TAMAMO_PUBLISHABLE_KEY` | From the Tamamo dashboard (public values) |
 | `TAMAMO_SECRET_KEY`, `TAMAMO_WEBHOOK_SECRET` | Secret. `tm_test_...` first, live keys later |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` | Secret. Turn on the Telegram bot: see step 3 below |
+| `TOKEN_PAYMENTS` | `false` until $TONFISH is set up in Tamamo (see `docs/GRAM_SHOP.md`, "Paying in $TONFISH") |
 | `TELEGRAM_PURCHASES` | `false` unless you opt in to selling inside Telegram (see `server/README.md`) |
 
 3. On the existing static site add the **build-time** variable `VITE_GRAM_SHOP_API=/api`.

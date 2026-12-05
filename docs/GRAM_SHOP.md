@@ -1,6 +1,7 @@
 # The GRAM shop: a reference integration of Tamamo Payments
 
-Notable Fishing Terrains sells four items for **GRAM** (TON's coin) with
+Notable Fishing Terrains sells hats and a few other items for **GRAM** (TON's coin), and for less
+in **$TONFISH**, the game's own token, with
 [Tamamo Payments](https://tamamogram.com/docs/payments). It is written to be copied: if your game
 is a browser game with a client-side save (three.js, Phaser, PixiJS, a canvas engine), on the web
 or as a Telegram Mini App, this is the whole pattern end to end.
@@ -9,9 +10,12 @@ or as a Telegram Mini App, this is the whole pattern end to end.
 |---|---|---|---|
 | Starter Kit | `starter_kit` | 1 GRAM | A bundle of consumables, applied once per payment |
 | Kitsune Kasa | `kitsune_kasa` | 3 GRAM | A cosmetic you own for good (a hat) |
+| Tonfish Beanie, Anglerfish Hood, Coral Crown, Samurai Kabuto | `tonfish_beanie`, `angler_hood`, `coral_crown`, `samurai_kabuto` | 2-6 GRAM | More shop-only hats |
+| Hat Trunk | `hat_trunk` | 8 GRAM | Several cosmetics in one purchase (every coin-shop hat but the crown) |
 | Tidecaller Rod | `tidecaller_rod` | 5 GRAM | A cosmetic upgrade to existing gear (a rod finish, looks only) |
 | Dragon Scale | `dragon_scale` | 1 USD, paid in GRAM | A material bought any number of times, priced in a national currency |
 
+Every item can also be bought in $TONFISH at a lower price (see "Paying in $TONFISH" below).
 To run it, see [`server/README.md`](../server/README.md).
 
 ## The one idea
@@ -46,7 +50,7 @@ Read them in this order.
 | `client/src/shop/GramShop.ts` | The client: lazy-loads `@tamamo/sdk` and `@tonconnect/ui`, `tamamo.getProducts()` for names and prices, `tamamo.purchase({ createPayment, onStage })`, then polls the server until the payment shows up. |
 | `client/src/data/gram.ts` | externalProductId → what the item gives in the game. The only game-specific table. |
 | `client/src/state/Store.ts` `deliverGram` | Applying server-listed purchases to the save exactly once per payment id. |
-| `client/src/ui/Hud.ts` `gramHtml` | The shop tab: player-friendly stage text, error messages from `error.playerMessage`, "Owned" from the server. |
+| `client/src/ui/Hud.ts` `gramHtml` | The shop tab: hats first, GRAM and $TONFISH prices side by side, player-friendly stage text, error messages from `error.playerMessage`, "Owned" from the server. |
 
 ## Decisions, and why
 
@@ -147,9 +151,35 @@ player already bought, and `repeat: true` in `data/gram.ts` keeps the shop from 
 Mini App must be paid with Telegram Stars (and that anything sold elsewhere should also be buyable
 with Stars there). Many TON games sell for TON in their Mini Apps regardless, so this is a choice for
 the game's owner, made with two flags: `VITE_GRAM_SHOP_IN_TELEGRAM` in the build and
-`TELEGRAM_PURCHASES` on the server. With either off, the GRAM tab, the GRAM-only hat and every shop
+`TELEGRAM_PURCHASES` on the server. With either off, the GRAM tab, the shop-only hats and every shop
 request are absent in Telegram; with both on, the game passes `allowInsideTelegramMiniApp` to the
 SDK, which otherwise refuses with `TELEGRAM_STARS_REQUIRED`.
+
+**Paying in $TONFISH.** Tamamo 4.0 lets a project sell for its own token as well as GRAM, at a
+second price per product. The shop shows both buttons, the token's marked "Best price", plus a
+"Get TONFISH" button that opens the token's Tamamo page (the game sells items, never the token
+itself). The server passes `currency: "JETTON"` to `payments.create`; the SDK (1.4.0 and up) builds
+the token transfer once the wallet is connected, after checking the wallet holds enough, so a
+player short of tokens is told before paying any gas. Delivery is unchanged: the same webhook, the
+same inventory. Switching an open purchase between GRAM and the token cancels the open payment
+first, so a wallet still holding the old request can never charge twice. To turn it on:
+
+1. In Tamamo, link $TONFISH to the project as its token and accept it for the key's mode
+   (Payments > Settings > Your token). The deploy needs `TAMAMO_PAYMENTS_JETTONS_ENABLED=true`.
+2. Give each product a token price, in the dashboard or with
+   `TOKEN_PER_GRAM=<tokens per GRAM> npm run setup-products` (25% under the GRAM price by default,
+   `TOKEN_DISCOUNT` to change it, `TOKEN_REPRICE=true` to redo existing prices).
+3. `TOKEN_PAYMENTS=true` on the server, and a client built with `@tamamo/sdk` 1.4.0 or later.
+   With an older SDK, or no token price on an item, the shop simply shows GRAM only.
+
+The player still needs a little GRAM for the network fee (0.05 per transfer attached, most of it
+refunded).
+
+**A shop sheet that does not fight the finger.** Sheets with live numbers redraw twice a second.
+They used to be rebuilt wholesale, which replaced the scrolling list mid-swipe (the swipe stopped)
+and the button being pressed (the tap was lost). `Hud.renderSheet` now swaps only the rows whose
+HTML changed, the shop tabs stay pinned while the list scrolls, and the purchase panel is pinned
+to the bottom of the sheet, so it is visible whichever item was tapped.
 
 **Off unless configured.** Without `VITE_GRAM_SHOP_API` at build time the game is exactly the static
 site it was: the SDK and TON Connect sit in lazy chunks that are never fetched.

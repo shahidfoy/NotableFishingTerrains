@@ -1,6 +1,12 @@
 // Creates the shop's products in your Tamamo project from src/catalog.js. Safe to re-run: products
 // that already exist are left alone (change prices in the dashboard after the first run).
 // A new product also gets its picture, demo/gram_shop/<externalProductId>.png, when there is one.
+//
+// Token prices ($TONFISH): with TOKEN_PER_GRAM set (how many tokens one GRAM buys on the market
+// today), every product without a token price gets one: its GRAM price x TOKEN_PER_GRAM, less
+// TOKEN_DISCOUNT (default 0.25, i.e. 25% cheaper than paying in GRAM), rounded up to a whole token.
+// TOKEN_REPRICE=true reprices products that already have one. Tamamo must already accept the token
+// (dashboard > Payments > Settings > Your token) - it supplies the decimals.
 import { readFile } from 'node:fs/promises';
 import { TamamoServer, TamamoError } from '@tamamo/sdk/server';
 import { CATALOG } from '../src/catalog.js';
@@ -11,11 +17,21 @@ if (!process.env.TAMAMO_SECRET_KEY) {
   console.error('Set TAMAMO_SECRET_KEY (a tm_test_sk_... key from the Tamamo dashboard) in server/.env first.');
   process.exit(1);
 }
+const perGram = process.env.TOKEN_PER_GRAM ? Number(process.env.TOKEN_PER_GRAM) : null;
+const discount = Number(process.env.TOKEN_DISCOUNT ?? '0.25');
+if (perGram !== null && !(perGram > 0 && discount >= 0 && discount < 1)) {
+  console.error('TOKEN_PER_GRAM must be a positive number and TOKEN_DISCOUNT between 0 and 1.');
+  process.exit(1);
+}
+/** "150" for a product whose GRAM price is 5 at 40 tokens per GRAM and a 25% discount. Display math only: Tamamo stores the exact units. */
+const tokenPrice = (priceGram) => String(Math.max(1, Math.ceil(Number(priceGram) * perGram * (1 - discount))));
+
 const tamamo = new TamamoServer({ secretKey: process.env.TAMAMO_SECRET_KEY, apiBaseUrl: process.env.TAMAMO_API_URL || undefined });
 
 for (const [externalProductId, item] of Object.entries(CATALOG)) {
+  let product;
   try {
-    const product = await tamamo.products.create({
+    product = await tamamo.products.create({
       externalProductId, name: item.name, description: item.description,
       ...(item.fiatPrice ? { fiatPrice: item.fiatPrice, fiatCurrency: item.fiatCurrency } : { priceGram: item.priceGram }),
     });
@@ -30,9 +46,16 @@ for (const [externalProductId, item] of Object.entries(CATALOG)) {
   } catch (error) {
     if (error instanceof TamamoError && error.code === 'PRODUCT_ID_TAKEN') {
       console.log(`exists  ${externalProductId}`);
+      product = await tamamo.products.retrieve(externalProductId);
     } else {
       throw error;
     }
+  }
+  // A USD-priced item uses what it costs in GRAM right now (priceGram is null without a fresh rate).
+  if (perGram !== null && product.priceGram && (!product.jettonPrice || process.env.TOKEN_REPRICE === 'true')) {
+    const updated = await tamamo.products.update(externalProductId, { jettonPriceTokens: tokenPrice(product.priceGram) });
+    console.log(`        ${externalProductId}: ${updated.jetton?.priceDisplay ?? tokenPrice(product.priceGram)} ${updated.jetton?.symbol ?? 'tokens'}`
+      + ` (vs ${product.priceGram} GRAM)`);
   }
 }
 const project = await tamamo.project();
