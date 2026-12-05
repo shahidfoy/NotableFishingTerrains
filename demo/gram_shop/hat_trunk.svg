@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="70%"><stop offset="0" stop-color="#7a5a3c"/><stop offset="0.6" stop-color="#3f2c1f"/><stop offset="1" stop-color="#1c130c"/></radialGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#ffe7b0" stop-opacity="0.75"/><stop offset="0.5" stop-color="#ffc060" stop-opacity="0.25"/><stop offset="1" stop-color="#ffa040" stop-opacity="0"/></radialGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#b9783f"/><stop offset="0.5" stop-color="#8d5528"/><stop offset="1" stop-color="#5a3315"/></linearGradient>
+    <linearGradient id="lid" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a86a35"/><stop offset="1" stop-color="#6e3f1a"/></linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff0a8"/><stop offset="0.5" stop-color="#e8b93e"/><stop offset="1" stop-color="#a87a1c"/></linearGradient>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="18"/></filter><filter id="glowf" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="22"/></filter>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <g fill="#fff6dc"><circle cx="150" cy="170" r="4"/><circle cx="880" cy="140" r="5"/><circle cx="820" cy="300" r="3"/><circle cx="210" cy="380" r="3"/><circle cx="110" cy="620" r="4"/><circle cx="930" cy="520" r="3"/><circle cx="300" cy="110" r="3"/><circle cx="700" cy="90" r="3"/><path d="M760 210 l8 22 22 8 -22 8 -8 22 -8 -22 -22 -8 22 -8z" opacity="0.9"/><path d="M250 250 l6 16 16 6 -16 6 -6 16 -6 -16 -16 -6 16 -6z" opacity="0.8"/><path d="M170 820 l6 16 16 6 -16 6 -6 16 -6 -16 -16 -6 16 -6z" opacity="0.6"/></g>
+  <ellipse cx="512" cy="860" rx="360" ry="54" fill="#000" opacity="0.45" filter="url(#soft)"/>
+  <path d="M220 470 L804 470 L760 250 L264 250 Z" fill="url(#lid)" stroke="#3a2210" stroke-width="6"/>
+  <path d="M264 250 L760 250 L770 300 L254 300 Z" fill="#c8894c" opacity="0.5"/>
+  <rect x="300" y="250" width="40" height="220" fill="url(#gold)" opacity="0.9" transform="skewX(-6)"/>
+  <rect x="700" y="250" width="40" height="220" fill="url(#gold)" opacity="0.9" transform="skewX(6) translate(-50 0)"/>
+  <ellipse cx="512" cy="500" rx="300" ry="90" fill="url(#glow)" filter="url(#glowf)"/>
+  <ellipse cx="512" cy="510" rx="320" ry="60" fill="url(#glow)"/>
+  <!-- wizard hat -->
+  <g transform="translate(360 470) rotate(-14)"><ellipse cx="0" cy="0" rx="110" ry="22" fill="#5b3fa0"/><path d="M-70 -6 L20 -230 L60 -4 Z" fill="#6a4cb4"/><path d="M20 -230 L80 -200 L48 -160 Z" fill="#5b3fa0"/><rect x="-70" y="-30" width="130" height="24" fill="url(#gold)" transform="skewX(-4)"/><circle cx="-10" cy="-100" r="7" fill="#ffe27a"/><circle cx="20" cy="-150" r="5" fill="#ffe27a"/></g>
+  <!-- pirate hat -->
+  <g transform="translate(660 470) rotate(12)"><path d="M-130 -10 Q0 -40 130 -10 Q100 -150 0 -160 Q-100 -150 -130 -10 Z" fill="#2a2a33"/><path d="M-130 -10 Q0 -40 130 -10" fill="none" stroke="url(#gold)" stroke-width="8"/><circle cx="0" cy="-90" r="22" fill="#f6f3ec"/><circle cx="-7" cy="-94" r="5" fill="#2a2a33"/><circle cx="7" cy="-94" r="5" fill="#2a2a33"/><path d="M-30 -60 L30 -40 M30 -60 L-30 -40" stroke="#f6f3ec" stroke-width="7" stroke-linecap="round"/></g>
+  <!-- frog hood -->
+  <g transform="translate(512 440)"><path d="M-90 40 C -90 -50 90 -50 90 40 Z" fill="#6fbf5a"/><circle cx="-48" cy="-36" r="30" fill="#6fbf5a"/><circle cx="48" cy="-36" r="30" fill="#6fbf5a"/><circle cx="-48" cy="-38" r="18" fill="#fff"/><circle cx="48" cy="-38" r="18" fill="#fff"/><circle cx="-44" cy="-36" r="9" fill="#1c1a22"/><circle cx="52" cy="-36" r="9" fill="#1c1a22"/><path d="M-30 10 Q0 30 30 10" fill="none" stroke="#2f6b24" stroke-width="6" stroke-linecap="round"/></g>
+  <!-- chef hat -->
+  <g transform="translate(250 520) rotate(-30)"><rect x="-50" y="-30" width="100" height="40" fill="#f4f1ea"/><circle cx="-34" cy="-50" r="34" fill="#f4f1ea"/><circle cx="0" cy="-66" r="38" fill="#f4f1ea"/><circle cx="34" cy="-50" r="34" fill="#f4f1ea"/><rect x="-50" y="0" width="100" height="10" fill="#cfcbc0"/></g>
+  <!-- viking horn peeking -->
+  <path d="M770 520 C 820 480 840 420 830 370 C 850 430 830 500 790 540 Z" fill="#f1e6c8"/>
+  <path d="M200 500 L824 500 L800 800 L224 800 Z" fill="url(#wood)" stroke="#3a2210" stroke-width="6"/>
+  <g stroke="#5a3315" stroke-width="4" opacity="0.6"><line x1="214" y1="600" x2="810" y2="600"/><line x1="220" y1="700" x2="804" y2="700"/></g>
+  <path d="M206 500 L246 500 L264 800 L230 800 Z" fill="url(#gold)"/><path d="M818 500 L778 500 L760 800 L794 800 Z" fill="url(#gold)"/>
+  <rect x="470" y="520" width="84" height="100" rx="12" fill="url(#gold)" stroke="#8a6416" stroke-width="4"/>
+  <circle cx="512" cy="560" r="12" fill="#3a2210"/><rect x="506" y="566" width="12" height="28" fill="#3a2210"/>
+</svg>
