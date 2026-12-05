@@ -462,7 +462,8 @@ test('config and the manifest never carry a secret', async () => {
     const config = await (await fetch(`${app.base}/api/shop/config`)).json();
     assert.equal(config.enabled, true);
     assert.equal(config.manifestUrl, 'https://fish.example/api/shop/tonconnect-manifest.json');
-    assert.deepEqual(config.items, ['starter_kit', 'kitsune_kasa', 'tidecaller_rod', 'dragon_scale']);
+    assert.deepEqual(config.items, ['starter_kit', 'kitsune_kasa', 'tidecaller_rod', 'tonfish_beanie', 'angler_hood', 'coral_crown',
+      'samurai_kabuto', 'hat_trunk', 'dragon_scale']);
     const text = JSON.stringify(config) + (await (await fetch(config.manifestUrl.replace('https://fish.example', app.base))).text());
     assert.ok(!text.includes('tm_test_sk_'), 'the secret key must never reach the browser');
     assert.ok(!text.includes('whsec_'), 'the webhook secret must never reach the browser');
@@ -532,6 +533,117 @@ test('with TELEGRAM_PURCHASES off, Telegram players cannot buy but still receive
     await deliver(app.base, confirmed({ playerId: 'tg_42' }));
     const inventory = await (await fetch(`${app.base}/api/shop/inventory`, { headers })).json();
     assert.deepEqual(inventory.items.map((g) => g.item), ['kitsune_kasa']);
+  } finally {
+    await app.close();
+  }
+});
+
+// ---- Paying in the game's token ($TONFISH) ------------------------------------------------------
+
+test('the token is refused until TOKEN_PAYMENTS is on, and config only offers it then', async () => {
+  const off = await start({ 'POST /api/v1/payments': paymentsByKey() });
+  try {
+    assert.equal((await (await fetch(`${off.base}/api/shop/config`)).json()).token, null);
+    const { cookie } = await signIn(off.base);
+    const res = await fetch(`${off.base}/api/shop/buy`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ productId: 'coral_crown', currency: 'JETTON' }),
+    });
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).error, 'CURRENCY_UNAVAILABLE');
+    const odd = await fetch(`${off.base}/api/shop/buy`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ productId: 'coral_crown', currency: 'USD' }),
+    });
+    assert.equal(odd.status, 400);
+    assert.equal(off.calls.filter((c) => c.key === 'POST /api/v1/payments').length, 0);
+  } finally {
+    await off.close();
+  }
+  const on = await start({}, { TOKEN_PAYMENTS: 'true', TOKEN_URL: 'https://tamamo.test/token/x' });
+  try {
+    assert.deepEqual((await (await fetch(`${on.base}/api/shop/config`)).json()).token, { url: 'https://tamamo.test/token/x' });
+  } finally {
+    await on.close();
+  }
+});
+
+test('with TOKEN_PAYMENTS on, a token purchase asks Tamamo for a JETTON payment; GRAM is unchanged', async () => {
+  const app = await start({ 'POST /api/v1/payments': paymentsByKey() }, { TOKEN_PAYMENTS: 'true' });
+  try {
+    const { cookie, playerId } = await signIn(app.base);
+    const buy = (productId, currency) => fetch(`${app.base}/api/shop/buy`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify(currency ? { productId, currency } : { productId }),
+    });
+    assert.equal((await buy('samurai_kabuto', 'JETTON')).status, 200);
+    assert.equal((await buy('angler_hood')).status, 200);
+    const bodies = app.calls.filter((c) => c.key === 'POST /api/v1/payments').map((c) => JSON.parse(c.init.body));
+    assert.deepEqual(bodies, [
+      { productId: 'samurai_kabuto', playerId, currency: 'JETTON' },
+      { productId: 'angler_hood', playerId },
+    ]);
+  } finally {
+    await app.close();
+  }
+});
+
+test('switching from GRAM to the token cancels the open GRAM payment first, so only one can be paid', async () => {
+  let cancelled = 0;
+  const app = await start({
+    'POST /api/v1/payments': paymentsByKey(),
+    'GET /api/v1/payments/pay_1': () => ({ id: 'pay_1', status: cancelled ? 'cancelled' : 'awaiting_wallet', currency: 'GRAM',
+      expiresAt: new Date(Date.now() + 240_000).toISOString() }),
+    'POST /api/v1/payments/pay_1/cancel': () => { cancelled++; return { id: 'pay_1', status: 'cancelled' }; },
+  }, { TOKEN_PAYMENTS: 'true' });
+  try {
+    const { cookie } = await signIn(app.base);
+    await buyAs(app.base, cookie, 'coral_crown', 'attempt-1');
+    const token = await fetch(`${app.base}/api/shop/buy`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie, 'Idempotency-Key': 'attempt-2' },
+      body: JSON.stringify({ productId: 'coral_crown', currency: 'JETTON' }),
+    });
+    assert.equal(token.status, 200);
+    assert.equal((await token.json()).id, 'pay_2');
+    assert.equal(cancelled, 1);
+  } finally {
+    await app.close();
+  }
+});
+
+test('if the open payment cannot be cancelled (just signed), switching currency waits instead of paying twice', async () => {
+  const app = await start({
+    'POST /api/v1/payments': paymentsByKey(),
+    'GET /api/v1/payments/pay_1': { id: 'pay_1', status: 'awaiting_wallet', currency: 'GRAM', expiresAt: new Date(Date.now() + 240_000).toISOString() },
+    'POST /api/v1/payments/pay_1/cancel': () => new Response(JSON.stringify({ error: { code: 'PAYMENT_NOT_CANCELLABLE', message: 'no' } }), { status: 409 }),
+  }, { TOKEN_PAYMENTS: 'true' });
+  try {
+    const { cookie } = await signIn(app.base);
+    await buyAs(app.base, cookie, 'coral_crown', 'attempt-1');
+    const token = await fetch(`${app.base}/api/shop/buy`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie, 'Idempotency-Key': 'attempt-2' },
+      body: JSON.stringify({ productId: 'coral_crown', currency: 'JETTON' }),
+    });
+    assert.equal(token.status, 409);
+    assert.equal((await token.json()).error, 'PAYMENT_IN_PROGRESS');
+    assert.equal(app.calls.filter((c) => c.key === 'POST /api/v1/payments').length, 1);
+  } finally {
+    await app.close();
+  }
+});
+
+test('Tamamo not taking the token for an item is a 409 the shop can explain, not a 502', async () => {
+  const app = await start({
+    'POST /api/v1/payments': () => new Response(JSON.stringify({ error: { code: 'CURRENCY_UNAVAILABLE', message: 'No token price' } }), { status: 409 }),
+  }, { TOKEN_PAYMENTS: 'true' });
+  try {
+    const { cookie } = await signIn(app.base);
+    const res = await fetch(`${app.base}/api/shop/buy`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ productId: 'hat_trunk', currency: 'JETTON' }),
+    });
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).error, 'CURRENCY_UNAVAILABLE');
   } finally {
     await app.close();
   }

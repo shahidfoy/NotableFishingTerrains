@@ -14,6 +14,11 @@
 // choice (docs/GRAM_SHOP.md). In Telegram the player is their Telegram account: every request
 // carries the Mini App's signed initData, which the server verifies.
 // The SDK and TON Connect are loaded on first use, so the game's own bundle never includes them.
+//
+// Paying in $TONFISH: when the server says the shop takes its token (TOKEN_PAYMENTS) and Tamamo
+// returns a token price for an item, the shop offers both prices, the token's being the lower one.
+// The server asks Tamamo for a JETTON payment and the SDK (1.4.0 and up) builds the transfer once
+// the wallet is connected, after checking the wallet holds enough. Delivery is exactly the same.
 
 import type { Product, PurchaseStage, Tamamo, TamamoError as TamamoErrorType } from '@tamamo/sdk';
 import type { TonConnectUI } from '@tonconnect/ui';
@@ -30,6 +35,15 @@ const TELEGRAM_APP_URL = import.meta.env.VITE_TELEGRAM_APP_URL as `${string}://$
 /** Who the player is, for the shop server: Telegram's signed initData inside the Mini App, else the cookie. */
 const identity = (): Record<string, string> => (tg?.initData ? { 'X-Telegram-Init-Data': tg.initData } : {});
 
+/** How a purchase is paid: in GRAM, or in the game's token. */
+export type Currency = 'GRAM' | 'JETTON';
+
+/**
+ * A product as Tamamo returns it. `jetton` is the token price (Tamamo 4.0, @tamamo/sdk 1.4.0),
+ * declared here too so this build compiles against an SDK from before it.
+ */
+export type ShopProduct = Product & { jetton?: { symbol: string; priceDisplay: string } | null };
+
 /** The SDK's stages, then ours: waiting for the server to list it, it arrived, still on its way, or it failed. */
 export type ShopStage = PurchaseStage | 'delivering' | 'delivered' | 'pending' | 'error';
 
@@ -40,13 +54,15 @@ export interface ShopView {
   note: string;
   mode: 'test' | 'live' | null;
   /** Products from Tamamo that this build knows how to deliver. */
-  products: Product[];
+  products: ShopProduct[];
+  /** The game's token, when the shop takes it: its symbol and where to get some. Null: GRAM only. */
+  token: { symbol: string; url: string } | null;
   /** Item ids the server says this player has paid for. */
   owned: Set<string>;
   /** The connected wallet's name, or null while none is connected. */
   wallet: string | null;
   /** The purchase in progress (or just finished), one at a time. */
-  busy: { item: string; stage: ShopStage; text: string; done: boolean } | null;
+  busy: { item: string; currency: Currency; stage: ShopStage; text: string; done: boolean } | null;
 }
 
 interface ShopConfig {
@@ -58,6 +74,8 @@ interface ShopConfig {
   items: string[];
   /** The server sells to Telegram players (TELEGRAM_PURCHASES and a bot token). */
   telegram: boolean;
+  /** The server takes the game's token (TOKEN_PAYMENTS), and where players get it. Absent on older servers. */
+  token?: { url: string } | null;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -66,7 +84,7 @@ export class GramShop {
   /** Built with a shop server, and (inside Telegram) built to sell there too. */
   static readonly available = !!API && (!tg || IN_TELEGRAM);
 
-  readonly view: ShopView = { status: 'idle', note: '', mode: null, products: [], owned: new Set(), wallet: null, busy: null };
+  readonly view: ShopView = { status: 'idle', note: '', mode: null, products: [], token: null, owned: new Set(), wallet: null, busy: null };
   /** The view changed: redraw. */
   onChange: () => void = () => {};
   /** The server listed purchases: deliver whichever this save has not had yet. */
@@ -120,9 +138,14 @@ export class GramShop {
         return this.set({ status: 'closed', note: 'The GRAM shop is not open yet. Check back soon!' });
       }
       const { tamamo } = await this.loadSdk();
-      const products = await tamamo.getProducts();
       const known = new Set(this.config.items);
-      this.set({ status: 'ready', mode: tamamo.mode, products: products.filter((p) => known.has(p.externalProductId)) });
+      const products = ((await tamamo.getProducts()) as ShopProduct[]).filter((p) => known.has(p.externalProductId));
+      // The token is offered only when the server takes it, Tamamo prices something in it, and this
+      // SDK can pay it (getTransaction arrived with jetton payments in 1.4.0).
+      const priced = products.find((p) => p.jetton);
+      const canPay = typeof (tamamo as { getTransaction?: unknown }).getTransaction === 'function';
+      const token = this.config.token && priced?.jetton && canPay ? { symbol: priced.jetton.symbol, url: this.config.token.url } : null;
+      this.set({ status: 'ready', mode: tamamo.mode, products, token });
       this.sync();
     } catch (err) {
       console.warn('GRAM shop unavailable', err);
@@ -136,29 +159,29 @@ export class GramShop {
     return this.open();
   }
 
-  /** Buy one item: the whole flow, reported through `view.busy`. Never throws. */
-  async buy(item: string) {
+  /** Buy one item, in GRAM or the token: the whole flow, reported through `view.busy`. Never throws. */
+  async buy(item: string, currency: Currency = 'GRAM') {
     // Claimed before the first await: loading the SDK and waiting for the wallet session take a few
     // seconds, and a second tap in that gap started a second purchase - two requests in the wallet,
     // two confirmations, and two charges if both were approved.
     if (this.buying || (this.view.busy && !this.view.busy.done)) return;
     this.buying = true;
     try {
-      await this.purchase(item);
+      await this.purchase(item, currency === 'JETTON' && this.view.token ? 'JETTON' : 'GRAM');
     } finally {
       this.buying = false;
     }
   }
 
-  private async purchase(item: string) {
+  private async purchase(item: string, currency: Currency) {
     // the panel (and the disabled price buttons) appear at once, not after the waits below
-    this.set({ busy: { item, stage: 'creating_payment', text: 'Getting ready…', done: false } });
+    this.set({ busy: { item, currency, stage: 'creating_payment', text: 'Getting ready…', done: false } });
     let sdk;
     try {
       sdk = await this.loadSdk();
     } catch (err) {
       console.warn('GRAM shop SDK failed to load', err);
-      return this.set({ busy: { item, stage: 'error', text: "Couldn't load the shop. Check your connection and try again.", done: true } });
+      return this.set({ busy: { item, currency, stage: 'error', text: "Couldn't load the shop. Check your connection and try again.", done: true } });
     }
     const { tamamo, TamamoError, stageLabel } = sdk;
     this.switched = false;
@@ -172,7 +195,7 @@ export class GramShop {
     let paymentId: string | null = null;
     const stage = (s: ShopStage, text: string, done = false) => {
       if (s !== 'error' && s !== 'cancelled' && s !== 'failed') reached = s;
-      this.set({ busy: { item, stage: s, text, done } });
+      this.set({ busy: { item, currency, stage: s, text, done } });
     };
     stage('creating_payment', stageLabel('creating_payment'));
     // one id per attempt: if the request is retried, the server returns the same payment
@@ -185,7 +208,7 @@ export class GramShop {
             method: 'POST',
             credentials: 'same-origin',
             headers: { ...identity(), 'Content-Type': 'application/json', 'Idempotency-Key': attempt },
-            body: JSON.stringify({ productId: item }),
+            body: JSON.stringify(currency === 'JETTON' ? { productId: item, currency } : { productId: item }),
           });
           const body = await res.json().catch(() => ({}));
           if (!res.ok) throw new TamamoError(body.error ?? 'INTERNAL_ERROR', body.message ?? `HTTP ${res.status}`, res.status);
@@ -212,7 +235,11 @@ export class GramShop {
         for (let i = 0; i < 12 && (await this.sync()).length === before; i++) await sleep(2500);
         return;
       }
+      const symbol = this.view.token?.symbol ?? 'tokens';
       const text = this.switched ? 'Wallet disconnected. Tap the price to pay with another wallet.'
+        // checked before the wallet is asked (@tamamo/sdk 1.4.0), so no gas was spent and nothing charged
+        : code === 'INSUFFICIENT_BALANCE' ? `Not enough ${symbol} in this wallet. Tap "Get ${symbol}", or pay with GRAM. Nothing was charged.`
+        : code === 'CURRENCY_UNAVAILABLE' || code === 'JETTONS_DISABLED' ? `This one can't be paid in ${symbol} right now. Pay with GRAM instead — nothing was charged.`
         : code === 'ALREADY_OWNED' ? 'You already own this one.'
         : code === 'SHOP_NOT_CONFIGURED' || code === 'TELEGRAM_PURCHASES_DISABLED' ? 'The shop is closed right now. Nothing was charged.'
         : code === 'AUTHENTICATION_REQUIRED' ? 'We could not confirm your Telegram account. Reopen the game and try again.'
@@ -225,8 +252,8 @@ export class GramShop {
         : err instanceof TamamoError ? err.playerMessage
         : 'Something went wrong. Nothing was charged — please try again.';
       if (!(err instanceof TamamoError) && !this.switched) console.error(err);
-      if (code !== 'ALREADY_OWNED') {
-        this.report({ item, stage: reached, paymentId, code: code || 'UNEXPECTED', message: String((err as Error)?.message ?? err),
+      if (code !== 'ALREADY_OWNED' && code !== 'INSUFFICIENT_BALANCE') {
+        this.report({ item, currency, stage: reached, paymentId, code: code || 'UNEXPECTED', message: String((err as Error)?.message ?? err),
           switched: this.switched });
       }
       stage('error', text, true);
@@ -256,7 +283,7 @@ export class GramShop {
    * see: which step, what the SDK or the wallet said, which wallet and where. Only what is needed to
    * debug it - never a client secret or an address. Best effort.
    */
-  private report(failure: { item: string; stage: ShopStage; paymentId: string | null; code: string; message: string; switched: boolean }) {
+  private report(failure: { item: string; currency: Currency; stage: ShopStage; paymentId: string | null; code: string; message: string; switched: boolean }) {
     const ua = navigator.userAgent;
     const device = /android/i.test(ua) ? 'android' : /iphone|ipad/i.test(ua) ? 'ios' : /mobile/i.test(ua) ? 'mobile' : 'desktop';
     void fetch(`${API}/shop/report`, {

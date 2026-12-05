@@ -1,5 +1,5 @@
-// Hat catalogue. Hats are bought with coins, unlocked for free by catching a species, or (one)
-// bought with GRAM in the web version's shop.
+// Hat catalogue. Hats are bought with coins, unlocked for free by catching a species, or bought
+// in the web version's shop (GRAM, or $TONFISH for less).
 // Ids are saved, so keep them stable. The 3D models live in player/Hats.ts.
 
 import type { Cost } from './content';
@@ -45,6 +45,10 @@ export const HATS: HatDef[] = [
   { id: 'dragon', name: 'Dragon Helm', info: 'Horned, scaled, unreasonable', color: '#c0442f', unlock: ['reefdragon', 'stormdragon', 'abyssdragon', 'tidedragon'], hint: 'Catch a sea dragon' },
   // ---- GRAM shop (web version)
   { id: 'kitsune', name: 'Kitsune Kasa', info: 'Red-lacquered straw hat with a fox charm', color: '#c8323a', gram: 'kitsune_kasa', hint: 'Sold in the GRAM shop' },
+  { id: 'tonfish', name: 'Tonfish Beanie', info: 'TON-blue knit with a plush tonfish on top', color: '#0098ea', gram: 'tonfish_beanie', hint: 'Sold in the GRAM shop' },
+  { id: 'angler', name: 'Anglerfish Hood', info: 'Needle teeth and a lure that glows', color: '#2c3550', gram: 'angler_hood', hint: 'Sold in the GRAM shop' },
+  { id: 'coral', name: 'Coral Crown', info: 'Reef coral grown into a crown, pearl in front', color: '#f07a8a', gram: 'coral_crown', hint: 'Sold in the GRAM shop' },
+  { id: 'kabuto', name: 'Samurai Kabuto', info: 'Lacquered helmet with a golden crescent', color: '#3b3f4a', gram: 'samurai_kabuto', hint: 'Sold in the GRAM shop' },
 ];
 
 export const HAT_BY_ID: Record<string, HatDef> = Object.fromEntries(HATS.map((h) => [h.id, h]));

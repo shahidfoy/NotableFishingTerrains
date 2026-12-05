@@ -10,6 +10,10 @@
  * converted to GRAM by Tamamo each time a payment is created; @tamamo/sdk 1.1.0 and up);
  * after that the dashboard is the source of truth and the game shows whatever price Tamamo
  * returns, so neither this file nor a modified client can change what something costs.
+ *
+ * Every item can also carry a second price in the game's own token ($TONFISH), set in Tamamo
+ * (`jettonPrice`) and offered only when TOKEN_PAYMENTS=true. setup-products derives it from the GRAM
+ * price with TOKEN_PER_GRAM and TOKEN_DISCOUNT, so the token is always the cheaper way to pay.
  */
 export const CATALOG = {
   starter_kit: {
@@ -28,6 +32,37 @@ export const CATALOG = {
     name: 'Tidecaller Rod',
     description: 'A pearl-teal rod finish with a gold reel and a glowing tip. Looks only: it fishes like your current rod.',
     priceGram: '5',
+    once: true,
+  },
+  // ---- hats: the shop's main line. Each is a model in client/src/player/Hats.ts.
+  tonfish_beanie: {
+    name: 'Tonfish Beanie',
+    description: 'A TON-blue knitted beanie with a plush tonfish on top. Made for $TONFISH holders.',
+    priceGram: '2',
+    once: true,
+  },
+  angler_hood: {
+    name: 'Anglerfish Hood',
+    description: 'A deep-sea hood with needle teeth and a lure that glows at night.',
+    priceGram: '4',
+    once: true,
+  },
+  coral_crown: {
+    name: 'Coral Crown',
+    description: 'Pink and orange reef coral grown into a crown, with a pearl set in front.',
+    priceGram: '4',
+    once: true,
+  },
+  samurai_kabuto: {
+    name: 'Samurai Kabuto',
+    description: 'A lacquered helmet with a golden crescent crest, for the most disciplined anglers.',
+    priceGram: '6',
+    once: true,
+  },
+  hat_trunk: {
+    name: 'Hat Trunk',
+    description: 'Every hat in the coin hat shop at once (all but the Golden Crown), without the grind.',
+    priceGram: '8',
     once: true,
   },
   dragon_scale: {

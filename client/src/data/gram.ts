@@ -5,7 +5,7 @@
 // returns, so a price is changed in the Tamamo dashboard and never by shipping a new client.
 // Ids must match server/src/catalog.js.
 //
-// Mostly cosmetics, plus one early-game crate of common materials. Coins and pearls are never for
+// Mostly cosmetics (hats first: they are what the shop is for), plus one early-game crate of common materials. Coins and pearls are never for
 // sale; dragon scales are the one drop-only material also sold, one per payment.
 
 import type { Mat } from './content';
@@ -19,6 +19,8 @@ export interface GramItem {
   seeds?: Record<string, number>;
   /** A hat from data/hats.ts, owned for good and put on. */
   hat?: string;
+  /** Several hats at once, owned for good (none is put on: the player picks). */
+  hats?: string[];
   /** A rod finish from data/rodSkins.ts, owned for good and fitted. */
   rodSkin?: string;
   /** Can be bought again and again (server/src/catalog.js `once: false`), so never shown as owned. */
@@ -33,6 +35,12 @@ export const GRAM_ITEMS: Record<string, GramItem> = {
   },
   kitsune_kasa: { label: 'Kitsune Kasa', hat: 'kitsune' },
   tidecaller_rod: { label: 'Tidecaller Rod', rodSkin: 'tidecaller' },
+  tonfish_beanie: { label: 'Tonfish Beanie', hat: 'tonfish' },
+  angler_hood: { label: 'Anglerfish Hood', hat: 'angler' },
+  coral_crown: { label: 'Coral Crown', hat: 'coral' },
+  samurai_kabuto: { label: 'Samurai Kabuto', hat: 'kabuto' },
+  // every coin-shop hat but the crown, which also asks for pearls and stays an achievement
+  hat_trunk: { label: 'Hat Trunk', hats: ['frog', 'chef', 'cat', 'panda', 'bunny', 'captain', 'fox', 'pirate', 'wizard', 'viking'] },
   dragon_scale: { label: 'Dragon Scale', mats: { scale: 1 }, repeat: true },
 };
 

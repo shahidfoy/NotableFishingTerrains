@@ -74,3 +74,9 @@ export function cloudGet(keys: string[]): Promise<Record<string, string>> {
 export function cloudSet(key: string, value: string): Promise<void> {
   return new Promise((resolve, reject) => tg.CloudStorage.setItem(key, value, (err: unknown) => (err ? reject(err) : resolve())));
 }
+
+/** Open a web page outside the game: Telegram's in-app browser in the Mini App, a new tab elsewhere. */
+export function openExternal(url: string) {
+  if (tg?.openLink) tg.openLink(url);
+  else window.open(url, '_blank', 'noopener');
+}

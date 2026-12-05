@@ -54,6 +54,9 @@ const FIT: Record<string, { s: number; dy: number }> = {
   crown: { s: 2.0, dy: -0.09 },
   koi: { s: 2.0, dy: -0.12 },
   kitsune: { s: 1.9, dy: -0.06 },
+  tonfish: { s: 2.0, dy: -0.05 },
+  coral: { s: 2.0, dy: -0.09 },
+  kabuto: { s: 2.0, dy: -0.04 },
 };
 
 type Builder = (k: Kit) => void;
@@ -161,7 +164,85 @@ const MODELS: Record<string, Builder> = {
     });
   },
 
+  tonfish: (k) => {
+    const BLUE = '#0098ea';
+    // a knitted beanie: ribbed band, ridged crown, then a little plush fish riding on top
+    cap(k, BLUE, { r: 0.15, y: 0.045, z: -0.02, theta: 1.75 });
+    k.cyl(0.152, 0.152, 0.05, '#0a74b8', { y: 0.06, z: -0.02 }, 26);
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * PI * 2;
+      k.box(0.008, 0.05, 0.012, '#0b6aa6', { x: Math.sin(a) * 0.154, y: 0.06, z: -0.02 + Math.cos(a) * 0.154, ry: a });
+    }
+    k.with({ y: 0.215, z: -0.02 }, () => {
+      k.sphere(0.055, '#7fd0ff', { sz: 1.7, sy: 0.85 }, 14, 10);
+      k.sphere(0.035, WHITE, { y: -0.02, z: 0.01, sz: 1.5, sy: 0.6 }); // pale belly
+      k.cone(0.045, 0.07, BLUE, { z: -0.115, rx: -PI / 2, sx: 1.4, sy: 0.4 }, 4); // tail
+      k.cone(0.03, 0.05, BLUE, { y: 0.05, z: -0.01, rx: -0.4, sx: 0.3 }, 3); // dorsal fin
+      both((s) => {
+        k.sphere(0.012, WHITE, { x: s * 0.03, y: 0.012, z: 0.07 });
+        k.sphere(0.006, INK, { x: s * 0.032, y: 0.012, z: 0.079 });
+      });
+      // the TON diamond, embroidered on its side
+      both((s) => k.box(0.004, 0.026, 0.026, WHITE, { x: s * 0.052, rx: PI / 4 }));
+    });
+  },
+
+  coral: (k) => {
+    k.cyl(0.13, 0.126, 0.05, '#d9c7a6', { y: 0.12 }, 24); // a sandy ring
+    const branch = (a: number, h: number, color: string) => {
+      const x = Math.sin(a) * 0.122, z = Math.cos(a) * 0.122;
+      k.with({ x, y: 0.14, z, ry: a }, () => {
+        k.cyl(0.012, 0.018, h, color, { y: h / 2, rz: 0.15 }, 6);
+        k.cyl(0.008, 0.012, h * 0.55, color, { x: 0.025, y: h * 0.7, rz: -0.6 }, 5);
+        k.cyl(0.008, 0.012, h * 0.5, color, { x: -0.02, y: h * 0.6, rz: 0.7 }, 5);
+        k.sphere(0.013, color, { y: h + 0.005 });
+      });
+    };
+    const hues = ['#f07a8a', '#ff9f5a', '#f05f7a', '#ffc070'];
+    for (let i = 0; i < 8; i++) branch((i / 8) * PI * 2 + 0.2, 0.08 + (i % 3) * 0.025, hues[i % hues.length]);
+    k.sphere(0.024, '#fbf6ee', { y: 0.13, z: 0.135, sz: 0.8 }); // the pearl
+    k.add(new THREE.TorusGeometry(0.026, 0.005, 6, 16), GOLD, { y: 0.13, z: 0.13 });
+  },
+
+  kabuto: (k) => {
+    const LACQUER = '#3b3f4a';
+    cap(k, LACQUER, { r: 0.152, y: 0.04, z: -0.025, theta: 1.9 });
+    // riveted bands round the bowl
+    for (const [y, r] of [[0.09, 0.144], [0.15, 0.106]]) k.add(new THREE.TorusGeometry(r, 0.006, 6, 32), '#565b68', { y, z: -0.025, rx: PI / 2 });
+    k.sphere(0.018, GOLD, { y: 0.19, z: -0.025 }); // the crown boss
+    // the neck guard: three flared lames at the back and sides
+    for (let i = 0; i < 3; i++) {
+      k.cyl(0.17 + i * 0.022, 0.19 + i * 0.022, 0.03, i % 2 ? '#a8322f' : LACQUER,
+        { y: 0.02 - i * 0.032, z: -0.04 }, 26);
+    }
+    k.box(0.2, 0.012, 0.07, LACQUER, { y: 0.055, z: 0.14, rx: 0.35 }); // visor
+    // golden crescent crest (kuwagata)
+    k.with({ y: 0.17, z: 0.14 }, () => {
+      k.sphere(0.022, GOLD, { sz: 0.5 });
+      both((s) => {
+        k.box(0.014, 0.12, 0.008, GOLD, { x: s * 0.045, y: 0.05, rz: -s * 0.45 });
+        k.box(0.012, 0.08, 0.008, GOLD, { x: s * 0.085, y: 0.13, rz: -s * 0.1 });
+      });
+    });
+  },
+
   // ------------------------------------------------------------ mascot hoods (replace the head)
+  angler: (k) => {
+    const SKIN = '#2c3550';
+    cap(k, SKIN, { theta: 2.55 });
+    // a wide, toothy jaw under the eyes
+    k.box(0.2, 0.012, 0.02, '#151a2a', { y: -0.04, z: hoodZ(0, -0.04) - 0.005 });
+    for (let i = 0; i < 7; i++) {
+      const x = -0.075 + i * 0.025;
+      k.cone(0.007, 0.03, WHITE, { x, y: -0.028, z: hoodZ(x, -0.04) + 0.004, rx: PI }, 4);
+    }
+    mascotEyes(k, { y: 0.06, gap: 0.07, r: 0.03 });
+    both((s) => k.cone(0.03, 0.07, '#3d4870', { x: s * 0.16, y: 0.02, z: -0.02, rz: -s * PI / 2 }, 5)); // side fins
+    // the lure: a stalk leaning forward off the brow, ending in a light that glows over the face
+    k.cyl(0.005, 0.008, 0.1, '#3d4870', { y: 0.2, z: 0.1, rx: 0.9 }, 5);
+    k.sphere(0.024, '#bfffe0', { y: 0.235, z: 0.15 }, 12, 9, true);
+  },
+
   frog: (k) => {
     cap(k, '#6fbf5a', { theta: 2.55 });
     k.sphere(0.125, '#bfe38a', { y: -0.025, z: hoodZ(0, -0.025) - 0.1, sy: 0.55, sz: 0.4 });

@@ -18,7 +18,9 @@ import { FileBotStore, PgBotStore } from './bot/store.js';
  *   GET  /api/shop/tonconnect-manifest.json  the TON Connect manifest wallets fetch
  *   GET  /api/shop/inventory                 what this player has paid for - the game delivers from this
  *   POST /api/shop/buy                       create a Tamamo payment for this player (secret key), or
- *                                            hand back the one a retried purchase is still paying
+ *                                            hand back the one a retried purchase is still paying;
+ *                                            in GRAM, or in the game's token ($TONFISH) with
+ *                                            {currency: "JETTON"} when TOKEN_PAYMENTS=true
  *   POST /api/shop/report                    the game says why a purchase failed in the player's browser
  *   POST /api/tamamo/webhook                 verify the signature, record the purchase exactly once
  *
@@ -53,6 +55,11 @@ export function createApp(env = process.env, options = {}) {
     // The bot also needs a secret Telegram sends back with every update (so nobody else can post
     // fake ones) and an https game URL (Telegram only opens Mini Apps over https).
     telegramWebhookSecret: env.TELEGRAM_WEBHOOK_SECRET ?? '',
+    // Paying in the game's own token ($TONFISH, Tamamo 4.0 jetton payments): off unless
+    // TOKEN_PAYMENTS=true, and Tamamo must accept the token for the key's mode too (Payments >
+    // Settings > Your token). TOKEN_URL is where the shop sends players who have none.
+    tokenPayments: env.TOKEN_PAYMENTS === 'true',
+    tokenUrl: env.TOKEN_URL || 'https://tamamogram.com/token/EQDvZinjs0In-011JT-cg2K12XzgZU3s-KphV1X7XyzmgWma',
   };
   const secure = config.publicUrl.startsWith('https://');
   // Postgres when DATABASE_URL is set (production); otherwise a JSON file, for local development.
@@ -257,6 +264,8 @@ export function createApp(env = process.env, options = {}) {
           // whether this server sells to Telegram players; without it the Mini App keeps the shop closed
           telegram: config.telegramPurchases && Boolean(config.botToken),
           items: Object.keys(CATALOG),
+          // whether to offer the token price at all; which token and what it costs come from Tamamo
+          token: config.tokenPayments ? { url: config.tokenUrl } : null,
         });
       }
 
@@ -291,6 +300,16 @@ export function createApp(env = process.env, options = {}) {
         }
         const productId = body.productId;
         if (!isItem(productId)) return send(res, 400, { error: 'INVALID_PRODUCT', message: 'Unknown item' });
+        const currency = body.currency ?? 'GRAM';
+        if (currency !== 'GRAM' && currency !== 'JETTON') {
+          return send(res, 400, { error: 'INVALID_REQUEST', message: 'currency is GRAM or JETTON' });
+        }
+        if (currency === 'JETTON' && !config.tokenPayments) {
+          return send(res, 409, { error: 'CURRENCY_UNAVAILABLE', message: 'This shop does not take its token yet' });
+        }
+        // A GRAM payment is created exactly as before the token existed, so its idempotency key still
+        // matches the same request (Tamamo refuses a key replayed with a different body).
+        const request = currency === 'JETTON' ? { productId, playerId, currency } : { productId, playerId };
         if (CATALOG[productId].once && await ledger.owns(playerId, productId)) {
           return send(res, 409, { error: 'ALREADY_OWNED', message: 'You already own this item' });
         }
@@ -310,11 +329,22 @@ export function createApp(env = process.env, options = {}) {
               if (error instanceof TamamoError && error.code === 'PAYMENT_NOT_FOUND') return { status: 'gone' };
               throw error;
             });
-            if (current.status === 'awaiting_wallet' && Date.parse(current.expiresAt) - Date.now() > REUSE_MIN_LEFT_MS) {
+            const sameCurrency = (current.currency ?? 'GRAM') === currency;
+            if (current.status === 'awaiting_wallet' && sameCurrency && Date.parse(current.expiresAt) - Date.now() > REUSE_MIN_LEFT_MS) {
               // same key, same request: Tamamo returns the same payment with its client secret
-              const same = await tamamo.payments.create({ productId, playerId }, { idempotencyKey: latest.idempotencyKey });
+              const same = await tamamo.payments.create(request, { idempotencyKey: latest.idempotencyKey });
               log.info(`Buy ${productId} for ${playerId}: reusing ${same.id}, still waiting for the wallet`);
               return send(res, 200, { id: same.id, clientSecret: same.clientSecret });
+            }
+            if (current.status === 'awaiting_wallet' && !sameCurrency) {
+              // The player switched between GRAM and the token. Two open payments for one item would
+              // let a wallet still holding the first request charge them twice, so the old one is
+              // cancelled first; if it cannot be (it was just signed), it is in progress, not replaced.
+              const cancelled = await tamamo.payments.cancel(latest.paymentId).then(() => true, () => false);
+              if (!cancelled) {
+                return send(res, 409, { error: 'PAYMENT_IN_PROGRESS', message: 'Your last payment for this item is being confirmed' });
+              }
+              log.info(`Buy ${productId} for ${playerId}: cancelled ${latest.paymentId} to pay in ${currency} instead`);
             }
             if (current.status === 'submitted' || current.status === 'confirming') {
               // signed and on its way: asking the wallet again could only charge them twice
@@ -331,10 +361,10 @@ export function createApp(env = process.env, options = {}) {
           // request returns the same payment instead of creating a second one.
           const attempt = String(req.headers['idempotency-key'] ?? '').slice(0, 64) || randomBytes(12).toString('hex');
           const idempotencyKey = `${playerId}:${attempt}`;
-          const payment = await tamamo.payments.create({ productId, playerId }, { idempotencyKey });
+          const payment = await tamamo.payments.create(request, { idempotencyKey });
           await ledger.rememberPayment({ playerId, item: productId, paymentId: payment.id, idempotencyKey, expiresAt: payment.expiresAt })
             .catch((error) => log.warn(`Could not remember ${payment.id} for retries: ${error.message}`));
-          log.info(`Buy ${productId} for ${playerId}: created ${payment.id}`);
+          log.info(`Buy ${productId} for ${playerId}: created ${payment.id}${currency === 'GRAM' ? '' : ` in ${currency}`}`);
           // The client gets exactly what it needs to pay this one payment, and nothing else.
           return send(res, 200, { id: payment.id, clientSecret: payment.clientSecret });
         } catch (error) {
@@ -342,7 +372,10 @@ export function createApp(env = process.env, options = {}) {
           log.warn(`Could not create a payment for ${productId}: ${code} ${error.message}`);
           // PRICE_UNAVAILABLE: a USD-priced item with no fresh GRAM rate. Nothing was created; the
           // player can simply try again, so say so with a 503 rather than blaming Tamamo.
-          return send(res, code === 'PRICE_UNAVAILABLE' ? 503 : 502, { error: code, message: error.message });
+          // CURRENCY_UNAVAILABLE / JETTONS_DISABLED: Tamamo does not (yet) take the token for this item
+          // or mode. The GRAM price still works, so the shop says so instead of failing.
+          const status = code === 'PRICE_UNAVAILABLE' ? 503 : code === 'CURRENCY_UNAVAILABLE' || code === 'JETTONS_DISABLED' ? 409 : 502;
+          return send(res, status, { error: code, message: error.message });
         } finally {
           release();
         }
@@ -364,7 +397,7 @@ export function createApp(env = process.env, options = {}) {
         }
         // Anyone can post here, so every field is clipped to one plain line: nothing can forge log lines.
         const f = (key, max = 120) => String(body[key] ?? '-').replace(/[^\x20-\x7e]/g, ' ').slice(0, max);
-        log.warn(`Purchase failed in the browser: ${playerId} ${f('item', 40)} at ${f('stage', 40)} -> ${f('code', 40)}: ${f('message', 300)}`
+        log.warn(`Purchase failed in the browser: ${playerId} ${f('item', 40)}${body.currency === 'JETTON' ? ' in JETTON' : ''} at ${f('stage', 40)} -> ${f('code', 40)}: ${f('message', 300)}`
           + ` | payment ${f('paymentId', 40)} | wallet ${f('wallet', 60)} | ton-connect ${f('walletEvent', 300)}`
           + ` | ${f('platform', 40)}${body.switched ? ' | after Switch wallet' : ''}`);
         return send(res, 204);

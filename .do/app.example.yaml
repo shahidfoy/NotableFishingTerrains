@@ -37,6 +37,8 @@ services:
       - { key: TAMAMO_SECRET_KEY, type: SECRET, value: "REPLACE" }
       - { key: TAMAMO_WEBHOOK_SECRET, type: SECRET, value: "REPLACE" }
       - { key: TELEGRAM_PURCHASES, value: "false" }
+      # $TONFISH prices beside GRAM ones, once the token is set up in Tamamo (docs/GRAM_SHOP.md)
+      - { key: TOKEN_PAYMENTS, value: "false" }
       # The Telegram bot: welcome, achievement messages, update announcements (docs/DEPLOY.md)
       - { key: TELEGRAM_BOT_TOKEN, type: SECRET, value: "REPLACE: token from @BotFather" }
       - { key: TELEGRAM_WEBHOOK_SECRET, type: SECRET, value: "REPLACE: a random string you make up" }

@@ -1054,6 +1054,7 @@ export class Store {
         this.data.hatId = item.hat;
         this.data.hat = true;
       }
+      for (const h of item.hats ?? []) if (HAT_BY_ID[h] && !this.data.hats.includes(h)) this.data.hats.push(h);
       if (item.rodSkin && ROD_SKIN_BY_ID[item.rodSkin]) {
         if (!this.data.rodSkins.includes(item.rodSkin)) this.data.rodSkins.push(item.rodSkin);
         this.data.rodSkin = item.rodSkin;
@@ -1070,6 +1071,7 @@ export class Store {
     const item = GRAM_ITEMS[itemId];
     if (!item) return false;
     if (item.hat) return this.data.hats.includes(item.hat);
+    if (item.hats) return item.hats.every((h) => this.data.hats.includes(h));
     if (item.rodSkin) return this.data.rodSkins.includes(item.rodSkin);
     return false;
   }

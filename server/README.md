@@ -172,6 +172,8 @@ Setup is in [docs/DEPLOY.md](../docs/DEPLOY.md#3-turn-on-the-telegram-bot).
 | `DATABASE_CA_CERT` | no | The managed database's CA certificate (PEM), to verify its TLS. |
 | `DATABASE_POOL_MAX` | no | Connections the server may hold. Default 5. Lower it on a small shared cluster. |
 | `DATA_FILE` | no | Without `DATABASE_URL`: the JSON file purchases go to. Default `data/shop.json`. |
+| `TOKEN_PAYMENTS` | no | `true` to also take $TONFISH (Tamamo token payments; see `docs/GRAM_SHOP.md`). Default off. |
+| `TOKEN_URL` | no | Where "Get TONFISH" goes. Default: $TONFISH's page on Tamamo. |
 | `TELEGRAM_PURCHASES` | no | `true` to sell inside the Telegram Mini App. Default off. |
 | `TELEGRAM_BOT_TOKEN` | **yes** | Verifies Telegram players' initData. Needed for Telegram sales, achievements and the bot. |
 | `TELEGRAM_WEBHOOK_SECRET` | **yes** | Turns the bot on (with an https `PUBLIC_URL`). Telegram echoes it on every update. |

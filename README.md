@@ -10,7 +10,7 @@ gear ladder need **pearls** and **dragon scales**, which drop only off legendary
 four dragons living far offshore.
 
 - `client/`: the game (three.js + TypeScript + Vite), Phase 1 prototype, runs standalone
-- `server/`: the optional **GRAM shop** backend (Node, `@tamamo/sdk`, Postgres): four items sold with Tamamo Payments
+- `server/`: the optional **GRAM shop** backend (Node, `@tamamo/sdk`, Postgres): hats and items sold with Tamamo Payments, in GRAM or (cheaper) $TONFISH
 - `docs/ARCHITECTURE.md`: system design, data model, API, and the phase plan (backend is Phase 2)
 - `docs/GRAM_SHOP.md`: how the GRAM shop works, written as a reference for adding Tamamo Payments to any web game
 

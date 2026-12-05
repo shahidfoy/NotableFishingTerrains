@@ -14,7 +14,7 @@
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
-    "@tamamo/sdk": "^1.3.0",
+    "@tamamo/sdk": "^1.4.0",
     "pg": "^8.23.1"
   }
 }
