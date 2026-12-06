@@ -23,10 +23,13 @@
  * product; theirs is nominal, and the shop server refuses to open a wallet payment for them.
  */
 export const CATALOG = {
+  // A welcome deal for earned $TONFISH, once per player: about half what its contents cost as packs.
   starter_kit: {
     name: 'Starter Kit',
-    description: 'A castaway crate: 40 wood, 20 fiber, 20 scrap, 10 rope and a bag of carrot and tomato seeds.',
+    description: 'A castaway crate: 40 wood, 20 fiber, 20 scrap, 10 rope and a bag of carrot and tomato seeds. One per player.',
     priceGram: '1',
+    priceTokens: '50',
+    earnedOnly: true,
     once: true,
   },
   kitsune_kasa: {

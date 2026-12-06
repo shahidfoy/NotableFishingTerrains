@@ -1,11 +1,16 @@
 import { CATALOG } from './catalog.js';
 
+/** Stamped on a pack's metadata once it has had its catalog price. */
+const MARK = '1';
+
 /**
  * Makes sure the supply packs (earnedOnly in catalog.js) exist in Tamamo with their token price, so
  * a deploy that adds packs shows them without anyone running `npm run setup-products`. Runs once at
- * start-up. Only creates what is missing and only fills in a token price that is not set: a price
- * changed in the Tamamo dashboard is never overwritten. Everything else in the catalog (hats, crates)
- * is still set up by setup-products, which also uploads pictures and derives token prices.
+ * start-up. A pack gets its catalog price once, and is marked (metadata.supplyPack) when it does:
+ * after that a price changed in the Tamamo dashboard is never overwritten. The mark is what lets an
+ * existing product that became a pack (the Starter Kit, once sold for GRAM) take its new token
+ * price. Everything else in the catalog (hats) is still set up by setup-products, which also uploads
+ * pictures and derives token prices.
  *
  * @returns what it did, one line per change, for the log
  */
@@ -20,8 +25,8 @@ export async function ensureSupplyPacks(tamamo) {
       product = await tamamo.products.create({ externalProductId: id, name: item.name, description: item.description, priceGram: item.priceGram });
       done.push(`created ${id}`);
     }
-    if (!product.jettonPrice) {
-      await tamamo.products.update(id, { jettonPriceTokens: item.priceTokens });
+    if (product.metadata?.supplyPack !== MARK) {
+      await tamamo.products.update(id, { jettonPriceTokens: item.priceTokens, description: item.description, metadata: { ...product.metadata, supplyPack: MARK } });
       done.push(`priced ${id} at ${item.priceTokens} tokens`);
     }
   }

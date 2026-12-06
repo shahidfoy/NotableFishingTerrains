@@ -5,7 +5,7 @@
 // returns, so a price is changed in the Tamamo dashboard and never by shipping a new client.
 // Ids must match server/src/catalog.js.
 //
-// Mostly cosmetics (hats first: they are what the shop is for), plus one early-game crate of common materials. Coins and pearls are never for
+// Mostly cosmetics (hats first: they are what the shop is for), plus the Starter Kit and supply packs, for earned $TONFISH. Coins and pearls are never for
 // sale; dragon scales are the one drop-only material also sold, one per payment. Supply packs of the
 // common materials and seeds are sold for earned $TONFISH only.
 
@@ -38,6 +38,8 @@ export const GRAM_ITEMS: Record<string, GramItem> = {
     label: 'Starter Kit',
     mats: { wood: 40, fiber: 20, scrap: 20, rope: 10 },
     seeds: { carrot: 5, tomato: 3 },
+    // once per player, for earned $TONFISH (server/src/catalog.js)
+    earnedOnly: true,
   },
   kitsune_kasa: { label: 'Kitsune Kasa', hat: 'kitsune' },
   tidecaller_rod: { label: 'Tidecaller Rod', rodSkin: 'tidecaller' },

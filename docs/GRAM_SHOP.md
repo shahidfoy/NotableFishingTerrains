@@ -8,7 +8,7 @@ or as a Telegram Mini App, this is the whole pattern end to end.
 
 | Item | externalProductId | Price | Kind of item it demonstrates |
 |---|---|---|---|
-| Starter Kit | `starter_kit` | 1 GRAM | A bundle of consumables, applied once per payment |
+| Starter Kit | `starter_kit` | 50 earned $TONFISH | A bundle of consumables, once per player (sold for 1 GRAM before supply packs) |
 | Kitsune Kasa | `kitsune_kasa` | 3 GRAM | A cosmetic you own for good (a hat) |
 | Tonfish Beanie, Anglerfish Hood, Coral Crown, Samurai Kabuto | `tonfish_beanie`, `angler_hood`, `coral_crown`, `samurai_kabuto` | 2-6 GRAM | More shop-only hats |
 | Hat Trunk | `hat_trunk` | 8 GRAM | Several cosmetics in one purchase (every coin-shop hat but the crown) |
