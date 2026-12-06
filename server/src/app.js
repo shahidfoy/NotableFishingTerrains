@@ -6,6 +6,7 @@ import { FileLedger } from './ledger.js';
 import { PgLedger, pgOptions } from './pg-ledger.js';
 import { telegramUser, telegramUserId } from './telegram.js';
 import { NONCE, hashNonce, newLogin, sessionTelegramId, signSession } from './auth.js';
+import { RewardsClient, dailyAmount, parseSchedule, toUnits, utcDay } from './rewards.js';
 import { isAchievement } from './bot/achievements.js';
 import { loadAnnouncements } from './bot/announcements.js';
 import { TelegramApi } from './bot/api.js';
@@ -36,6 +37,13 @@ import { FileBotStore, PgBotStore } from './bot/store.js';
  *
  *   POST /api/auth/telegram/start            a t.me link to the bot and a code to show
  *   POST /api/auth/telegram/poll             {nonce}: pending, or a session token once confirmed
+ *
+ * and earning $TONFISH (Tamamo Rewards), for Telegram players, when REWARDS=true:
+ *
+ *   GET  /api/rewards                        balance, streak, today's check-in and what it pays
+ *   POST /api/rewards/checkin                the daily check-in: credits the streak day's reward
+ *   POST /api/rewards/spend                  {productId}: pay for a shop item with earned tokens
+ *   POST /api/rewards/withdraw               {address}: ask for the whole balance on chain
  *
  * Everything sits under /api so the game's static host can route that prefix here and serve the
  * game itself, keeping one origin (and so a plain first-party cookie) for both.
@@ -70,6 +78,11 @@ export function createApp(env = process.env, options = {}) {
     tokenUrl: env.TOKEN_URL || 'https://tamamogram.com/token/EQDvZinjs0In-011JT-cg2K12XzgZU3s-KphV1X7XyzmgWma',
     // The bot's @username, for sign-in links (t.me/<username>?start=login_...).
     botUsername: (env.TELEGRAM_BOT_USERNAME || 'NotableFishingTerrainsBot').replace(/^@/, ''),
+    // Earning $TONFISH from the game's Tamamo rewards pool: off unless REWARDS=true. REWARD_DAILY is
+    // what each day of a check-in streak pays, in tokens (the last repeats). Tamamo's pool caps
+    // still apply on top: set them in the dashboard (Payments > Rewards).
+    rewards: env.REWARDS === 'true',
+    rewardSchedule: parseSchedule(env.REWARD_DAILY || '10,10,15,15,20,20,30'),
   };
   const secure = config.publicUrl.startsWith('https://');
   // Postgres when DATABASE_URL is set (production); otherwise a JSON file, for local development.
@@ -79,6 +92,10 @@ export function createApp(env = process.env, options = {}) {
     ? new TamamoServer({ secretKey: config.secretKey, apiBaseUrl: config.apiBaseUrl, fetch: options.fetch })
     : null;
   const log = options.log ?? console;
+  const rewards = config.rewards && config.secretKey && config.rewardSchedule
+    ? new RewardsClient({ apiBaseUrl: config.apiBaseUrl, secretKey: config.secretKey, fetch: options.fetch })
+    : null;
+  if (config.rewards && !config.rewardSchedule) log.warn('REWARDS=true but REWARD_DAILY is not a list of amounts like "10,10,15": rewards stay off.');
   // What the bot remembers lives next to the purchases: Postgres in production, a JSON file locally.
   // Achievements are recorded whenever the bot token is set (it is how a player is verified);
   // messaging them also needs the webhook secret and an https URL (createBot).
@@ -197,6 +214,88 @@ export function createApp(env = process.env, options = {}) {
       release();
       if (buyLocks.get(key) === chained) buyLocks.delete(key);
     };
+  }
+
+  // ---- rewards ---------------------------------------------------------------------------------
+
+  /** Where a player's check-ins stand: today's done or not, the streak, and what the next one pays. */
+  function streakState(last, now = Date.now()) {
+    const today = utcDay(now);
+    const yesterday = utcDay(now - 86_400_000);
+    const checkedInToday = last?.day === today;
+    const alive = checkedInToday || last?.day === yesterday;
+    const streak = alive ? last.streak : 0;
+    // the streak day the next check-in counts as: tomorrow's if today is done, else today's
+    return { today, checkedInToday, streak, nextStreak: streak + 1 };
+  }
+
+  async function rewardStatus(playerId) {
+    const [summary, last] = await Promise.all([rewards.player(playerId), ledger.lastCheckin(playerId)]);
+    const state = streakState(last);
+    return {
+      enabled: true,
+      eligible: true,
+      token: summary.token,
+      balance: summary.balance,
+      earnedToday: summary.earnedToday,
+      dailyCap: summary.dailyCap,
+      minWithdrawal: summary.minWithdrawal,
+      withdrawalDelaySeconds: summary.withdrawalDelaySeconds,
+      withdrawals: summary.withdrawals.filter((w) => w.status === 'requested' || w.status === 'sent').slice(0, 5),
+      streak: state.streak,
+      checkedInToday: state.checkedInToday,
+      nextReward: dailyAmount(config.rewardSchedule, state.nextStreak),
+      schedule: config.rewardSchedule,
+    };
+  }
+
+  /**
+   * The daily check-in. One per UTC day: the Tamamo credit's reference is the player and the day,
+   * so a double tap, a retry or two tabs credit once, and the day is recorded after Tamamo agreed -
+   * a refused credit (pool empty, cap reached) leaves the check-in open to try again.
+   */
+  async function checkin(res, playerId) {
+    const state = streakState(await ledger.lastCheckin(playerId));
+    if (state.checkedInToday) {
+      return send(res, 409, { error: 'ALREADY_CHECKED_IN', message: 'You already checked in today. Come back tomorrow!' });
+    }
+    const streak = state.nextStreak;
+    const summary = await rewards.player(playerId);
+    const amount = toUnits(dailyAmount(config.rewardSchedule, streak), summary.token.decimals);
+    if (!amount) throw Object.assign(new Error('REWARD_DAILY has more decimal places than the token'), { code: 'CONFIGURATION_ERROR' });
+    const change = await rewards.credit({ playerId, amount, reference: `checkin:${playerId}:${state.today}`, reason: `check-in day ${streak}` });
+    await ledger.recordCheckin({ playerId, day: state.today, streak, amount })
+      .catch((error) => log.warn(`Credited ${playerId}'s check-in but could not record the day: ${error.message}`));
+    log.info(`Rewards: ${playerId} checked in, day ${streak} of a streak, +${change.entry.amount.display} ${summary.token.symbol}`);
+    return send(res, 200, { streak, credited: change.entry.amount, balance: change.balance, token: summary.token });
+  }
+
+  /**
+   * Pays for a shop item with earned tokens, then delivers it like a purchase. A one-of-a-kind item
+   * uses one reference per player and item, so however the request is retried it is paid once; a
+   * repeatable one uses the client's attempt key. If delivery fails after Tamamo took the tokens,
+   * the same request again finds the spend already made (replayed) and delivers.
+   */
+  async function spendReward(res, playerId, productId, attempt) {
+    if (!isItem(productId)) return send(res, 400, { error: 'INVALID_PRODUCT', message: 'Unknown item' });
+    const once = CATALOG[productId].once;
+    if (once && await ownsAny(playerId, productId)) return send(res, 409, { error: 'ALREADY_OWNED', message: 'You already own this item' });
+    const reference = once ? `spend:${playerId}:${productId}` : `spend:${playerId}:${productId}:${attempt}`;
+    const change = await rewards.spend({ playerId, productId, reference, reason: 'shop' });
+    const outcome = await ledger.grantReward({ playerId, item: productId, reference, amount: change.entry.amount.units.replace(/^-/, '') });
+    log.info(`Rewards: ${playerId} paid ${change.entry.amount.display.replace(/^-/, '')} earned tokens for ${productId} -> ${outcome}`);
+    return send(res, 200, { balance: change.balance, items: await inventory(playerId) });
+  }
+
+  /** Tamamo's refusals, passed on with a status the game can act on. */
+  function rewardError(res, error) {
+    const code = error.code ?? 'INTERNAL_ERROR';
+    const client = ['REWARD_CAP_REACHED', 'REWARD_POOL_EMPTY', 'REWARD_BALANCE_TOO_LOW', 'WITHDRAWAL_TOO_SMALL',
+      'CURRENCY_UNAVAILABLE', 'INVALID_REQUEST', 'INVALID_PRODUCT', 'IDEMPOTENCY_KEY_REUSED'];
+    if (!client.includes(code)) log.warn(`Rewards call failed: ${code} ${error.message}`);
+    const status = client.includes(code) ? (code === 'INVALID_REQUEST' || code === 'INVALID_PRODUCT' ? 400 : 409)
+      : code === 'REWARD_POOL_NOT_FOUND' || code === 'REWARDS_DISABLED' ? 503 : 502;
+    return send(res, status, { error: code, message: error.message });
   }
 
   /** At most 10 sign-in links per browser per 10 minutes: each writes a row and invites a bot message. */
@@ -327,6 +426,45 @@ export function createApp(env = process.env, options = {}) {
           // sign-in with Telegram for browser players: needs the bot running to receive the /start
           telegramLogin: Boolean(bot),
         });
+      }
+
+      // ---- Rewards: earn $TONFISH ------------------------------------------------------------
+      if (url.pathname.startsWith('/api/rewards')) {
+        if (!rewards) return send(res, 200, { enabled: false });
+        const playerId = player(req, res);
+        if (!playerId) return send(res, 401, { error: 'AUTHENTICATION_REQUIRED', message: 'Telegram sign-in could not be verified' });
+        // Only Telegram players earn: an anonymous browser id costs nothing to make, so anyone could
+        // farm check-ins with a thousand of them. A Telegram account is the one identity we can check.
+        const eligible = playerId.startsWith('tg_');
+        if (req.method === 'GET' && url.pathname === '/api/rewards') {
+          if (!eligible) return send(res, 200, { enabled: true, eligible: false, signIn: Boolean(bot) });
+          return send(res, 200, await rewardStatus(playerId));
+        }
+        if (req.method !== 'POST') return send(res, 404, { error: 'NOT_FOUND' });
+        if (!String(req.headers['content-type']).startsWith('application/json')) {
+          return send(res, 415, { error: 'INVALID_REQUEST', message: 'Send JSON' });
+        }
+        if (!eligible) return send(res, 403, { error: 'SIGN_IN_REQUIRED', message: 'Sign in with Telegram to earn rewards' });
+        let body;
+        try {
+          body = JSON.parse((await readBody(req, 4096)) || '{}');
+        } catch {
+          return send(res, 400, { error: 'INVALID_REQUEST', message: 'Body is not JSON' });
+        }
+        const attempt = String(req.headers['idempotency-key'] ?? '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)
+          || randomBytes(12).toString('hex');
+        try {
+          if (url.pathname === '/api/rewards/checkin') return await checkin(res, playerId);
+          if (url.pathname === '/api/rewards/spend') return await spendReward(res, playerId, body.productId, attempt);
+          if (url.pathname === '/api/rewards/withdraw') {
+            const result = await rewards.withdraw({ playerId, address: String(body.address ?? ''), reference: `withdraw:${playerId}:${attempt}` });
+            log.info(`Rewards: ${playerId} asked to withdraw ${result.withdrawal.amount.display} (${result.withdrawal.id})`);
+            return send(res, 200, { withdrawal: result.withdrawal, balance: result.balance });
+          }
+        } catch (error) {
+          return rewardError(res, error);
+        }
+        return send(res, 404, { error: 'NOT_FOUND' });
       }
 
       // ---- Sign in with Telegram, for players outside the Mini App -------------------------------

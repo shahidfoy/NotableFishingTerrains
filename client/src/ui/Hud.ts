@@ -16,7 +16,7 @@ import { RESIDENTS } from '../data/residents';
 import { ENGINES, HOLDS, HULLS, SHIP_STYLES, SONARS, STYLE_SLOTS, ShipPart, holdSlots, sonarRange } from '../data/ships';
 import type { Product } from '@tamamo/sdk';
 import type { CatchInfo, FightView } from '../fishing/Fishing';
-import { AccountView, GramShop, ShopProduct, ShopStage } from '../shop/GramShop';
+import { AccountView, GramShop, RewardsView, ShopProduct, ShopStage } from '../shop/GramShop';
 import { Store } from '../state/Store';
 import { backButton } from '../telegram';
 import { speciesArt } from './fishArt';
@@ -100,6 +100,12 @@ function patchChildren(el: HTMLElement, html: string) {
   });
   for (let i = next.length; i < now.length; i++) now[i].remove();
 }
+/** A decimal token amount ("12.5") in base units, to compare with a balance. Never floating point. */
+const units = (decimal: string, decimals: number) => {
+  const [whole, frac = ''] = decimal.replace(/[^0-9.]/g, '').split('.');
+  return BigInt((whole || '0') + frac.padEnd(decimals, '0').slice(0, decimals));
+};
+
 /** "4250000" -> "4,250,000": token prices run into the millions. Works on the decimal string, so no rounding. */
 const groupDigits = (decimal: string) => {
   const [whole, frac] = decimal.split('.');
@@ -724,6 +730,7 @@ export class Hud {
     if (v.status === 'closed') return intro + `<p class="note">${esc(v.note)}</p><button class="btn wide" data-act="gramRetry">Try again</button>`;
     const busy = v.busy;
     const locked = !!busy && !busy.done;
+    const rewards = v.rewards;
     // each step is lit from one stage and ticked from a later one; a connected wallet skips the first
     const order: ShopStage[] = ['creating_payment', 'connecting_wallet', 'awaiting_wallet_confirmation', 'processing', 'confirmed', 'delivering', 'pending', 'delivered'];
     const steps: [string, ShopStage, ShopStage][] = [
@@ -750,7 +757,12 @@ export class Hud {
       const kind = GRAM_ITEMS[id];
       const owned = !kind?.repeat && (v.owned.has(id) || this.store.ownsGram(id));
       const tokenPrice = token && p.jetton ? p.jetton : null;
+      const earned = rewards?.eligible && rewards.balance && rewards.token && p.jetton
+        && p.jetton.symbol === rewards.token.symbol ? p.jetton : null;
+      const affordable = !!earned && units(earned.priceDisplay, rewards!.token!.decimals) <= BigInt(rewards!.balance!.units);
+      const spending = rewards?.busy === `spend:${id}`;
       const prices = owned ? '<span class="max">Owned</span>' : `<div class="gram-prices">
+          ${earned && affordable ? `<button class="btn buy earned" data-act="gramSpendEarned" data-arg="${esc(id)}" ${locked || rewards?.busy ? 'disabled' : ''}>${spending ? 'Paying…' : `Use ${esc(groupDigits(earned.priceDisplay))} earned`}</button>` : ''}
           ${tokenPrice ? `<button class="btn buy token" data-act="gramBuyToken" data-arg="${esc(id)}" ${locked ? 'disabled' : ''}>${esc(groupDigits(tokenPrice.priceDisplay))} ${esc(tokenPrice.symbol)}<span class="deal">Best price</span></button>` : ''}
           <button class="btn buy" data-act="gramBuy" data-arg="${esc(id)}" ${locked ? 'disabled' : ''}>${esc(gramPrice(p))}</button>
         </div>`;
@@ -765,9 +777,40 @@ export class Hud {
     const hats = v.products.filter(isHat), other = v.products.filter((p) => !isHat(p));
     const section = (title: string, list: ShopProduct[]) => list.length ? `<h2 class="gram-h">${title}</h2>${list.map(card).join('')}` : '';
     const shelves = section('Hats', hats) + section('Gear &amp; supplies', other);
-    return intro + account + wallet + (shelves || '<p class="note">Nothing on the shelves right now.</p>')
+    return intro + account + this.rewardsHtml(v.rewards, v.account.available) + wallet + (shelves || '<p class="note">Nothing on the shelves right now.</p>')
       + `<p class="note">Payments by Tamamo. Coins and pearls are never for sale — those come from fishing. USD prices are paid in GRAM at the current rate.${token ? ` Paying in ${esc(token.symbol)} needs a little GRAM in the wallet for the network fee (most of it comes back).` : ''}</p>`
       + panel;
+  }
+
+  /**
+   * Earning the game's token: today's check-in, the streak, the balance, and withdrawing it. Only
+   * Telegram players earn, so anyone else sees why, and where the server can, how to sign in.
+   */
+  private rewardsHtml(r: RewardsView | null, canSignIn: boolean) {
+    if (!r) return '';
+    if (!r.eligible) {
+      return `<div class="row gram-rewards"><i class="ic big">${icon.coin}</i><div class="grow"><b>Earn tokens by playing</b><small>Check in every day and keep a streak going to earn the game's token. ${canSignIn ? 'Sign in with Telegram above to start.' : 'Play in Telegram to start.'}</small></div></div>`;
+    }
+    const sym = esc(r.token?.symbol ?? '');
+    const note = r.note ? `<small class="${r.note.good ? 'good' : 'bad'}">${esc(r.note.text)}</small>` : '';
+    // a week of dots: days done in the current week of the streak
+    const lit = r.streak === 0 ? 0 : ((r.streak - 1) % 7) + 1;
+    const days = Array.from({ length: 7 }, (_, i) => `<li class="${i < lit ? 'done' : ''}"></li>`).join('');
+    const checkin = r.checkedInToday
+      ? `<span class="max">Back tomorrow · +${esc(groupDigits(r.nextReward))}</span>`
+      : `<button class="btn token" data-act="gramCheckIn" ${r.busy ? 'disabled' : ''}>${r.busy === 'checkin' ? 'Claiming…' : `Claim +${esc(groupDigits(r.nextReward))} ${sym}`}</button>`;
+    const balance = r.balance ? BigInt(r.balance.units) : 0n;
+    const min = r.minWithdrawal ? BigInt(r.minWithdrawal.units) : 0n;
+    const canWithdraw = balance > 0n && balance >= min;
+    const pending = r.withdrawals.filter((w) => w.status === 'requested');
+    const withdraw = `<div class="row gram-withdraw"><div class="grow"><small>${pending.length
+        ? `Withdrawal on its way: ${pending.map((w) => `${esc(groupDigits(w.amount.display))} ${sym}`).join(', ')}`
+        : canWithdraw ? `Send what you've earned to your TON wallet.`
+        : min > 0n ? `You can withdraw from ${esc(groupDigits(r.minWithdrawal!.display))} ${sym}.` : 'Earn some, then send it to your TON wallet.'}</small></div>`
+      + `<button class="btn" data-act="gramWithdraw" ${!canWithdraw || r.busy ? 'disabled' : ''}>${r.busy === 'withdraw' ? 'Sending…' : 'Withdraw'}</button></div>`;
+    return `<div class="row gram-rewards"><i class="ic big">${icon.coin}</i><div class="grow"><b>${esc(groupDigits(r.balance?.display ?? '0'))} ${sym} earned</b>`
+      + `<small>${r.streak > 0 ? `${r.streak}-day streak` : 'Check in every day to build a streak'} · spend it here or withdraw it</small><ol class="streak">${days}</ol>${note}</div>${checkin}</div>`
+      + withdraw;
   }
 
   /**

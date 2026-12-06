@@ -699,6 +699,9 @@ export class Game {
       case 'gramSignInCancel': this.gram?.cancelSignIn(); return;
       case 'gramSignOut': this.gram?.signOut(); return;
       case 'gramRetry': this.gram?.retry(); return;
+      case 'gramCheckIn': this.gram?.checkIn(); haptic.impact('light'); return;
+      case 'gramSpendEarned': this.gram?.spendEarned(arg!); haptic.impact('light'); return;
+      case 'gramWithdraw': this.gram?.withdraw(); return;
       case 'gramSwitchWallet': this.gram?.switchWallet(); return;
       case 'playAs': return this.playAs(arg ?? '');
       case 'plant':
