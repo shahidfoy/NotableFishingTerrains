@@ -217,6 +217,11 @@ only says who earned what (`server/src/rewards.js`, a thin client over `/api/v1/
 - **Withdraw.** The whole balance, to the connected TON wallet (no address to mistype). The developer
   pays it from the pool wallet in the Tamamo dashboard after the pool's delay.
 
+So nobody misses it, the earned balance sits with the resources (tap it for the shop), and once a
+day a pop-up offers the day's reward a few seconds after launch - claimable right there - or, to a
+signed-out browser player, invites them to sign in (with "don't remind me"). It never covers an open
+sheet, a fight or sailing, so a new player sees "How to play" first.
+
 Only Telegram players earn - in the Mini App, or signed in with Telegram in a browser. An anonymous
 browser id costs nothing to make, so it could farm check-ins by the thousand; a Telegram account is
 the one identity the server can check. Abuse limits live in Tamamo (per-player and whole-pool daily

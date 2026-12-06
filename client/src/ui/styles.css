@@ -320,3 +320,22 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .gram-account .gram-code { letter-spacing: .12em; font-size: 1.05em; }
 .gram-account .gram-url { margin-top: 4px; }
 .gram-url { width: 100%; box-sizing: border-box; font: inherit; font-size: 12.5px; padding: 6px 8px; border: 2px solid var(--ink); border-radius: 10px; background: #fff; user-select: all; -webkit-user-select: all; }
+
+/* the daily reward pop-up */
+.rpop { position: absolute; inset: 0; z-index: 12; display: grid; place-items: center; background: rgba(20, 40, 45, 0.45); padding: 16px; }
+.rpop-card { width: min(360px, 100%); background: var(--cream); border: 3px solid var(--ink); border-radius: 24px; box-shadow: 0 6px 0 var(--ink); padding: 18px 20px 12px; text-align: center; animation: slideup 0.22s ease-out; }
+.rpop-card .coinbig { width: 72px; height: 72px; margin: -52px auto 4px; border-radius: 50%; background: var(--cream); border: 3px solid var(--ink); display: grid; place-items: center; }
+.rpop-card .coinbig .ic { width: 52px; height: 52px; }
+.rpop-card h2 { margin: 6px 0 6px; font-size: 22px; }
+.rpop-card p { margin: 0 0 10px; font-size: 15px; line-height: 1.35; }
+.rpop-card p.small { font-size: 13px; opacity: .8; }
+.rpop-card p.good { color: #2f7d4f; font-weight: 700; }
+.rpop-card p.bad { color: #b3412e; font-weight: 700; }
+.rpop-card .streak { display: flex; justify-content: center; gap: 7px; list-style: none; margin: 4px 0 14px; padding: 0; }
+.rpop-card .streak li { width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid var(--ink); background: #fff; }
+.rpop-card .streak li.done { background: var(--gold); }
+.rpop-card .streak li.next { background: #fff; box-shadow: 0 0 0 3px #0098ea; animation: rpop-pulse 1.2s ease-in-out infinite; }
+@keyframes rpop-pulse { 50% { box-shadow: 0 0 0 5px rgba(0, 152, 234, 0.35); } }
+.rpop-card .btn.wide { width: 100%; justify-content: center; font-size: 18px; padding: 12px; }
+.rpop-row { display: flex; justify-content: center; gap: 18px; margin-top: 8px; }
+.rpop-card .link { background: none; border: 0; font: inherit; font-size: 14px; text-decoration: underline; color: var(--ink); opacity: .75; padding: 6px; cursor: pointer; }

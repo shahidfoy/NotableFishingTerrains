@@ -72,6 +72,19 @@ const ICON_OF: Record<string, string> = {
 };
 const GEAR_ICON: Record<GearKind, string> = { rod: icon.rod, reel: icon.reel, lure: icon.lure, hook: icon.anvil };
 /** For text that comes from outside the game (Tamamo product names and descriptions). */
+/** The daily reward pop-up: the UTC day it last showed, and "don't remind me" (sign-in invitation only). */
+const RPOP_DAY = 'nft_reward_pop_day';
+const RPOP_NEVER = 'nft_reward_pop_never';
+const utcDay = () => new Date().toISOString().slice(0, 10);
+/** Read, or with a value write, localStorage; private modes and sandboxes may refuse it. */
+function localValue(key: string, value?: string): string | null {
+  try {
+    if (value !== undefined) localStorage.setItem(key, value);
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 /** GRAM-shop hats only exist where the shop does: hidden in builds without one, and in Telegram unless it sells there. */
 const hatShown = (hat: HatDef, owned: string[]) => !hat.gram || GramShop.available || owned.includes(hat.id);
@@ -198,6 +211,7 @@ export class Hud {
         </nav>
       </div>
       <div class="sheet hidden"><div class="sheet-inner"></div></div>
+      <div class="rpop hidden"></div>
       <div class="toast hidden"></div>
     </div>`);
     app.appendChild(this.el);
@@ -206,6 +220,10 @@ export class Hud {
     this.fightEl = this.q('.fight');
     this.sheet = this.q('.sheet');
     this.toastEl = this.q('.toast');
+    this.rpopEl = this.q('.rpop');
+    this.startedAt = Date.now();
+    // refresh runs on game events, which a quiet scene may not have: look for a due reward pop-up now and then too
+    setInterval(() => this.rpop || this.rewardPop(), 2000);
     this.q('.stickslot').append(this.stick.el);
     this.floatLayer = this.q('.floaters');
     // Fight meter / toasts sit just below the top bar, whose height varies (resources wrap on narrow phones).
@@ -229,6 +247,21 @@ export class Hud {
         return this.renderSheet();
       }
       if (act === 'gramShop') {
+        this.shopTab = 'gram';
+        this.gram?.open();
+        return this.openSheet('shop');
+      }
+      if (act === 'rpopClose') return this.closeRewardPop(arg === 'never');
+      if (act === 'rpopSignIn') {
+        // sign-in shows its code and progress in the shop, so take the player there
+        this.closeRewardPop(false);
+        this.shopTab = 'gram';
+        this.gram?.open();
+        this.openSheet('shop');
+        return this.hd.act('gramSignIn', undefined);
+      }
+      if (act === 'rpopShop') {
+        this.closeRewardPop(false);
         this.shopTab = 'gram';
         this.gram?.open();
         return this.openSheet('shop');
@@ -281,6 +314,74 @@ export class Hud {
     this.q('.pill.cooler').classList.toggle('full', d.cooler.length >= this.store.coolerCap);
     this.q('.sailmode').classList.toggle('hidden', !this.store.has('boathouse') && this.mode !== 'sail');
     if (this.open) this.renderSheet();
+    this.rewardPop();
+  }
+
+  // ------------------------------------------------------------ daily reward pop-up
+  private rpopEl!: HTMLElement;
+  private startedAt = 0;
+  /** What the pop-up is showing, or null while closed. Claim stays open to show how it went. */
+  private rpop: 'claim' | 'signin' | null = null;
+
+  /**
+   * Tells players rewards exist, since the shop's GRAM tab is easy to miss: once a day, a few
+   * seconds after launch, never over a sheet or a fight. A Telegram player who has not checked in
+   * today can claim right here; a signed-out browser player is invited to sign in (and can say
+   * "don't remind me"). Called from refresh, so it also redraws while open.
+   */
+  private rewardPop() {
+    const r = this.gram?.view.rewards;
+    if (this.rpop) return this.renderRewardPop();
+    if (!r || this.open || this.focused || this.mode === 'sail') return;
+    const kind = r.eligible ? (!r.checkedInToday && r.nextReward ? 'claim' : null)
+      : r.signIn && !localValue(RPOP_NEVER) ? 'signin' : null;
+    if (!kind || localValue(RPOP_DAY) === utcDay()) return;
+    // let the scene, the save and any welcome-back toast land first; refresh runs often enough to come back
+    if (Date.now() - this.startedAt < 6000) return;
+    this.rpop = kind;
+    localValue(RPOP_DAY, utcDay());
+    this.rpopEl.classList.remove('hidden');
+    this.renderRewardPop();
+  }
+
+  private renderRewardPop() {
+    const r = this.gram?.view.rewards;
+    if (!r || !this.rpop) return this.closeRewardPop(false);
+    const sym = esc(r.token?.symbol ?? 'TONFISH');
+    let html: string;
+    if (this.rpop === 'signin') {
+      html = `<div class="coinbig"><i class="ic">${icon.tonfish}</i></div>
+        <h2>Earn free ${sym} every day</h2>
+        <p>Check in daily and keep a streak going to earn <b>${sym}</b>, the game's own token. Spend it on hats and gear, or withdraw it to your TON wallet.</p>
+        <p class="small">Rewards belong to your Telegram account, so sign in with Telegram to start.</p>
+        <button class="btn token wide" data-act="rpopSignIn">Sign in with Telegram</button>
+        <div class="rpop-row"><button class="link" data-act="rpopClose">Not now</button><button class="link" data-act="rpopClose" data-arg="never">Don't remind me</button></div>`;
+    } else {
+      const done = r.checkedInToday;
+      // a week of dots: the days done this week, and before the claim, the day it will add
+      const week = r.streak === 0 ? 0 : ((r.streak - 1) % 7) + 1;
+      const lit = done || week < 7 ? week : 0; // a finished week starts a new row of dots
+      const dots = Array.from({ length: 7 }, (_, i) => `<li class="${i < lit ? 'done' : !done && i === lit ? 'next' : ''}"></li>`).join('');
+      const note = r.note ? `<p class="${r.note.good ? 'good' : 'bad'}">${esc(r.note.text)}</p>` : '';
+      html = `<div class="coinbig"><i class="ic">${icon.tonfish}</i></div>
+        <h2>${done ? 'Reward claimed!' : 'Your daily reward is ready'}</h2>
+        <p>${done ? `You have <b>${esc(groupDigits(r.balance?.display ?? '0'))} ${sym}</b>. Spend it on hats and gear, or withdraw it to your TON wallet.`
+          : `Claim free <b>${sym}</b>, the game's own token. Come back every day: a longer streak pays more.`}</p>
+        <ol class="streak">${dots}</ol>
+        ${note}
+        ${done
+          ? `<button class="btn token wide" data-act="rpopShop">Spend or withdraw</button><div class="rpop-row"><button class="link" data-act="rpopClose">Close</button></div>`
+          : `<button class="btn token wide" data-act="gramCheckIn" ${r.busy ? 'disabled' : ''}>${r.busy === 'checkin' ? 'Claiming…' : `Claim +${esc(groupDigits(r.nextReward))} ${sym}`}</button><div class="rpop-row"><button class="link" data-act="rpopClose">Not now</button></div>`}`;
+    }
+    const body = `<div class="rpop-card" role="dialog" aria-modal="true">${html}</div>`;
+    if (this.rpopEl.innerHTML !== body) this.rpopEl.innerHTML = body;
+  }
+
+  private closeRewardPop(never: boolean) {
+    if (never) localValue(RPOP_NEVER, '1');
+    this.rpop = null;
+    this.rpopEl.classList.add('hidden');
+    this.rpopEl.innerHTML = '';
   }
 
   setMode(m: Mode) {
