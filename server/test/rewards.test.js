@@ -201,8 +201,14 @@ test('a top-up offers only the configured amounts, goes to Tamamo in base units,
   }
 });
 
-test('top-ups are off unless REWARD_TOPUPS lists amounts', async () => {
-  const app = await start(fakeTamamo());
+test('top-ups offer 1,000 / 5,000 / 25,000 by default, and REWARD_TOPUPS=off turns them off', async () => {
+  const on = await start(fakeTamamo());
+  try {
+    assert.deepEqual((await (await fetch(`${on.base}/api/rewards`, { headers: as42 })).json()).topups, ['1000', '5000', '25000']);
+  } finally {
+    await on.close();
+  }
+  const app = await start(fakeTamamo(), { REWARD_TOPUPS: 'off' });
   try {
     assert.deepEqual((await (await fetch(`${app.base}/api/rewards`, { headers: as42 })).json()).topups, []);
     assert.equal((await post(app.base, '/api/rewards/topup', { amount: '1000', wallet: 'UQ_w' })).status, 400);

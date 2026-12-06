@@ -86,11 +86,11 @@ export function createApp(env = process.env, options = {}) {
     // still apply on top: set them in the dashboard (Payments > Rewards).
     rewards: env.REWARDS === 'true',
     rewardSchedule: parseSchedule(env.REWARD_DAILY || '10,10,15,15,20,20,30'),
-    // Adding $TONFISH from the player's own wallet (Tamamo Rewards top-ups): off unless REWARD_TOPUPS
-    // lists the amounts offered, e.g. "1000,5000,25000". The tokens go straight into the rewards pool.
-    // Each top-up is one wallet transaction with its network fee, so keep the amounts well above the
-    // price of one supply pack. Needs TAMAMO_REWARDS_TOPUPS_ENABLED on Tamamo too.
-    topupAmounts: env.REWARD_TOPUPS ? parseSchedule(env.REWARD_TOPUPS) : null,
+    // Adding $TONFISH from the player's own wallet (Tamamo Rewards top-ups): the amounts offered,
+    // 1,000 / 5,000 / 25,000 unless REWARD_TOPUPS says otherwise ("off" turns them off). The tokens go
+    // straight into the rewards pool. Each top-up is one wallet transaction with its network fee, so
+    // keep the amounts well above the price of one supply pack. Shown only when Tamamo allows top-ups.
+    topupAmounts: env.REWARD_TOPUPS === 'off' ? null : parseSchedule(env.REWARD_TOPUPS || '1000,5000,25000'),
   };
   const secure = config.publicUrl.startsWith('https://');
   // Postgres when DATABASE_URL is set (production); otherwise a JSON file, for local development.
