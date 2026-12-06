@@ -17,7 +17,7 @@ const implementations = {
   postgres: async () => {
     const ledger = new PgLedger({ connectionString: DATABASE_URL });
     await ledger.ready;
-    await ledger.pool.query('truncate fishing_terrains.tamamo_events, fishing_terrains.purchases, fishing_terrains.open_payments');
+    await ledger.pool.query('truncate fishing_terrains.tamamo_events, fishing_terrains.purchases, fishing_terrains.open_payments, fishing_terrains.reward_checkins');
     return ledger;
   },
 };
@@ -85,6 +85,33 @@ for (const [name, open] of Object.entries(implementations)) {
       // the webhook arriving afterwards does not deliver it a second time
       assert.equal(await ledger.applyEvent(confirmed({ id: 'evt_7', paymentId: 'pay_7', externalProductId: 'tidecaller_rod' })), 'duplicate_payment');
       assert.deepEqual((await ledger.grantsFor('tg_1001')).map((g) => g.paymentId), ['pay_7']);
+    } finally {
+      await ledger.close();
+    }
+  });
+
+  test(`${name} ledger: an item bought with earned tokens is granted once, by its reference`, { skip }, async () => {
+    const ledger = await open();
+    try {
+      const reward = { playerId: 'tg_1001', item: 'kitsune_kasa', reference: 'spend:tg_1001:kitsune_kasa', amount: '20000000000', mode: 'live' };
+      assert.equal(await ledger.grantReward(reward), 'granted');
+      assert.equal(await ledger.grantReward(reward), 'duplicate_payment');
+      assert.deepEqual((await ledger.grantsFor('tg_1001')).map((g) => [g.paymentId, g.item]), [['reward:spend:tg_1001:kitsune_kasa', 'kitsune_kasa']]);
+      assert.equal(await ledger.grantReward({ ...reward, reference: 'spend:tg_1001:golden_rod', item: 'golden_rod' }), 'unknown_product');
+    } finally {
+      await ledger.close();
+    }
+  });
+
+  test(`${name} ledger: one check-in per player per day, and the latest one is remembered`, { skip }, async () => {
+    const ledger = await open();
+    try {
+      assert.equal(await ledger.lastCheckin('tg_1001'), null);
+      assert.equal(await ledger.recordCheckin({ playerId: 'tg_1001', day: '2026-12-01', streak: 1, amount: '10' }), true);
+      assert.equal(await ledger.recordCheckin({ playerId: 'tg_1001', day: '2026-12-02', streak: 2, amount: '10' }), true);
+      assert.equal(await ledger.recordCheckin({ playerId: 'tg_1001', day: '2026-12-02', streak: 9, amount: '99' }), false);
+      assert.deepEqual(await ledger.lastCheckin('tg_1001'), { day: '2026-12-02', streak: 2 });
+      assert.equal(await ledger.lastCheckin('tg_2002'), null);
     } finally {
       await ledger.close();
     }

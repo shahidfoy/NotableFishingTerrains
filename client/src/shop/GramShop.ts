@@ -126,6 +126,31 @@ export interface ShopView {
   busy: { item: string; currency: Currency; stage: ShopStage; text: string; done: boolean } | null;
   /** Sign-in with Telegram, for browser players (never shown inside the Mini App). */
   account: AccountView;
+  /** Earning the game's token from its rewards pool. Null: the server does not offer it. */
+  rewards: RewardsView | null;
+}
+
+/** An amount as Tamamo gives it: base units for sums, and how to show it. */
+export interface RewardAmount { units: string; display: string }
+
+export interface RewardsView {
+  /** Only Telegram players earn: anyone else is asked to sign in (`signIn`: the server can do that here). */
+  eligible: boolean;
+  signIn: boolean;
+  token: { symbol: string; decimals: number } | null;
+  balance: RewardAmount | null;
+  streak: number;
+  checkedInToday: boolean;
+  /** What the next check-in pays, in tokens (today's, or tomorrow's once today is done). */
+  nextReward: string;
+  minWithdrawal: RewardAmount | null;
+  withdrawalDelaySeconds: number;
+  /** Withdrawals asked for and not yet paid, or just paid. */
+  withdrawals: { id: string; status: string; amount: RewardAmount; availableAt?: string }[];
+  /** A request is under way: which one, so its button can say so. */
+  busy: 'checkin' | 'withdraw' | `spend:${string}` | null;
+  /** The last answer, for the player. */
+  note: { text: string; good: boolean } | null;
 }
 
 export interface AccountView {
@@ -154,6 +179,23 @@ interface ShopConfig {
   telegramLogin?: boolean;
 }
 
+const randomKey = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+
+/** The server's rewards refusals, in the player's words. */
+function rewardMessage(code: string | undefined, fallback: string | undefined): string {
+  switch (code) {
+    case 'ALREADY_CHECKED_IN': return 'You already checked in today. Come back tomorrow!';
+    case 'REWARD_POOL_EMPTY': return 'The rewards pool is empty right now. Try again later.';
+    case 'REWARD_CAP_REACHED': return "Today's rewards are all handed out. Come back tomorrow!";
+    case 'REWARD_BALANCE_TOO_LOW': return "You haven't earned enough for that yet.";
+    case 'WITHDRAWAL_TOO_SMALL': return 'Earn a little more before withdrawing.';
+    case 'ALREADY_OWNED': return 'You already own this item.';
+    case 'SIGN_IN_REQUIRED': return 'Sign in with Telegram to earn rewards.';
+    case 'REWARDS_DISABLED': case 'REWARD_POOL_NOT_FOUND': return 'Rewards are paused right now.';
+    default: return fallback && code === 'INVALID_REQUEST' ? fallback : 'Something went wrong. Try again in a moment.';
+  }
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class GramShop {
@@ -163,6 +205,7 @@ export class GramShop {
   readonly view: ShopView = {
     status: 'idle', note: '', mode: null, products: [], token: null, tokenLinkShown: false, owned: new Set(), wallet: null, busy: null,
     account: { available: false, name: stored(SESSION_KEY) ? stored(NAME_KEY) ?? '' : null, pending: null, note: '' },
+    rewards: null,
   };
   /** The view changed: redraw. */
   onChange: () => void = () => {};
@@ -235,6 +278,7 @@ export class GramShop {
       this.set({ status: 'ready', mode: tamamo.mode, products, token,
         account: { ...this.view.account, available: !tg && !!this.config.telegramLogin } });
       this.sync();
+      this.loadRewards();
     } catch (err) {
       console.warn('GRAM shop unavailable', err);
       this.set({ status: 'closed', note: "Couldn't reach the shop. Check your connection and try again." });
@@ -420,6 +464,7 @@ export class GramShop {
           storeValue(NAME_KEY, poll.firstName ?? '');
           this.setAccount({ name: poll.firstName ?? '', pending: null, note: '' });
           this.sync();
+          this.loadRewards();
           return;
         }
         if (poll.status === 'expired') break;
@@ -451,6 +496,7 @@ export class GramShop {
   signOut() {
     this.forgetSession('');
     this.sync();
+    this.loadRewards();
   }
 
   private forgetSession(note: string) {
@@ -461,6 +507,94 @@ export class GramShop {
 
   private setAccount(patch: Partial<AccountView>) {
     this.set({ account: { ...this.view.account, ...patch } });
+  }
+
+  // ---- rewards: earn the game's token ------------------------------------------------------
+
+  /** Read the player's rewards: balance, streak and today's check-in. Quietly leaves them hidden when off. */
+  async loadRewards() {
+    try {
+      const res = await fetch(`${API}/rewards`, { credentials: 'same-origin', headers: identity() });
+      if (!res.ok) return;
+      const r = (await res.json()) as Partial<RewardsView> & { enabled: boolean };
+      if (!r.enabled) return this.set({ rewards: null });
+      const keep = this.view.rewards;
+      this.set({ rewards: {
+        eligible: !!r.eligible, signIn: !!r.signIn, token: r.token ?? null, balance: r.balance ?? null,
+        streak: r.streak ?? 0, checkedInToday: !!r.checkedInToday, nextReward: r.nextReward ?? '',
+        minWithdrawal: r.minWithdrawal ?? null, withdrawalDelaySeconds: r.withdrawalDelaySeconds ?? 0,
+        withdrawals: r.withdrawals ?? [], busy: keep?.busy ?? null, note: keep?.note ?? null,
+      } });
+    } catch {
+      // offline, or an older server: no rewards panel
+    }
+  }
+
+  /** The daily check-in: pays the streak day's reward, once per day (UTC). */
+  checkIn() {
+    return this.rewardCall('checkin', '/rewards/checkin', {}, (out: { streak: number; credited: RewardAmount; balance: RewardAmount }) =>
+      `+${out.credited.display} ${this.rewardSymbol()}! Day ${out.streak} of your streak.`);
+  }
+
+  /** Pay for a shop item with earned tokens; it arrives like a purchase. */
+  spendEarned(item: string) {
+    const name = this.view.products.find((p) => p.externalProductId === item)?.name ?? item;
+    return this.rewardCall(`spend:${item}`, '/rewards/spend', { productId: item }, (out: { items: GramGrant[] }) => {
+      this.view.owned = new Set(out.items.map((g) => g.item));
+      this.onGrants(out.items);
+      return `${name} is yours!`;
+    });
+  }
+
+  /**
+   * Ask for the whole earned balance on chain, to the connected wallet: no address to type, so none
+   * to get wrong. Connects one first if needed.
+   */
+  async withdraw() {
+    const ton = (await this.loadSdk().catch(() => null)) && this.ton;
+    if (!ton) return this.rewardNote("Couldn't open your wallet. Try again.", false);
+    if (!ton.account) {
+      await ton.openModal().catch(() => {});
+      return this.rewardNote('Connect the wallet to send your tokens to, then tap Withdraw again.', true);
+    }
+    const { toUserFriendlyAddress } = await import('@tonconnect/ui');
+    const address = toUserFriendlyAddress(ton.account.address, ton.account.chain === '-3');
+    const delay = this.view.rewards?.withdrawalDelaySeconds ?? 0;
+    return this.rewardCall('withdraw', '/rewards/withdraw', { address }, (out: { withdrawal: { amount: RewardAmount } }) =>
+      `${out.withdrawal.amount.display} ${this.rewardSymbol()} is on its way to your wallet`
+        + (delay >= 3600 ? `, within about ${Math.round(delay / 3600)} hour${delay >= 7200 ? 's' : ''}.` : '.'));
+  }
+
+  private rewardSymbol() {
+    return this.view.rewards?.token?.symbol ?? 'tokens';
+  }
+
+  private rewardNote(text: string, good: boolean) {
+    if (this.view.rewards) this.set({ rewards: { ...this.view.rewards, note: { text, good } } });
+  }
+
+  /**
+   * One rewards request at a time. Each tap is its own attempt; the server still makes a day's
+   * check-in and a one-of-a-kind item count once, whatever arrives twice.
+   */
+  private async rewardCall<T>(busy: NonNullable<RewardsView['busy']>, path: string, body: object, done: (out: T) => string) {
+    const r = this.view.rewards;
+    if (!r || r.busy) return;
+    this.set({ rewards: { ...r, busy, note: null } });
+    let note: RewardsView['note'];
+    try {
+      const res = await fetch(`${API}${path}`, {
+        method: 'POST', credentials: 'same-origin',
+        headers: { ...identity(), 'Content-Type': 'application/json', 'Idempotency-Key': randomKey() },
+        body: JSON.stringify(body),
+      });
+      const out = await res.json().catch(() => ({}));
+      note = res.ok ? { text: done(out as T), good: true } : { text: rewardMessage(out.error, out.message), good: false };
+    } catch {
+      note = { text: "Couldn't reach the game server. Check your connection and try again.", good: false };
+    }
+    if (this.view.rewards) this.set({ rewards: { ...this.view.rewards, busy: null, note } });
+    await this.loadRewards();
   }
 
   /** "Get TONFISH": open the token's page, or, where no tab can be opened, show its link to copy. */

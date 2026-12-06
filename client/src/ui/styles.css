@@ -308,6 +308,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
   .gram-prices .btn { flex: 1 1 0; justify-content: center; }
 }
 .gram-link { padding: 8px 10px; }
+.gram-rewards { background: #fff6dc; }
+.gram-rewards .streak { display: flex; gap: 5px; list-style: none; margin: 6px 0 2px; padding: 0; }
+.gram-rewards .streak li { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--ink); background: #fff; }
+.gram-rewards .streak li.done { background: var(--gold); }
+.gram-rewards small.good { color: #2f7d4f; font-weight: 700; }
+.gram-rewards small.bad { color: #b3412e; font-weight: 700; }
+.gram-withdraw { padding: 6px 10px; }
+.btn.buy.earned { background: #2f7d4f; color: #fff; }
 .gram-account .gram-code { letter-spacing: .12em; font-size: 1.05em; }
 .gram-account .gram-url { margin-top: 4px; }
 .gram-url { width: 100%; box-sizing: border-box; font: inherit; font-size: 12.5px; padding: 6px 8px; border: 2px solid var(--ink); border-radius: 10px; background: #fff; user-select: all; -webkit-user-select: all; }

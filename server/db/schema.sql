@@ -106,3 +106,28 @@ create table if not exists {{schema}}.player_links (
   linked_at timestamptz not null default now()
 );
 create index if not exists player_links_player on {{schema}}.player_links (player_id);
+
+-- Items paid for with earned $TONFISH (Tamamo Rewards) are purchases too, source 'reward', keyed
+-- 'reward:<reference>'. Widen the check once; skipped when it already allows 'reward'.
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint c join pg_namespace n on n.oid = c.connamespace
+    where n.nspname = '{{schema}}' and c.conname = 'purchases_source_check'
+      and pg_get_constraintdef(c.oid) like '%reward%') then
+    alter table {{schema}}.purchases drop constraint if exists purchases_source_check;
+    alter table {{schema}}.purchases add constraint purchases_source_check
+      check (source in ('webhook', 'entitlement', 'reward'));
+  end if;
+end $$;
+
+-- Daily check-ins for Tamamo Rewards: one per player per UTC day, with the streak it continued.
+-- The Tamamo credit's reference is 'checkin:<player>:<day>', so a retry never pays twice.
+create table if not exists {{schema}}.reward_checkins (
+  player_id  text not null,                      -- 'tg_<telegram user id>': only Telegram players earn
+  day        date not null,
+  streak     integer not null,
+  amount     numeric(40, 0) not null,            -- base units credited
+  created_at timestamptz not null default now(),
+  primary key (player_id, day)
+);

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
-import { cannotGrant, purchaseFromEntitlement, purchaseFromEvent } from './ledger.js';
+import { cannotGrant, purchaseFromEntitlement, purchaseFromEvent, purchaseFromReward } from './ledger.js';
 
 const SCHEMA_SQL = readFileSync(new URL('../db/schema.sql', import.meta.url), 'utf8');
 export const DEFAULT_SCHEMA = 'fishing_terrains';
@@ -88,6 +88,26 @@ export class PgLedger {
          set payment_id = excluded.payment_id, idempotency_key = excluded.idempotency_key,
              expires_at = excluded.expires_at, created_at = now()`,
       [playerId, item, paymentId, idempotencyKey, expiresAt]);
+  }
+
+  async grantReward(reward) {
+    await this.ready;
+    return this.grant(this.pool, purchaseFromReward(reward));
+  }
+
+  async lastCheckin(playerId) {
+    await this.ready;
+    const { rows } = await this.pool.query(
+      `select day::text as day, streak from ${this.schema}.reward_checkins where player_id = $1 order by day desc limit 1`, [playerId]);
+    return rows[0] ? { day: rows[0].day, streak: rows[0].streak } : null;
+  }
+
+  async recordCheckin({ playerId, day, streak, amount }) {
+    await this.ready;
+    const { rowCount } = await this.pool.query(
+      `insert into ${this.schema}.reward_checkins (player_id, day, streak, amount) values ($1, $2, $3, $4)
+       on conflict (player_id, day) do nothing`, [playerId, day, streak, amount]);
+    return rowCount > 0;
   }
 
   close() {

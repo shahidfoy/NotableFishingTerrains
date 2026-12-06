@@ -50,6 +50,7 @@ Read them in this order.
 | `client/src/shop/GramShop.ts` | The client: lazy-loads `@tamamo/sdk` and `@tonconnect/ui`, `tamamo.getProducts()` for names and prices, `tamamo.purchase({ createPayment, onStage })`, then polls the server until the payment shows up. |
 | `client/src/data/gram.ts` | externalProductId → what the item gives in the game. The only game-specific table. |
 | `client/src/state/Store.ts` `deliverGram` | Applying server-listed purchases to the save exactly once per payment id. |
+| `server/src/rewards.js`, `app.js` `/api/rewards` | Earning the token: daily check-ins and streaks, spending earned tokens on items, withdrawals, through Tamamo's rewards API. |
 | `client/src/ui/Hud.ts` `gramHtml` | The shop tab: hats first, GRAM and $TONFISH prices side by side, player-friendly stage text, error messages from `error.playerMessage`, "Owned" from the server. |
 
 ## Decisions, and why
@@ -199,6 +200,29 @@ recorded under the id that paid; inventory merges them). The nonce is stored onl
 in ten minutes, is approved by the first Telegram account that taps Yes and is collected once, by
 the browser that started it. Sessions last 90 days and are signed with a key derived from the bot
 token. Buying while signed in is a web purchase: `TELEGRAM_PURCHASES` governs only the Mini App.
+
+**Earning $TONFISH by playing.** The game's rewards come from its Tamamo rewards pool (Tamamo 4.1,
+`docs/rewards-architecture.md` in Tamamo): a wallet of $TONFISH the developer holds and anyone can top
+up from the game's Tamamo page. Tamamo keeps the ledger, the caps and the withdrawal queue; this server
+only says who earned what (`server/src/rewards.js`, a thin client over `/api/v1/rewards`). Players:
+
+- **Check in daily.** `POST /api/rewards/checkin` pays the streak day's amount from `REWARD_DAILY`
+  (tokens, one per day of the streak, the last repeating; a missed UTC day resets it). The credit's
+  reference is `checkin:<player>:<day>`, so a double tap or two tabs credit once; the day is recorded
+  only after Tamamo agreed, so a refusal (pool empty, a cap reached) leaves today open to try again.
+- **Spend it in the shop.** Items with a token price get a **Use … earned** button once the balance
+  covers it. Tamamo takes the product's token price; the item is then delivered like a purchase
+  (`reward:<reference>` in the ledger). A one-of-a-kind item's reference is `spend:<player>:<item>`,
+  so however it is retried it is paid once.
+- **Withdraw.** The whole balance, to the connected TON wallet (no address to mistype). The developer
+  pays it from the pool wallet in the Tamamo dashboard after the pool's delay.
+
+Only Telegram players earn - in the Mini App, or signed in with Telegram in a browser. An anonymous
+browser id costs nothing to make, so it could farm check-ins by the thousand; a Telegram account is
+the one identity the server can check. Abuse limits live in Tamamo (per-player and whole-pool daily
+caps, a smallest withdrawal, the withdrawal delay) and every credit must be covered by what the pool
+wallet holds. To turn it on: deploy Tamamo with `TAMAMO_REWARDS_ENABLED=true`, set the pool up in
+Payments > Rewards and fund it, then `REWARDS=true` here.
 
 **Off unless configured.** Without `VITE_GRAM_SHOP_API` at build time the game is exactly the static
 site it was: the SDK and TON Connect sit in lazy chunks that are never fetched.

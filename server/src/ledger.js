@@ -22,6 +22,11 @@ import { isItem } from './catalog.js';
  *   latestPayment(playerId, item)       -> { paymentId, idempotencyKey, expiresAt } | null
  *   rememberPayment({ playerId, item, paymentId, idempotencyKey, expiresAt })
  *                                        the payment the next retry of this purchase should reuse
+ *   grantReward({ playerId, item, reference, amount, mode })
+ *                             -> like a purchase, for an item paid with earned $TONFISH (Tamamo Rewards);
+ *                                keyed 'reward:<reference>' so a retried spend delivers once
+ *   lastCheckin(playerId)     -> { day: 'YYYY-MM-DD', streak } | null
+ *   recordCheckin({ playerId, day, streak, amount })  -> false when that day was already recorded
  */
 
 /** Why a confirmed payment cannot be recorded as a purchase, or null when it can. */
@@ -40,6 +45,16 @@ export const purchaseFromEvent = (event) => ({
   eventId: event.id,
   amount: event.amount ?? null,
   mode: event.mode ?? null,
+});
+
+/** An item paid for with earned tokens: Tamamo moved nothing on chain, so there is no payment. */
+export const purchaseFromReward = ({ playerId, item, reference, amount, mode }) => ({
+  paymentId: `reward:${reference}`,
+  playerId,
+  item,
+  source: 'reward',
+  amount: amount ?? null,
+  mode: mode ?? null,
 });
 
 /** The purchase an un-revoked Tamamo entitlement describes. */
@@ -66,6 +81,7 @@ export class FileLedger {
       this.state = { events: {}, grants: {} };
     }
     this.state.open ??= {};
+    this.state.checkins ??= {};
   }
 
   /** Apply a VERIFIED Tamamo webhook event. Never call this with an unchecked body. */
@@ -104,6 +120,26 @@ export class FileLedger {
   async rememberPayment({ playerId, item, paymentId, idempotencyKey, expiresAt }) {
     this.state.open[`${playerId}|${item}`] = { paymentId, idempotencyKey, expiresAt };
     this.save();
+  }
+
+  async grantReward(reward) {
+    const outcome = this.grant(purchaseFromReward(reward));
+    if (outcome === 'granted') this.save();
+    return outcome;
+  }
+
+  async lastCheckin(playerId) {
+    const days = Object.keys(this.state.checkins[playerId] ?? {}).sort();
+    const day = days.at(-1);
+    return day ? { day, streak: this.state.checkins[playerId][day].streak } : null;
+  }
+
+  async recordCheckin({ playerId, day, streak, amount }) {
+    const mine = this.state.checkins[playerId] ??= {};
+    if (mine[day]) return false;
+    mine[day] = { streak, amount, at: new Date().toISOString() };
+    this.save();
+    return true;
   }
 
   async close() {}
