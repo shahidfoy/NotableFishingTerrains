@@ -159,6 +159,7 @@ export class Hud {
             <span data-pearlwrap><i class="ic">${icon.pearl}</i><b data-pearl>0</b></span>
             <span data-scalewrap><i class="ic">${icon.scale}</i><b data-scale>0</b></span>
             <span data-waterwrap><i class="ic">${icon.water}</i><b data-water>0</b></span>
+            <span data-tonfishwrap class="tonfish hidden" data-act="gramShop" title="TONFISH earned: tap to claim, spend or withdraw"><i class="ic">${icon.tonfish}</i><b data-tonfish>0</b></span>
           </div>
         </div>
         <button class="pill cooler" data-act="open" data-arg="bag"><i class="ic">${icon.cooler}</i><b data-cooler>0</b></button>
@@ -270,6 +271,12 @@ export class Hud {
     this.q('[data-rope]').textContent = String(d.mats.rope);
     this.q('[data-water]').textContent = `${d.water}/${this.store.waterCap}`;
     this.q('[data-waterwrap]').classList.toggle('hidden', this.store.waterCap === 0);
+    // earned $TONFISH, for players who can earn it (Telegram, with rewards on); tapping opens the GRAM shop
+    const earned = this.gram?.view.rewards;
+    const tonfish = earned?.eligible && earned.balance ? earned.balance.display : null;
+    this.q('[data-tonfishwrap]').classList.toggle('hidden', tonfish === null);
+    // shown only: Number() is fine for a label, never for amounts (those stay strings and BigInt)
+    if (tonfish !== null) this.q('[data-tonfish]').textContent = fmt(Number(tonfish));
     this.q('[data-cooler]').textContent = `${d.cooler.length}/${this.store.coolerCap}`;
     this.q('.pill.cooler').classList.toggle('full', d.cooler.length >= this.store.coolerCap);
     this.q('.sailmode').classList.toggle('hidden', !this.store.has('boathouse') && this.mode !== 'sail');
@@ -789,7 +796,7 @@ export class Hud {
   private rewardsHtml(r: RewardsView | null, canSignIn: boolean) {
     if (!r) return '';
     if (!r.eligible) {
-      return `<div class="row gram-rewards"><i class="ic big">${icon.coin}</i><div class="grow"><b>Earn tokens by playing</b><small>Check in every day and keep a streak going to earn the game's token. ${canSignIn ? 'Sign in with Telegram above to start.' : 'Play in Telegram to start.'}</small></div></div>`;
+      return `<div class="row gram-rewards"><i class="ic big">${icon.tonfish}</i><div class="grow"><b>Earn tokens by playing</b><small>Check in every day and keep a streak going to earn the game's token. ${canSignIn ? 'Sign in with Telegram above to start.' : 'Play in Telegram to start.'}</small></div></div>`;
     }
     const sym = esc(r.token?.symbol ?? '');
     const note = r.note ? `<small class="${r.note.good ? 'good' : 'bad'}">${esc(r.note.text)}</small>` : '';
@@ -808,7 +815,7 @@ export class Hud {
         : canWithdraw ? `Send what you've earned to your TON wallet.`
         : min > 0n ? `You can withdraw from ${esc(groupDigits(r.minWithdrawal!.display))} ${sym}.` : 'Earn some, then send it to your TON wallet.'}</small></div>`
       + `<button class="btn" data-act="gramWithdraw" ${!canWithdraw || r.busy ? 'disabled' : ''}>${r.busy === 'withdraw' ? 'Sending…' : 'Withdraw'}</button></div>`;
-    return `<div class="row gram-rewards"><i class="ic big">${icon.coin}</i><div class="grow"><b>${esc(groupDigits(r.balance?.display ?? '0'))} ${sym} earned</b>`
+    return `<div class="row gram-rewards"><i class="ic big">${icon.tonfish}</i><div class="grow"><b>${esc(groupDigits(r.balance?.display ?? '0'))} ${sym} earned</b>`
       + `<small>${r.streak > 0 ? `${r.streak}-day streak` : 'Check in every day to build a streak'} · spend it here or withdraw it</small><ol class="streak">${days}</ol>${note}</div>${checkin}</div>`
       + withdraw;
   }
