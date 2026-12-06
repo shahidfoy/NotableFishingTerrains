@@ -214,6 +214,15 @@ only says who earned what (`server/src/rewards.js`, a thin client over `/api/v1/
   covers it. Tamamo takes the product's token price; the item is then delivered like a purchase
   (`reward:<reference>` in the ledger). A one-of-a-kind item's reference is `spend:<player>:<item>`,
   so however it is retried it is paid once.
+- **Buy supply packs.** Wood, fiber, scrap, rope, metal and seed bags (`earnedOnly` in
+  `server/src/catalog.js`) are sold for earned tokens only, at a fixed `priceTokens` (100 $TONFISH for
+  100 wood, and so on), as often as the player likes; each tap's reference is
+  `spend:<player>:<item>:<attempt>`. A spend moves nothing on chain: the tokens stay in the pool wallet
+  for other players to earn, with no wallet prompt and no network fee. Paying for a pack from a wallet
+  would make no sense, because the ~0.05 GRAM of gas a jetton transfer needs would cost about 100 times
+  more than the pack. So `/api/shop/buy` refuses packs (`EARNED_ONLY`), and their GRAM price in Tamamo,
+  which every product needs, is only nominal. `npm run setup-products` creates them with their token
+  prices.
 - **Withdraw.** The whole balance, to the connected TON wallet (no address to mistype). The developer
   pays it from the pool wallet in the Tamamo dashboard after the pool's delay.
 

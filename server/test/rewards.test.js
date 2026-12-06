@@ -137,6 +137,26 @@ test('a daily check-in pays the streak day once, and spending delivers the item'
   }
 });
 
+test('a supply pack can be bought again and again from earned tokens, one spend per attempt', async () => {
+  const tamamo = fakeTamamo({ priceUnits: 100_000_000_000n });
+  const app = await start(tamamo);
+  try {
+    await tamamo.fetch('https://tamamo.test/api/v1/rewards/credits', { method: 'POST', body: JSON.stringify({ playerId: 'tg_42', amount: '250000000000', reference: 'extra' }) });
+    const buy = (key) => post(app.base, '/api/rewards/spend', { productId: 'wood_100' }, { ...as42, 'Idempotency-Key': key });
+    assert.equal((await buy('a1')).status, 200);
+    const again = await (await buy('a1')).json(); // a retry of the same tap pays nothing more
+    assert.equal(again.balance.units, '150000000000');
+    const second = await (await buy('a2')).json();
+    assert.equal(second.balance.units, '50000000000');
+    assert.deepEqual(second.items.map((g) => g.paymentId), ['reward:spend:tg_42:wood_100:a1', 'reward:spend:tg_42:wood_100:a2']);
+    const short = await buy('a3');
+    assert.equal(short.status, 409);
+    assert.equal((await short.json()).error, 'REWARD_BALANCE_TOO_LOW');
+  } finally {
+    await app.close();
+  }
+});
+
 test('a refused credit leaves the check-in open, and says why', async () => {
   const app = await start(fakeTamamo({ refuse: { path: '/api/v1/rewards/credits', code: 'REWARD_POOL_EMPTY', message: 'needs funding' } }));
   try {

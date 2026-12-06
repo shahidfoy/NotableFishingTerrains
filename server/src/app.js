@@ -556,6 +556,10 @@ export function createApp(env = process.env, options = {}) {
         }
         const productId = body.productId;
         if (!isItem(productId)) return send(res, 400, { error: 'INVALID_PRODUCT', message: 'Unknown item' });
+        // supply packs are paid from the earned balance only (POST /api/rewards/spend), never from a wallet
+        if (CATALOG[productId].earnedOnly) {
+          return send(res, 409, { error: 'EARNED_ONLY', message: 'This pack is bought with earned tokens only' });
+        }
         const currency = body.currency ?? 'GRAM';
         if (currency !== 'GRAM' && currency !== 'JETTON') {
           return send(res, 400, { error: 'INVALID_REQUEST', message: 'currency is GRAM or JETTON' });

@@ -9,6 +9,8 @@
 // TOKEN_REPRICE=true reprices products that already have one. Tamamo supplies the token's decimals
 // once it accepts the token (dashboard > Payments > Settings > Your token); before that, set
 // TOKEN_DECIMALS (9 for $TONFISH) and the prices are sent in base units instead.
+//
+// Supply packs (earnedOnly in src/catalog.js) always get their own priceTokens, TOKEN_PER_GRAM or not.
 import { readFile } from 'node:fs/promises';
 import { TamamoServer, TamamoError } from '@tamamo/sdk/server';
 import { CATALOG } from '../src/catalog.js';
@@ -65,6 +67,14 @@ for (const [externalProductId, item] of Object.entries(CATALOG)) {
     } else {
       throw error;
     }
+  }
+  // A supply pack has a fixed token price of its own (its GRAM price is only nominal).
+  if (item.priceTokens) {
+    if (!product.jettonPrice || process.env.TOKEN_REPRICE === 'true') {
+      const updated = await tamamo.products.update(externalProductId, priceInput(item.priceTokens));
+      console.log(`        ${externalProductId}: ${updated.jetton?.priceDisplay ?? item.priceTokens} ${updated.jetton?.symbol ?? 'tokens'} (earned tokens only)`);
+    }
+    continue;
   }
   // A USD-priced item uses what it costs in GRAM right now (priceGram is null without a fresh rate).
   if (perGram !== null && product.priceGram && (!product.jettonPrice || process.env.TOKEN_REPRICE === 'true')) {

@@ -9,7 +9,7 @@ import {
 } from '../data/content';
 import { ACHIEVEMENTS } from '../data/achievements';
 import { MAX_DOCK_TILES, dockBoatBonus as dockBoatOf, dockLuck as dockLuckOf } from '../data/grid';
-import { GRAM_ITEMS } from '../data/gram';
+import { GRAM_ITEMS, type GramItem } from '../data/gram';
 import { HAT_BY_ID, HATS, HatDef } from '../data/hats';
 import { ROD_SKIN_BY_ID } from '../data/rodSkins';
 import { RESIDENTS } from '../data/residents';
@@ -877,7 +877,12 @@ export class Hud {
         && p.jetton.symbol === rewards.token.symbol ? p.jetton : null;
       const affordable = !!earned && units(earned.priceDisplay, rewards!.token!.decimals) <= BigInt(rewards!.balance!.units);
       const spending = rewards?.busy === `spend:${id}`;
-      const prices = owned ? '<span class="max">Owned</span>' : `<div class="gram-prices">
+      // a supply pack: earned tokens only, so one button (greyed until the balance covers it) or how to earn
+      const supplyPrice = kind?.earnedOnly && p.jetton ? `${esc(groupDigits(p.jetton.priceDisplay))} ${esc(p.jetton.symbol)}` : '';
+      const prices = kind?.earnedOnly ? `<div class="gram-prices">${earned
+          ? `<button class="btn buy earned" data-act="gramSpendEarned" data-arg="${esc(id)}" ${!affordable || locked || rewards?.busy ? 'disabled' : ''}>${spending ? 'Paying…' : `Use ${supplyPrice}`}</button>`
+          : `<span class="need">${supplyPrice} · earned</span>`}</div>`
+        : owned ? '<span class="max">Owned</span>' : `<div class="gram-prices">
           ${earned && affordable ? `<button class="btn buy earned" data-act="gramSpendEarned" data-arg="${esc(id)}" ${locked || rewards?.busy ? 'disabled' : ''}>${spending ? 'Paying…' : `Use ${esc(groupDigits(earned.priceDisplay))} earned`}</button>` : ''}
           ${tokenPrice ? `<button class="btn buy token" data-act="gramBuyToken" data-arg="${esc(id)}" ${locked ? 'disabled' : ''}>${esc(groupDigits(tokenPrice.priceDisplay))} ${esc(tokenPrice.symbol)}<span class="deal">Best price</span></button>` : ''}
           <button class="btn buy" data-act="gramBuy" data-arg="${esc(id)}" ${locked ? 'disabled' : ''}>${esc(gramPrice(p))}</button>
@@ -886,13 +891,25 @@ export class Hud {
       const hat = kind?.hat ? HAT_BY_ID[kind.hat] : undefined;
       const pic = p.imageUrl ? `<img class="gram-pic" src="${esc(p.imageUrl)}" alt="" loading="lazy" width="48" height="48" />`
         : hat ? `<span class="gram-pic swatch-pic" style="background:${hat.color}"><i class="ic">${icon.hat}</i></span>`
-        : `<i class="ic big">${kind?.hat || kind?.hats ? icon.hat : kind?.rodSkin ? icon.rod : kind?.mats?.scale ? icon.scale : icon.bag}</i>`;
+        : `<i class="ic big">${kind?.hat || kind?.hats ? icon.hat : kind?.rodSkin ? icon.rod : packIcon(kind)}</i>`;
       return `<div class="row gram-item${owned ? ' owned' : ''}">${pic}<div class="grow"><b>${esc(p.name)}</b><small>${esc(p.description ?? '')}</small></div>${prices}</div>`;
     };
+    // a pack of one material shows that material; seeds only, the seed; anything mixed, a bag
+    function packIcon(kind: GramItem | undefined) {
+      const mats = Object.keys(kind?.mats ?? {});
+      const one: Record<string, string> = { wood: icon.wood, fiber: icon.fiber, scrap: icon.scrap, rope: icon.rope, metal: icon.metal, scale: icon.scale };
+      if (mats.length === 1 && !kind?.seeds && one[mats[0]]) return one[mats[0]];
+      return !mats.length && kind?.seeds ? icon.seed : icon.bag;
+    }
     const isHat = (p: ShopProduct) => { const k = GRAM_ITEMS[p.externalProductId]; return !!(k?.hat || k?.hats); };
-    const hats = v.products.filter(isHat), other = v.products.filter((p) => !isHat(p));
-    const section = (title: string, list: ShopProduct[]) => list.length ? `<h2 class="gram-h">${title}</h2>${list.map(card).join('')}` : '';
-    const shelves = section('Hats', hats) + section('Gear &amp; supplies', other);
+    const isSupply = (p: ShopProduct) => !!GRAM_ITEMS[p.externalProductId]?.earnedOnly;
+    const hats = v.products.filter(isHat), other = v.products.filter((p) => !isHat(p) && !isSupply(p));
+    // a pack without a token price yet, or with rewards off, cannot be bought at all: leave it off the shelf
+    const supplies = rewards ? v.products.filter((p) => isSupply(p) && p.jetton) : [];
+    const section = (title: string, list: ShopProduct[], note = '') => list.length ? `<h2 class="gram-h">${title}</h2>${note}${list.map(card).join('')}` : '';
+    const sym = esc(supplies[0]?.jetton?.symbol ?? '');
+    const supplyNote = `<p class="note">Paid from the ${sym} you earn by playing: no wallet, no network fee. What you spend goes back into the game's reward pool for other players to earn.${rewards?.eligible ? '' : ` ${rewards?.signIn || v.account.available ? 'Sign in with Telegram' : 'Play in Telegram'} to start earning.`}</p>`;
+    const shelves = section('Hats', hats) + section('Gear &amp; supplies', other) + section(`Supplies for earned ${sym}`, supplies, supplyNote);
     return intro + account + this.rewardsHtml(v.rewards, v.account.available) + wallet + (shelves || '<p class="note">Nothing on the shelves right now.</p>')
       + `<p class="note">Payments by Tamamo. Coins and pearls are never for sale — those come from fishing. USD prices are paid in GRAM at the current rate.${token ? ` Paying in ${esc(token.symbol)} needs a little GRAM in the wallet for the network fee (most of it comes back).` : ''}</p>`
       + panel;
