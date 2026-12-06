@@ -18,7 +18,7 @@ import { AchievementSync } from '../state/AchievementSync';
 import type { Achievement } from '../data/achievements';
 import { createSaveService, saveOk } from '../state/SaveService';
 import { Store, Structure, defaultSave } from '../state/Store';
-import { haptic, openExternal } from '../telegram';
+import { haptic } from '../telegram';
 import { Hud, Mode, Pin, SheetKind } from '../ui/Hud';
 import { icon } from '../ui/icons';
 import { Particles, Ripples } from '../world/Effects';
@@ -686,7 +686,10 @@ export class Game {
       case 'rodSkin': r = s.setRodSkin(arg!); break;
       case 'gramBuy': this.gram?.buy(arg!); haptic.impact('light'); return;
       case 'gramBuyToken': this.gram?.buy(arg!, 'JETTON'); haptic.impact('light'); return;
-      case 'gramGetToken': if (this.gram?.view.token) openExternal(this.gram.view.token.url); return;
+      case 'gramGetToken': this.gram?.getToken(); return;
+      case 'gramCopyTokenLink':
+        this.gram?.copyTokenLink().then((ok) => this.hud.toast(ok ? 'Link copied' : 'Copy the link from the box', ok ? 'good' : 'info'));
+        return;
       case 'gramDismiss': this.gram?.dismiss(); return;
       case 'gramRetry': this.gram?.retry(); return;
       case 'gramSwitchWallet': this.gram?.switchWallet(); return;

@@ -23,7 +23,7 @@
 import type { Product, PurchaseStage, Tamamo, TamamoError as TamamoErrorType } from '@tamamo/sdk';
 import type { TonConnectUI } from '@tonconnect/ui';
 import type { GramGrant } from '../data/gram';
-import { tg } from '../telegram';
+import { copyText, openExternal, tg } from '../telegram';
 
 /** Where the shop server is mounted, e.g. "/api" (same origin, so its cookie just works). */
 const API = (import.meta.env.VITE_GRAM_SHOP_API as string | undefined)?.replace(/\/$/, '');
@@ -85,6 +85,8 @@ export interface ShopView {
   products: ShopProduct[];
   /** The game's token, when the shop takes it: its symbol and where to get some. Null: GRAM only. */
   token: { symbol: string; url: string } | null;
+  /** "Get TONFISH" could not open a tab here (Tamamo's player allows none): show the link instead. */
+  tokenLinkShown: boolean;
   /** Item ids the server says this player has paid for. */
   owned: Set<string>;
   /** The connected wallet's name, or null while none is connected. */
@@ -112,7 +114,7 @@ export class GramShop {
   /** Built with a shop server, and (inside Telegram) built to sell there too. */
   static readonly available = !!API && (!tg || IN_TELEGRAM);
 
-  readonly view: ShopView = { status: 'idle', note: '', mode: null, products: [], token: null, owned: new Set(), wallet: null, busy: null };
+  readonly view: ShopView = { status: 'idle', note: '', mode: null, products: [], token: null, tokenLinkShown: false, owned: new Set(), wallet: null, busy: null };
   /** The view changed: redraw. */
   onChange: () => void = () => {};
   /** The server listed purchases: deliver whichever this save has not had yet. */
@@ -324,6 +326,17 @@ export class GramShop {
       body: JSON.stringify({ ...failure, wallet: this.view.wallet, walletEvent: this.walletEvent,
         platform: tg ? `telegram-${tg.platform ?? 'unknown'}` : `browser-${device}` }),
     }).catch(() => undefined);
+  }
+
+  /** "Get TONFISH": open the token's page, or, where no tab can be opened, show its link to copy. */
+  getToken() {
+    if (!this.view.token) return;
+    if (!openExternal(this.view.token.url)) this.set({ tokenLinkShown: true });
+  }
+
+  /** Copy the token page's link. Resolves whether it worked, for the toast. */
+  copyTokenLink() {
+    return this.view.token ? copyText(this.view.token.url) : Promise.resolve(false);
   }
 
   /** Close the finished purchase panel. */
