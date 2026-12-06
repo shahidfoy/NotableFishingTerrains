@@ -196,6 +196,7 @@ function rewardMessage(code: string | undefined, fallback: string | undefined): 
     case 'REWARDS_DISABLED': case 'REWARD_POOL_NOT_FOUND': return 'Rewards are paused right now.';
     case 'INSUFFICIENT_BALANCE': return "Your wallet doesn't hold that much yet. Nothing was sent.";
     case 'REWARD_TOPUPS_DISABLED': return 'Adding tokens from a wallet is paused right now.';
+    case 'PRICE_UNAVAILABLE': return "There's no token price for this right now. Try again in a moment — nothing was spent.";
     default: return fallback && code === 'INVALID_REQUEST' ? fallback : 'Something went wrong. Try again in a moment.';
   }
 }
@@ -379,6 +380,8 @@ export class GramShop {
         // checked before the wallet is asked (@tamamo/sdk 1.4.0), so no gas was spent and nothing charged
         : code === 'INSUFFICIENT_BALANCE' ? `Not enough ${symbol} in this wallet. Tap "Get ${symbol}", or pay with GRAM. Nothing was charged.`
         : code === 'CURRENCY_UNAVAILABLE' || code === 'JETTONS_DISABLED' ? `This one can't be paid in ${symbol} right now. Pay with GRAM instead — nothing was charged.`
+        // its token price follows GRAM at the pool price, and there is no usable pool price this moment
+        : code === 'PRICE_UNAVAILABLE' && currency === 'JETTON' ? `There's no ${symbol} price right now. Try again in a moment, or pay with GRAM — nothing was charged.`
         : code === 'ALREADY_OWNED' ? 'You already own this one.'
         : code === 'SHOP_NOT_CONFIGURED' || code === 'TELEGRAM_PURCHASES_DISABLED' ? 'The shop is closed right now. Nothing was charged.'
         : code === 'AUTHENTICATION_REQUIRED' ? 'We could not confirm your Telegram account. Reopen the game and try again.'

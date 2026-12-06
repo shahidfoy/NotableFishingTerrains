@@ -39,3 +39,12 @@ test('a second run with everything in place changes nothing', async () => {
   assert.deepEqual(await ensureSupplyPacks(tamamo), []);
   assert.deepEqual(tamamo.calls, []);
 });
+
+test('a pack priced as a discount off GRAM is left alone, even before it was marked', async () => {
+  const tamamo = fakeTamamo([
+    { externalProductId: 'starter_kit', jettonPrice: '318000000000000', jettonPricing: 'discount', jettonDiscountPercent: '25', status: 'active', metadata: {} },
+    { externalProductId: 'wood_100', jettonPrice: null, jettonPricing: 'discount', jettonDiscountPercent: '50', status: 'active', metadata: { supplyPack: '1' } },
+  ]);
+  await ensureSupplyPacks(tamamo);
+  assert.ok(!tamamo.calls.some((c) => c[1] === 'starter_kit' || c[1] === 'wood_100'), 'the discount is kept');
+});
