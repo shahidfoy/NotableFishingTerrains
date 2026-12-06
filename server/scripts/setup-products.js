@@ -11,6 +11,10 @@
 // TOKEN_DECIMALS (9 for $TONFISH) and the prices are sent in base units instead.
 //
 // Supply packs (earnedOnly in src/catalog.js) always get their own priceTokens, TOKEN_PER_GRAM or not.
+//
+// A product whose token price is set in the dashboard as "% off GRAM" (Tamamo 4.3.0) is never
+// repriced here, not even with TOKEN_REPRICE=true: Tamamo already keeps it that much cheaper than
+// GRAM at the market price, which is what TOKEN_PER_GRAM only approximates.
 import { readFile } from 'node:fs/promises';
 import { TamamoServer, TamamoError } from '@tamamo/sdk/server';
 import { CATALOG } from '../src/catalog.js';
@@ -67,6 +71,10 @@ for (const [externalProductId, item] of Object.entries(CATALOG)) {
     } else {
       throw error;
     }
+  }
+  if (product.jettonPricing === 'discount') {
+    console.log(`        ${externalProductId}: ${product.jettonDiscountPercent}% off GRAM in tokens, left as it is`);
+    continue;
   }
   // A supply pack has a fixed token price of its own (its GRAM price is only nominal).
   if (item.priceTokens) {

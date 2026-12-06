@@ -327,9 +327,12 @@ export function createApp(env = process.env, options = {}) {
     const code = error.code ?? 'INTERNAL_ERROR';
     const client = ['REWARD_CAP_REACHED', 'REWARD_POOL_EMPTY', 'REWARD_BALANCE_TOO_LOW', 'WITHDRAWAL_TOO_SMALL',
       'CURRENCY_UNAVAILABLE', 'INVALID_REQUEST', 'INVALID_PRODUCT', 'IDEMPOTENCY_KEY_REUSED', 'INSUFFICIENT_BALANCE',
-      'TOPUP_NOT_FOUND'];
+      'TOPUP_NOT_FOUND', 'PRICE_UNAVAILABLE'];
     if (!client.includes(code)) log.warn(`Rewards call failed: ${code} ${error.message}`);
-    const status = client.includes(code) ? (code === 'INVALID_REQUEST' || code === 'INVALID_PRODUCT' ? 400 : code === 'TOPUP_NOT_FOUND' ? 404 : 409)
+    // PRICE_UNAVAILABLE: an item priced as a discount off GRAM, with no pool price to convert it at
+    // right now. Nothing was spent and a retry may work: 503.
+    const status = client.includes(code) ? (code === 'INVALID_REQUEST' || code === 'INVALID_PRODUCT' ? 400 : code === 'TOPUP_NOT_FOUND' ? 404
+      : code === 'PRICE_UNAVAILABLE' ? 503 : 409)
       : code === 'REWARD_POOL_NOT_FOUND' || code === 'REWARDS_DISABLED' || code === 'REWARD_TOPUPS_DISABLED' ? 503 : 502;
     return send(res, status, { error: code, message: error.message });
   }
@@ -675,8 +678,9 @@ export function createApp(env = process.env, options = {}) {
         } catch (error) {
           const code = error instanceof TamamoError ? error.code : 'INTERNAL_ERROR';
           log.warn(`Could not create a payment for ${productId}: ${code} ${error.message}`);
-          // PRICE_UNAVAILABLE: a USD-priced item with no fresh GRAM rate. Nothing was created; the
-          // player can simply try again, so say so with a 503 rather than blaming Tamamo.
+          // PRICE_UNAVAILABLE: a USD-priced item with no fresh GRAM rate, or a token price set as a
+          // discount off GRAM with no usable pool price. Nothing was created; the player can try
+          // again (or pay with GRAM), so say so with a 503 rather than blaming Tamamo.
           // CURRENCY_UNAVAILABLE / JETTONS_DISABLED: Tamamo does not (yet) take the token for this item
           // or mode. The GRAM price still works, so the shop says so instead of failing.
           const status = code === 'PRICE_UNAVAILABLE' ? 503 : code === 'CURRENCY_UNAVAILABLE' || code === 'JETTONS_DISABLED' ? 409 : 502;
