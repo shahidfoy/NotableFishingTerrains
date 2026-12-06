@@ -16,7 +16,7 @@ const implementations = {
   postgres: async () => {
     const ledger = new PgLedger({ connectionString: DATABASE_URL });
     await ledger.ready;
-    await ledger.pool.query('truncate fishing_terrains.bot_users, fishing_terrains.achievements, fishing_terrains.bot_broadcasts');
+    await ledger.pool.query('truncate fishing_terrains.bot_users, fishing_terrains.achievements, fishing_terrains.bot_broadcasts, fishing_terrains.web_logins, fishing_terrains.player_links');
     return { store: new PgBotStore(ledger), close: () => ledger.close() };
   },
 };
@@ -44,6 +44,35 @@ for (const [name, open] of Object.entries(implementations)) {
       assert.ok((await store.getUser(1)).blockedAt);
       await store.upsertUser({ id: 1, started: true }); // pressed /start again: unblocked
       assert.equal((await store.getUser(1)).blockedAt, null);
+    } finally {
+      await close();
+    }
+  });
+
+  test(`${name} bot store: web sign-ins are approved by one account and claimed once`, { skip }, async () => {
+    const { store, close } = await open();
+    try {
+      const soon = new Date(Date.now() + 60_000).toISOString();
+      await store.createLogin({ nonceHash: 'h1', code: '0420', webPlayer: 'p_a', expiresAt: soon });
+      assert.equal((await store.getLogin('h1')).telegramId, null);
+      assert.equal(await store.claimLogin('h1', 'p_a'), null, 'not approved yet');
+      assert.equal(await store.approveLogin('h1', 42), true);
+      assert.equal(await store.approveLogin('h1', 42), true, 'the same account again is fine');
+      assert.equal(await store.approveLogin('h1', 66), false, 'another account cannot take it over');
+      assert.equal(await store.claimLogin('h1', 'p_other'), null, 'only the browser that started it');
+      assert.equal(await store.claimLogin('h1', 'p_a'), 42);
+      assert.equal(await store.claimLogin('h1', 'p_a'), null, 'once');
+      assert.equal(await store.approveLogin('h1', 42), false, 'claimed');
+
+      await store.createLogin({ nonceHash: 'h2', code: '1111', webPlayer: 'p_b', expiresAt: new Date(Date.now() - 1000).toISOString() });
+      assert.equal(await store.approveLogin('h2', 42), false, 'expired');
+      assert.equal(await store.getLogin('nope'), null);
+
+      await store.linkPlayer('p_a', 'tg_42');
+      await store.linkPlayer('p_a', 'tg_66'); // first link wins
+      await store.linkPlayer('p_c', 'tg_42');
+      assert.deepEqual((await store.aliasesOf('tg_42')).sort(), ['p_a', 'p_c']);
+      assert.deepEqual(await store.aliasesOf('tg_66'), []);
     } finally {
       await close();
     }

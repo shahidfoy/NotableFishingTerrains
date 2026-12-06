@@ -691,6 +691,13 @@ export class Game {
         this.gram?.copyTokenLink().then((ok) => this.hud.toast(ok ? 'Link copied' : 'Copy the link from the box', ok ? 'good' : 'info'));
         return;
       case 'gramDismiss': this.gram?.dismiss(); return;
+      case 'gramSignIn': this.gram?.signIn(); return;
+      case 'gramSignInOpen': this.gram?.openSignInLink(); return;
+      case 'gramSignInCopy':
+        this.gram?.copySignInLink().then((ok) => this.hud.toast(ok ? 'Link copied' : 'Copy the link from the box', ok ? 'good' : 'info'));
+        return;
+      case 'gramSignInCancel': this.gram?.cancelSignIn(); return;
+      case 'gramSignOut': this.gram?.signOut(); return;
       case 'gramRetry': this.gram?.retry(); return;
       case 'gramSwitchWallet': this.gram?.switchWallet(); return;
       case 'playAs': return this.playAs(arg ?? '');

@@ -84,3 +84,25 @@ create table if not exists {{schema}}.bot_broadcasts (
   failed          integer not null default 0,
   lease_until     timestamptz
 );
+
+-- Web sign-in with Telegram (src/auth.js): a browser asks to sign in, the player confirms in the bot.
+-- Only the nonce's hash is kept: until claimed, the nonce itself is a bearer secret.
+create table if not exists {{schema}}.web_logins (
+  nonce_hash  text primary key,
+  code        text not null,                     -- shown in the browser and in the bot, to compare
+  web_player  text not null,                     -- the browser's anonymous id that started it
+  telegram_id bigint,                            -- who confirmed it in the bot
+  expires_at  timestamptz not null,
+  approved_at timestamptz,
+  claimed_at  timestamptz,                       -- the browser collected its session: once only
+  created_at  timestamptz not null default now()
+);
+
+-- A browser's anonymous id (p_...) that signed in with Telegram, so what it bought before follows
+-- the player's tg_<id>. One owner per alias, first sign-in wins.
+create table if not exists {{schema}}.player_links (
+  alias     text primary key,
+  player_id text not null,
+  linked_at timestamptz not null default now()
+);
+create index if not exists player_links_player on {{schema}}.player_links (player_id);

@@ -5,6 +5,7 @@ import { CATALOG, isItem } from './catalog.js';
 import { FileLedger } from './ledger.js';
 import { PgLedger, pgOptions } from './pg-ledger.js';
 import { telegramUser, telegramUserId } from './telegram.js';
+import { NONCE, hashNonce, newLogin, sessionTelegramId, signSession } from './auth.js';
 import { isAchievement } from './bot/achievements.js';
 import { loadAnnouncements } from './bot/announcements.js';
 import { TelegramApi } from './bot/api.js';
@@ -30,6 +31,11 @@ import { FileBotStore, PgBotStore } from './bot/store.js';
  *   POST /api/achievements                   the game reports what this Telegram player has earned;
  *                                            new ones are recorded and the bot messages the player
  *   GET  /api/health                         for the host's health check
+ *
+ * and sign-in with Telegram for players outside the Mini App (src/auth.js), with the bot:
+ *
+ *   POST /api/auth/telegram/start            a t.me link to the bot and a code to show
+ *   POST /api/auth/telegram/poll             {nonce}: pending, or a session token once confirmed
  *
  * Everything sits under /api so the game's static host can route that prefix here and serve the
  * game itself, keeping one origin (and so a plain first-party cookie) for both.
@@ -62,6 +68,8 @@ export function createApp(env = process.env, options = {}) {
     // Settings > Your token). TOKEN_URL is where the shop sends players who have none.
     tokenPayments: env.TOKEN_PAYMENTS === 'true',
     tokenUrl: env.TOKEN_URL || 'https://tamamogram.com/token/EQDvZinjs0In-011JT-cg2K12XzgZU3s-KphV1X7XyzmgWma',
+    // The bot's @username, for sign-in links (t.me/<username>?start=login_...).
+    botUsername: (env.TELEGRAM_BOT_USERNAME || 'NotableFishingTerrainsBot').replace(/^@/, ''),
   };
   const secure = config.publicUrl.startsWith('https://');
   // Postgres when DATABASE_URL is set (production); otherwise a JSON file, for local development.
@@ -93,6 +101,13 @@ export function createApp(env = process.env, options = {}) {
       const id = telegramUserId(String(initData), config.botToken);
       return id === null ? null : `tg_${id}`;
     }
+    // Signed in with Telegram in a browser: the same tg_ id as in the Mini App. A token that no
+    // longer checks out (expired, or the bot token was rotated) is a 401, so the game drops it.
+    const session = req.headers['x-player-session'];
+    if (session) {
+      const id = sessionTelegramId(String(session), config.botToken);
+      return id === null ? null : `tg_${id}`;
+    }
     // The game keeps the id beside its save and sends it back: inside the Tamamo iframe the cookie
     // below never comes back (a cross-site frame), so it alone made every request a new player.
     // The id is the same unguessable bearer value as the cookie, and a cross-site page cannot send a
@@ -114,19 +129,42 @@ export function createApp(env = process.env, options = {}) {
    * alone answers.
    */
   async function inventory(playerId) {
+    const ids = await playerIds(playerId);
     if (tamamo) {
       try {
-        for (const entitlement of await tamamo.entitlements.list({ playerId })) {
-          if (await ledger.restore(entitlement)) {
-            log.info(`Delivered ${entitlement.paymentId} (${entitlement.externalProductId}) from Tamamo's entitlements; the webhook has not arrived yet`);
-            await warnIfPaidTwice(playerId, entitlement.externalProductId);
+        for (const id of ids) {
+          for (const entitlement of await tamamo.entitlements.list({ playerId: id })) {
+            if (await ledger.restore(entitlement)) {
+              log.info(`Delivered ${entitlement.paymentId} (${entitlement.externalProductId}) from Tamamo's entitlements; the webhook has not arrived yet`);
+              await warnIfPaidTwice(id, entitlement.externalProductId);
+            }
           }
         }
       } catch (error) {
         log.warn(`Could not read entitlements, answering from the ledger: ${error.message}`);
       }
     }
-    return ledger.grantsFor(playerId);
+    return (await Promise.all(ids.map((id) => ledger.grantsFor(id)))).flat();
+  }
+
+  /**
+   * The player and every browser id that signed in as them (src/auth.js), whose purchases are
+   * theirs too. Purchases stay recorded under the id that paid - Tamamo's entitlements say so, and
+   * rewriting them would break the backstop - and are merged when read.
+   */
+  async function playerIds(playerId) {
+    if (!botStore || !playerId.startsWith('tg_')) return [playerId];
+    try {
+      return [playerId, ...await botStore.aliasesOf(playerId)];
+    } catch (error) {
+      log.warn(`Could not read linked ids for ${playerId}: ${error.message}`);
+      return [playerId];
+    }
+  }
+
+  async function ownsAny(playerId, item) {
+    for (const id of await playerIds(playerId)) if (await ledger.owns(id, item)) return true;
+    return false;
   }
 
   /**
@@ -159,6 +197,18 @@ export function createApp(env = process.env, options = {}) {
       release();
       if (buyLocks.get(key) === chained) buyLocks.delete(key);
     };
+  }
+
+  /** At most 10 sign-in links per browser per 10 minutes: each writes a row and invites a bot message. */
+  const logins = new Map();
+  function loginAllowed(webPlayer) {
+    const now = Date.now();
+    const recent = (logins.get(webPlayer) ?? []).filter((t) => now - t < 10 * 60_000);
+    if (recent.length >= 10) return false;
+    recent.push(now);
+    logins.set(webPlayer, recent);
+    if (logins.size > 10_000) logins.delete(logins.keys().next().value);
+    return true;
   }
 
   /** At most 20 failure reports per player per 10 minutes, so a looping client cannot flood the log. */
@@ -274,6 +324,64 @@ export function createApp(env = process.env, options = {}) {
           items: Object.keys(CATALOG),
           // whether to offer the token price at all; which token and what it costs come from Tamamo
           token: config.tokenPayments ? { url: config.tokenUrl } : null,
+          // sign-in with Telegram for browser players: needs the bot running to receive the /start
+          telegramLogin: Boolean(bot),
+        });
+      }
+
+      // ---- Sign in with Telegram, for players outside the Mini App -------------------------------
+      if (req.method === 'POST' && url.pathname === '/api/auth/telegram/start') {
+        if (!bot) return send(res, 404, { error: 'NOT_FOUND' });
+        if (!String(req.headers['content-type']).startsWith('application/json')) {
+          return send(res, 415, { error: 'INVALID_REQUEST', message: 'Send JSON' });
+        }
+        const webPlayer = player(req, res);
+        if (!webPlayer || webPlayer.startsWith('tg_')) {
+          return send(res, 409, { error: 'ALREADY_SIGNED_IN', message: 'You are already signed in with Telegram' });
+        }
+        if (!loginAllowed(webPlayer)) return send(res, 429, { error: 'RATE_LIMITED', message: 'Too many sign-in attempts. Wait a few minutes.' });
+        const login = newLogin();
+        await botStore.createLogin({ nonceHash: login.nonceHash, code: login.code, webPlayer, expiresAt: login.expiresAt });
+        return send(res, 200, {
+          nonce: login.nonce,
+          code: login.code,
+          url: `https://t.me/${config.botUsername}?start=login_${login.nonce}`,
+          expiresAt: login.expiresAt,
+          playerId: webPlayer,
+        });
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/auth/telegram/poll') {
+        if (!bot) return send(res, 404, { error: 'NOT_FOUND' });
+        if (!String(req.headers['content-type']).startsWith('application/json')) {
+          return send(res, 415, { error: 'INVALID_REQUEST', message: 'Send JSON' });
+        }
+        let body;
+        try {
+          body = JSON.parse((await readBody(req, 1024)) || '{}');
+        } catch {
+          return send(res, 400, { error: 'INVALID_REQUEST', message: 'Body is not JSON' });
+        }
+        if (!NONCE.test(String(body.nonce ?? ''))) return send(res, 400, { error: 'INVALID_REQUEST', message: 'nonce is required' });
+        const webPlayer = player(req, res);
+        const nonceHash = hashNonce(body.nonce);
+        const login = await botStore.getLogin(nonceHash);
+        // Only the browser that started the sign-in may collect it.
+        if (!login || login.webPlayer !== webPlayer || login.claimedAt || Date.parse(login.expiresAt) < Date.now()) {
+          return send(res, 200, { status: 'expired' });
+        }
+        if (login.telegramId === null) return send(res, 200, { status: 'pending' });
+        const telegramId = await botStore.claimLogin(nonceHash, webPlayer);
+        if (telegramId === null) return send(res, 200, { status: 'expired' });
+        const playerId = `tg_${telegramId}`;
+        await botStore.linkPlayer(webPlayer, playerId);
+        const user = await botStore.getUser(telegramId).catch(() => null);
+        log.info(`Web sign-in: ${webPlayer} is now ${playerId}`);
+        return send(res, 200, {
+          status: 'signed_in',
+          session: signSession(telegramId, config.botToken),
+          playerId,
+          firstName: user?.firstName ?? '',
         });
       }
 
@@ -297,7 +405,9 @@ export function createApp(env = process.env, options = {}) {
         const playerId = player(req, res);
         if (!playerId) return send(res, 401, { error: 'AUTHENTICATION_REQUIRED', message: 'Telegram sign-in could not be verified' });
         // Inventory stays open to Telegram players either way, so turning sales off never strands a purchase.
-        if (playerId.startsWith('tg_') && !config.telegramPurchases) {
+        // The rule is about selling inside the Mini App (Telegram's terms), so it follows initData: a
+        // player signed in with Telegram in a browser is a tg_ id buying on the web.
+        if (req.headers['x-telegram-init-data'] && !config.telegramPurchases) {
           return send(res, 403, { error: 'TELEGRAM_PURCHASES_DISABLED', message: 'GRAM purchases are not enabled inside Telegram' });
         }
         let body;
@@ -318,7 +428,7 @@ export function createApp(env = process.env, options = {}) {
         // A GRAM payment is created exactly as before the token existed, so its idempotency key still
         // matches the same request (Tamamo refuses a key replayed with a different body).
         const request = currency === 'JETTON' ? { productId, playerId, currency } : { productId, playerId };
-        if (CATALOG[productId].once && await ledger.owns(playerId, productId)) {
+        if (CATALOG[productId].once && await ownsAny(playerId, productId)) {
           return send(res, 409, { error: 'ALREADY_OWNED', message: 'You already own this item' });
         }
         // One at a time per player and item: two taps (or two tabs) at once would otherwise both find

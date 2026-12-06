@@ -16,7 +16,7 @@ import { RESIDENTS } from '../data/residents';
 import { ENGINES, HOLDS, HULLS, SHIP_STYLES, SONARS, STYLE_SLOTS, ShipPart, holdSlots, sonarRange } from '../data/ships';
 import type { Product } from '@tamamo/sdk';
 import type { CatchInfo, FightView } from '../fishing/Fishing';
-import { GramShop, ShopProduct, ShopStage } from '../shop/GramShop';
+import { AccountView, GramShop, ShopProduct, ShopStage } from '../shop/GramShop';
 import { Store } from '../state/Store';
 import { backButton } from '../telegram';
 import { speciesArt } from './fishArt';
@@ -720,6 +720,7 @@ export class Hud {
         + (v.tokenLinkShown ? `<div class="row gram-link"><div class="grow"><small>Open this page in your browser to get ${esc(token.symbol)}:</small><input class="gram-url" readonly value="${esc(token.url)}" /></div><button class="btn" data-act="gramCopyTokenLink">Copy link</button></div>` : '')
       : `<p class="note">Support the game with <b>GRAM</b>, TON's coin. You pay from your own TON wallet and the item arrives a few seconds later.${v.mode === 'test' ? ' <b>Test mode:</b> pay with free testnet GRAM.' : ''}</p>`;
     if (v.status === 'idle' || v.status === 'loading') return intro + '<p class="note">Opening the shop…</p>';
+    const account = this.accountHtml(v.account);
     if (v.status === 'closed') return intro + `<p class="note">${esc(v.note)}</p><button class="btn wide" data-act="gramRetry">Try again</button>`;
     const busy = v.busy;
     const locked = !!busy && !busy.done;
@@ -764,9 +765,27 @@ export class Hud {
     const hats = v.products.filter(isHat), other = v.products.filter((p) => !isHat(p));
     const section = (title: string, list: ShopProduct[]) => list.length ? `<h2 class="gram-h">${title}</h2>${list.map(card).join('')}` : '';
     const shelves = section('Hats', hats) + section('Gear &amp; supplies', other);
-    return intro + wallet + (shelves || '<p class="note">Nothing on the shelves right now.</p>')
+    return intro + account + wallet + (shelves || '<p class="note">Nothing on the shelves right now.</p>')
       + `<p class="note">Payments by Tamamo. Coins and pearls are never for sale — those come from fishing. USD prices are paid in GRAM at the current rate.${token ? ` Paying in ${esc(token.symbol)} needs a little GRAM in the wallet for the network fee (most of it comes back).` : ''}</p>`
       + panel;
+  }
+
+  /**
+   * Sign in with Telegram, for browser players: purchases (and later rewards) then belong to their
+   * Telegram account, the same one the Mini App uses, so they follow them to every device.
+   */
+  private accountHtml(a: AccountView) {
+    if (!a.available) return '';
+    if (a.name !== null) {
+      return `<div class="row gram-account"><div class="grow"><small>Signed in with Telegram${a.name ? ` as <b>${esc(a.name)}</b>` : ''} · your items follow you to every device and the Telegram app</small></div><button class="btn" data-act="gramSignOut">Sign out</button></div>`;
+    }
+    const p = a.pending;
+    if (p) {
+      return `<div class="row gram-account"><div class="grow"><b>Confirm in Telegram</b><small>Open the game's bot and tap <b>Yes, sign me in</b>. Check it shows the code <b class="gram-code">${esc(p.code)}</b>. Waiting…</small>`
+        + (p.linkShown ? `<small>Open this link on a device with Telegram:</small><input class="gram-url" readonly value="${esc(p.url)}" />` : '')
+        + `</div><div class="gram-prices"><button class="btn token" data-act="gramSignInOpen">Open Telegram</button>${p.linkShown ? '<button class="btn" data-act="gramSignInCopy">Copy link</button>' : ''}<button class="btn" data-act="gramSignInCancel">Cancel</button></div></div>`;
+    }
+    return `<div class="row gram-account"><div class="grow"><b>Sign in with Telegram</b><small>Keep your items on every device and in the Telegram app.${a.note ? ` <b>${esc(a.note)}</b>` : ''}</small></div><button class="btn token" data-act="gramSignIn">Sign in</button></div>`;
   }
 
   private boathouseHtml() {
