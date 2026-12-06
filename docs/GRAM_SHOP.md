@@ -221,8 +221,9 @@ only says who earned what (`server/src/rewards.js`, a thin client over `/api/v1/
   for other players to earn, with no wallet prompt and no network fee. Paying for a pack from a wallet
   would make no sense, because the ~0.05 GRAM of gas a jetton transfer needs would cost about 100 times
   more than the pack. So `/api/shop/buy` refuses packs (`EARNED_ONLY`), and their GRAM price in Tamamo,
-  which every product needs, is only nominal. `npm run setup-products` creates them with their token
-  prices.
+  which every product needs, is only nominal. The server creates any pack missing from Tamamo, with
+  its token price, when it starts (`src/products.js`; `AUTO_SUPPLY_PACKS=false` skips it). A price
+  changed in the dashboard, or a pack archived there, is left alone.
 - **Add $TONFISH from a wallet (top-ups).** The rewards panel offers `REWARD_TOPUPS` (default
   `1000,5000,25000`; `off` turns it off) whenever Tamamo (4.2+) allows top-ups.
   - **How it flows:** `POST /api/rewards/topup` asks Tamamo for a transfer from the player's own wallet straight into the pool wallet, carrying a one-time code. The wallet signs it, and the game polls `GET /api/rewards/topup?id=` until Tamamo has read the transfer arriving on chain and credited it. Nothing a client says is credited.
