@@ -223,7 +223,7 @@ export class Hud {
     this.rpopEl = this.q('.rpop');
     this.startedAt = Date.now();
     // refresh runs on game events, which a quiet scene may not have: look for a due reward pop-up now and then too
-    setInterval(() => this.rpop || this.rewardPop(), 2000);
+    const look = setInterval(() => (this.rpopShown ? clearInterval(look) : this.rpop || this.rewardPop()), 2000);
     this.q('.stickslot').append(this.stick.el);
     this.floatLayer = this.q('.floaters');
     // Fight meter / toasts sit just below the top bar, whose height varies (resources wrap on narrow phones).
@@ -322,6 +322,12 @@ export class Hud {
   private startedAt = 0;
   /** What the pop-up is showing, or null while closed. Claim stays open to show how it went. */
   private rpop: 'claim' | 'signin' | null = null;
+  /**
+   * It showed in this session. localStorage alone is not enough: some Telegram webviews refuse or
+   * forget it, and then the "shown today" check never matched and the pop-up came back every two
+   * seconds after each close. Once per session holds whatever storage does.
+   */
+  private rpopShown = false;
 
   /**
    * Tells players rewards exist, since the shop's GRAM tab is easy to miss: once a day, a few
@@ -332,6 +338,7 @@ export class Hud {
   private rewardPop() {
     const r = this.gram?.view.rewards;
     if (this.rpop) return this.renderRewardPop();
+    if (this.rpopShown) return;
     if (!r || this.open || this.focused || this.mode === 'sail') return;
     const kind = r.eligible ? (!r.checkedInToday && r.nextReward ? 'claim' : null)
       : r.signIn && !localValue(RPOP_NEVER) ? 'signin' : null;
@@ -339,6 +346,7 @@ export class Hud {
     // let the scene, the save and any welcome-back toast land first; refresh runs often enough to come back
     if (Date.now() - this.startedAt < 6000) return;
     this.rpop = kind;
+    this.rpopShown = true;
     localValue(RPOP_DAY, utcDay());
     this.rpopEl.classList.remove('hidden');
     this.renderRewardPop();
