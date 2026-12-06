@@ -74,9 +74,9 @@ further from home than the last.
 
 ## GRAM shop
 
-The web version sells three items for **GRAM** (TON's coin) through [Tamamo Payments](https://tamamogram.com/docs/payments):
-a **Starter Kit** of early materials and seeds (1 GRAM), the **Kitsune Kasa** hat (3 GRAM), and the
-**Tidecaller Rod** finish (5 GRAM, looks only). Nothing sold changes fishing odds; coins, pearls and
+The web version sells hats and the **Tidecaller Rod** finish (looks only) for **GRAM** (TON's coin) or $TONFISH
+through [Tamamo Payments](https://tamamogram.com/docs/payments). The **Starter Kit** (50 $TONFISH, one per player) and
+supply packs of materials and seeds are bought with $TONFISH players earn or add from their wallet. Nothing sold changes fishing odds; coins, pearls and
 dragon scales are never for sale.
 
 The player pays from their own TON wallet; Tamamo verifies the transfer on chain and tells the

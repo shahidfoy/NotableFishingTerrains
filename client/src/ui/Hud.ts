@@ -879,7 +879,8 @@ export class Hud {
       const spending = rewards?.busy === `spend:${id}`;
       // a supply pack: earned tokens only, so one button (greyed until the balance covers it) or how to earn
       const supplyPrice = kind?.earnedOnly && p.jetton ? `${esc(groupDigits(p.jetton.priceDisplay))} ${esc(p.jetton.symbol)}` : '';
-      const prices = kind?.earnedOnly ? `<div class="gram-prices">${earned
+      const prices = kind?.earnedOnly && owned ? '<span class="max">Owned</span>'
+        : kind?.earnedOnly ? `<div class="gram-prices">${earned
           ? `<button class="btn buy earned" data-act="gramSpendEarned" data-arg="${esc(id)}" ${!affordable || locked || rewards?.busy ? 'disabled' : ''}>${spending ? 'Paying…' : `Use ${supplyPrice}`}</button>`
           : `<span class="need">${supplyPrice} · earned</span>`}</div>`
         : owned ? '<span class="max">Owned</span>' : `<div class="gram-prices">
@@ -909,7 +910,7 @@ export class Hud {
     const section = (title: string, list: ShopProduct[], note = '') => list.length ? `<h2 class="gram-h">${title}</h2>${note}${list.map(card).join('')}` : '';
     const sym = esc(supplies[0]?.jetton?.symbol ?? '');
     const supplyNote = `<p class="note">Paid from the ${sym} you earn by playing: no wallet, no network fee. What you spend goes back into the game's reward pool for other players to earn.${rewards?.eligible && rewards.topups.length ? ` Short? Add some from your wallet above.` : ''}${rewards?.eligible ? '' : ` ${rewards?.signIn || v.account.available ? 'Sign in with Telegram' : 'Play in Telegram'} to start earning.`}</p>`;
-    const shelves = section('Hats', hats) + section('Gear &amp; supplies', other) + section(`Supplies for earned ${sym}`, supplies, supplyNote);
+    const shelves = section('Hats', hats) + section('Gear', other) + section(`Supplies for earned ${sym}`, supplies, supplyNote);
     return intro + account + this.rewardsHtml(v.rewards, v.account.available) + wallet + (shelves || '<p class="note">Nothing on the shelves right now.</p>')
       + `<p class="note">Payments by Tamamo. Coins and pearls are never for sale — those come from fishing. USD prices are paid in GRAM at the current rate.${token ? ` Paying in ${esc(token.symbol)} needs a little GRAM in the wallet for the network fee (most of it comes back).` : ''}</p>`
       + panel;

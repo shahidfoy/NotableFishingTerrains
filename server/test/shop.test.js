@@ -174,14 +174,16 @@ test('buying refuses unknown items, non-JSON bodies and items the player already
     });
     assert.equal((await buy('golden_rod')).status, 400);
     assert.equal((await buy('starter_kit', 'text/plain')).status, 415);
-    await deliver(app.base, confirmed({ playerId, externalProductId: 'starter_kit' }));
-    const owned = await buy('starter_kit');
+    await deliver(app.base, confirmed({ playerId, externalProductId: 'kitsune_kasa' }));
+    const owned = await buy('kitsune_kasa');
     assert.equal(owned.status, 409);
     assert.equal((await owned.json()).error, 'ALREADY_OWNED');
-    // a supply pack is paid from earned tokens only: never a wallet payment
-    const supply = await buy('wood_100');
-    assert.equal(supply.status, 409);
-    assert.equal((await supply.json()).error, 'EARNED_ONLY');
+    // a supply pack, and the Starter Kit, are paid from earned tokens only: never a wallet payment
+    for (const item of ['wood_100', 'starter_kit']) {
+      const supply = await buy(item);
+      assert.equal(supply.status, 409);
+      assert.equal((await supply.json()).error, 'EARNED_ONLY');
+    }
     assert.equal(app.calls.filter((c) => c.key === 'POST /api/v1/payments').length, 0);
   } finally {
     await app.close();
