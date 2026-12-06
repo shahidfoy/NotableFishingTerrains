@@ -233,6 +233,7 @@ export class Game {
     if (!this.gram || Date.now() - this.gramSyncedAt < 10_000) return;
     this.gramSyncedAt = Date.now();
     this.gram.sync();
+    this.gram.loadRewards(); // the earned TONFISH shown with the resources
   }
 
   /** Nothing earns coins while you are away — but boats and smokers keep working. */

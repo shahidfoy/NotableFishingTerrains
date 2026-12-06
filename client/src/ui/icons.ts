@@ -2,6 +2,8 @@
 
 export const icon = {
   coin: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#f2c14e" stroke="#3a3024" stroke-width="2"/><circle cx="12" cy="12" r="5.5" fill="none" stroke="#c9942a" stroke-width="2"/></svg>`,
+  /** $TONFISH, the game's token: a TON-blue coin with a fish on it. */
+  tonfish: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#0098ea" stroke="#3a3024" stroke-width="2"/><path d="M5.5 12c2-3.2 7-3.8 9.6-.8l3.2-2.1-.8 2.9.8 2.9-3.2-2.1c-2.6 3-7.6 2.4-9.6-.8z" fill="#f8f1de" stroke="#3a3024" stroke-width="1.2" stroke-linejoin="round"/><circle cx="8.6" cy="11.4" r=".9" fill="#3a3024"/></svg>`,
   fish: (color = '#4d7f8f') =>
     `<svg viewBox="0 0 48 24"><path d="M4 12c6-9 22-11 30-2l9-6-2 8 2 8-9-6C26 23 10 21 4 12z" fill="${color}" stroke="#3a3024" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="10" r="2" fill="#3a3024"/></svg>`,
   rod: `<svg viewBox="0 0 24 24"><path d="M4 21L19 3" stroke="#3a3024" stroke-width="2.4" stroke-linecap="round"/><path d="M19 3c2 6 1 12-2 15" stroke="#3a3024" stroke-width="1.2" fill="none"/><circle cx="17" cy="18.5" r="2" fill="#e0392f" stroke="#3a3024" stroke-width="1.2"/><circle cx="7" cy="17" r="2.2" fill="#8f9b9d" stroke="#3a3024" stroke-width="1.2"/></svg>`,
