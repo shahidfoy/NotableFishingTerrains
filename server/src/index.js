@@ -1,4 +1,6 @@
+import { TamamoServer } from '@tamamo/sdk/server';
 import { createApp } from './app.js';
+import { ensureSupplyPacks } from './products.js';
 
 const port = Number(process.env.PORT ?? 8787);
 const server = createApp();
@@ -14,7 +16,18 @@ server.listen(port, () => {
       : 'TELEGRAM_PURCHASES=true but TELEGRAM_BOT_TOKEN is not set: the shop stays closed in Telegram.');
   }
   startBot(server.bot);
+  syncSupplyPacks();
 });
+
+/** Creates any supply pack missing from Tamamo (AUTO_SUPPLY_PACKS=false skips it). Never blocks start-up. */
+function syncSupplyPacks() {
+  if (!process.env.TAMAMO_SECRET_KEY || process.env.AUTO_SUPPLY_PACKS === 'false') return;
+  const tamamo = new TamamoServer({ secretKey: process.env.TAMAMO_SECRET_KEY, apiBaseUrl: process.env.TAMAMO_API_URL || undefined });
+  ensureSupplyPacks(tamamo)
+    .then((done) => console.log(done.length ? `Supply packs: ${done.join(', ')}.` : 'Supply packs: all in Tamamo already.'))
+    .catch((error) => console.error(`Supply packs could not be set up in Tamamo (${error.code ?? 'error'}): ${error.message}. `
+      + 'They stay hidden until they exist with a token price; npm run setup-products does it by hand.'));
+}
 
 /**
  * Point Telegram at this deploy, then, once it has stayed up for ANNOUNCE_DELAY_SECONDS, send any
