@@ -223,6 +223,11 @@ only says who earned what (`server/src/rewards.js`, a thin client over `/api/v1/
   more than the pack. So `/api/shop/buy` refuses packs (`EARNED_ONLY`), and their GRAM price in Tamamo,
   which every product needs, is only nominal. `npm run setup-products` creates them with their token
   prices.
+- **Add $TONFISH from a wallet (top-ups).** With `REWARD_TOPUPS=1000,5000,25000` (off when unset) and
+  `TAMAMO_REWARDS_TOPUPS_ENABLED` on Tamamo (Tamamo 4.2), the rewards panel offers those amounts.
+  - **How it flows:** `POST /api/rewards/topup` asks Tamamo for a transfer from the player's own wallet straight into the pool wallet, carrying a one-time code. The wallet signs it, and the game polls `GET /api/rewards/topup?id=` until Tamamo has read the transfer arriving on chain and credited it. Nothing a client says is credited.
+  - **What players can buy with it:** packs and items, like earned tokens.
+  - **Why only the configured amounts:** each top-up is one wallet transaction with its own network fee (about 0.05 GRAM attached, most of it returned). A modified client can't ask for dust.
 - **Withdraw.** The whole balance, to the connected TON wallet (no address to mistype). The developer
   pays it from the pool wallet in the Tamamo dashboard after the pool's delay.
 

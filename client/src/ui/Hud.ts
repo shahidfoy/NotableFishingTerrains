@@ -908,7 +908,7 @@ export class Hud {
     const supplies = rewards ? v.products.filter((p) => isSupply(p) && p.jetton) : [];
     const section = (title: string, list: ShopProduct[], note = '') => list.length ? `<h2 class="gram-h">${title}</h2>${note}${list.map(card).join('')}` : '';
     const sym = esc(supplies[0]?.jetton?.symbol ?? '');
-    const supplyNote = `<p class="note">Paid from the ${sym} you earn by playing: no wallet, no network fee. What you spend goes back into the game's reward pool for other players to earn.${rewards?.eligible ? '' : ` ${rewards?.signIn || v.account.available ? 'Sign in with Telegram' : 'Play in Telegram'} to start earning.`}</p>`;
+    const supplyNote = `<p class="note">Paid from the ${sym} you earn by playing: no wallet, no network fee. What you spend goes back into the game's reward pool for other players to earn.${rewards?.eligible && rewards.topups.length ? ` Short? Add some from your wallet above.` : ''}${rewards?.eligible ? '' : ` ${rewards?.signIn || v.account.available ? 'Sign in with Telegram' : 'Play in Telegram'} to start earning.`}</p>`;
     const shelves = section('Hats', hats) + section('Gear &amp; supplies', other) + section(`Supplies for earned ${sym}`, supplies, supplyNote);
     return intro + account + this.rewardsHtml(v.rewards, v.account.available) + wallet + (shelves || '<p class="note">Nothing on the shelves right now.</p>')
       + `<p class="note">Payments by Tamamo. Coins and pearls are never for sale — those come from fishing. USD prices are paid in GRAM at the current rate.${token ? ` Paying in ${esc(token.symbol)} needs a little GRAM in the wallet for the network fee (most of it comes back).` : ''}</p>`
@@ -941,9 +941,12 @@ export class Hud {
         : canWithdraw ? `Send what you've earned to your TON wallet.`
         : min > 0n ? `You can withdraw from ${esc(groupDigits(r.minWithdrawal!.display))} ${sym}.` : 'Earn some, then send it to your TON wallet.'}</small></div>`
       + `<button class="btn" data-act="gramWithdraw" ${!canWithdraw || r.busy ? 'disabled' : ''}>${r.busy === 'withdraw' ? 'Sending…' : 'Withdraw'}</button></div>`;
+    // adding tokens from the player's own wallet: straight into the pool, then spendable like earnings
+    const topup = r.topups.length ? `<div class="row gram-topup"><div class="grow"><b>Add ${sym} from your wallet</b><small>Goes into the game's reward pool and onto your balance, ready for supply packs. One wallet transaction (a small GRAM network fee).</small></div>`
+      + `<div class="gram-prices">${r.topups.map((a) => `<button class="btn token" data-act="gramTopUp" data-arg="${esc(a)}" ${r.busy ? 'disabled' : ''}>${r.busy === `topup:${a}` ? 'Adding…' : `+${esc(groupDigits(a))}`}</button>`).join('')}</div></div>` : '';
     return `<div class="row gram-rewards"><i class="ic big">${icon.tonfish}</i><div class="grow"><b>${esc(groupDigits(r.balance?.display ?? '0'))} ${sym} earned</b>`
       + `<small>${r.streak > 0 ? `${r.streak}-day streak` : 'Check in every day to build a streak'} · spend it here or withdraw it</small><ol class="streak">${days}</ol>${note}</div>${checkin}</div>`
-      + withdraw;
+      + withdraw + topup;
   }
 
   /**

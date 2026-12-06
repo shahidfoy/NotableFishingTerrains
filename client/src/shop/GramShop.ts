@@ -147,8 +147,10 @@ export interface RewardsView {
   withdrawalDelaySeconds: number;
   /** Withdrawals asked for and not yet paid, or just paid. */
   withdrawals: { id: string; status: string; amount: RewardAmount; availableAt?: string }[];
+  /** Amounts the player can add from their own wallet (tokens, decimal); empty when top-ups are off. */
+  topups: string[];
   /** A request is under way: which one, so its button can say so. */
-  busy: 'checkin' | 'withdraw' | `spend:${string}` | null;
+  busy: 'checkin' | 'withdraw' | `spend:${string}` | `topup:${string}` | null;
   /** The last answer, for the player. */
   note: { text: string; good: boolean } | null;
 }
@@ -192,11 +194,14 @@ function rewardMessage(code: string | undefined, fallback: string | undefined): 
     case 'ALREADY_OWNED': return 'You already own this item.';
     case 'SIGN_IN_REQUIRED': return 'Sign in with Telegram to earn rewards.';
     case 'REWARDS_DISABLED': case 'REWARD_POOL_NOT_FOUND': return 'Rewards are paused right now.';
+    case 'INSUFFICIENT_BALANCE': return "Your wallet doesn't hold that much yet. Nothing was sent.";
+    case 'REWARD_TOPUPS_DISABLED': return 'Adding tokens from a wallet is paused right now.';
     default: return fallback && code === 'INVALID_REQUEST' ? fallback : 'Something went wrong. Try again in a moment.';
   }
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const groupThousands = (n: string) => n.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
 export class GramShop {
   /** Built with a shop server, and (inside Telegram) built to sell there too. */
@@ -523,7 +528,7 @@ export class GramShop {
         eligible: !!r.eligible, signIn: !!r.signIn, token: r.token ?? null, balance: r.balance ?? null,
         streak: r.streak ?? 0, checkedInToday: !!r.checkedInToday, nextReward: r.nextReward ?? '',
         minWithdrawal: r.minWithdrawal ?? null, withdrawalDelaySeconds: r.withdrawalDelaySeconds ?? 0,
-        withdrawals: r.withdrawals ?? [], busy: keep?.busy ?? null, note: keep?.note ?? null,
+        withdrawals: r.withdrawals ?? [], topups: r.topups ?? [], busy: keep?.busy ?? null, note: keep?.note ?? null,
       } });
     } catch {
       // offline, or an older server: no rewards panel
@@ -563,6 +568,60 @@ export class GramShop {
     return this.rewardCall('withdraw', '/rewards/withdraw', { address }, (out: { withdrawal: { amount: RewardAmount } }) =>
       `${out.withdrawal.amount.display} ${this.rewardSymbol()} is on its way to your wallet`
         + (delay >= 3600 ? `, within about ${Math.round(delay / 3600)} hour${delay >= 7200 ? 's' : ''}.` : '.'));
+  }
+
+  /**
+   * Add tokens from the player's own wallet to their balance. The game server asks Tamamo for the
+   * transfer (straight into the rewards pool), the wallet signs it, then we wait for Tamamo to read
+   * it arriving on chain - the balance only ever grows from what the chain shows. Connects a wallet
+   * first if needed.
+   */
+  async topUp(amount: string) {
+    const r = this.view.rewards;
+    if (!r || r.busy || !r.topups.includes(amount)) return;
+    const ton = (await this.loadSdk().catch(() => null)) && this.ton;
+    if (!ton) return this.rewardNote("Couldn't open your wallet. Try again.", false);
+    if (!ton.account) {
+      await ton.openModal().catch(() => {});
+      return this.rewardNote('Connect the wallet to add from, then tap the amount again.', true);
+    }
+    const { toUserFriendlyAddress } = await import('@tonconnect/ui');
+    const wallet = toUserFriendlyAddress(ton.account.address, ton.account.chain === '-3');
+    const sym = this.rewardSymbol();
+    const step = (text: string) => { if (this.view.rewards) this.set({ rewards: { ...this.view.rewards, busy: `topup:${amount}`, note: { text, good: true } } }); };
+    const finish = (text: string, good: boolean) => { if (this.view.rewards) this.set({ rewards: { ...this.view.rewards, busy: null, note: { text, good } } }); };
+    step('Getting your transfer ready…');
+    try {
+      const res = await fetch(`${API}/rewards/topup`, {
+        method: 'POST', credentials: 'same-origin',
+        headers: { ...identity(), 'Content-Type': 'application/json', 'Idempotency-Key': randomKey() },
+        body: JSON.stringify({ amount, wallet }),
+      });
+      const out = await res.json().catch(() => ({}));
+      if (!res.ok) return finish(rewardMessage(out.error, out.message), false);
+      if (out.transactionRequest) {
+        step(`Approve sending ${groupThousands(amount)} ${sym} in your wallet.`);
+        try {
+          await ton.sendTransaction(out.transactionRequest);
+        } catch {
+          return finish('Cancelled in your wallet. Nothing was sent.', false);
+        }
+      }
+      step(`Sent! Waiting for your ${sym} to arrive…`);
+      // a token transfer settles in a few seconds to a minute; keep watching for five
+      for (let i = 0; i < 60; i++) {
+        await sleep(5000);
+        const poll = await fetch(`${API}/rewards/topup?id=${encodeURIComponent(out.id)}`, { credentials: 'same-origin', headers: identity() }).catch(() => null);
+        const t = poll?.ok ? await poll.json().catch(() => null) : null;
+        if (t?.status === 'credited') {
+          finish(`+${t.credited.display} ${sym} added to your balance!`, true);
+          return this.loadRewards();
+        }
+      }
+      finish(`Still on its way. Your ${sym} will show up as soon as it arrives.`, true);
+    } catch {
+      finish("Couldn't reach the game server. Check your connection and try again.", false);
+    }
   }
 
   private rewardSymbol() {

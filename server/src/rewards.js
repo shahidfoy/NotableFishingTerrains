@@ -31,6 +31,15 @@ export class RewardsClient {
     return this.call('POST', '/withdrawals', { playerId, address, reference });
   }
 
+  /** The transfer for the player's wallet to sign: tokens straight into the pool, credited from the chain. */
+  topup({ playerId, wallet, amount, reference }) {
+    return this.call('POST', '/topups', { playerId, wallet, amount, reference });
+  }
+
+  topupStatus(id) {
+    return this.call('GET', `/topups/${encodeURIComponent(id)}`);
+  }
+
   async call(method, path, body) {
     const response = await this.fetch(this.base + path, {
       method,
