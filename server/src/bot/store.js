@@ -23,6 +23,14 @@ import { dirname } from 'node:path';
  *   saveBroadcast(announcementId, progress, leaseMs)   record progress and renew the lease
  *   finishBroadcast(announcementId, progress)
  *
+ * and web sign-in with Telegram (src/auth.js):
+ *   createLogin({ nonceHash, code, webPlayer, expiresAt })
+ *   getLogin(nonceHash)                  -> { code, webPlayer, telegramId, expiresAt, claimedAt } | null
+ *   approveLogin(nonceHash, telegramId)  -> true when this Telegram user now owns the sign-in
+ *   claimLogin(nonceHash, webPlayer)     -> the approved Telegram id, once, for the browser that started it
+ *   linkPlayer(alias, playerId)          the browser's old anonymous id now belongs to this player
+ *   aliasesOf(playerId)                  -> [alias] linked to it
+ *
  * "May message" means they pressed /start, or the Mini App said they allow the bot to write
  * (allows_write_to_pm), and the bot has not been blocked since.
  */
@@ -37,6 +45,9 @@ export class FileBotStore {
     } catch {
       this.state = { users: {}, achievements: {}, broadcasts: {} };
     }
+    // added with web sign-in; a file from before it has neither
+    this.state.logins ??= {};
+    this.state.links ??= {};
   }
 
   async upsertUser({ id, firstName = '', languageCode = null, started, canWrite }) {
@@ -112,6 +123,46 @@ export class FileBotStore {
   async finishBroadcast(announcementId, progress) {
     Object.assign(this.state.broadcasts[announcementId], progress, { finishedAt: new Date().toISOString(), leaseUntil: 0 });
     this.save();
+  }
+
+  async createLogin({ nonceHash, code, webPlayer, expiresAt }) {
+    const now = Date.now();
+    // drop expired sign-ins as new ones arrive, so the file does not grow forever
+    for (const [hash, l] of Object.entries(this.state.logins)) if (Date.parse(l.expiresAt) < now) delete this.state.logins[hash];
+    this.state.logins[nonceHash] = { code, webPlayer, telegramId: null, expiresAt, claimedAt: null };
+    this.save();
+  }
+
+  async getLogin(nonceHash) {
+    const l = this.state.logins[nonceHash];
+    return l ? { ...l } : null;
+  }
+
+  async approveLogin(nonceHash, telegramId) {
+    const l = this.state.logins[nonceHash];
+    if (!l || Date.parse(l.expiresAt) < Date.now() || l.claimedAt) return false;
+    if (l.telegramId !== null) return l.telegramId === telegramId;
+    l.telegramId = telegramId;
+    this.save();
+    return true;
+  }
+
+  async claimLogin(nonceHash, webPlayer) {
+    const l = this.state.logins[nonceHash];
+    if (!l || l.telegramId === null || l.claimedAt || l.webPlayer !== webPlayer || Date.parse(l.expiresAt) < Date.now()) return null;
+    l.claimedAt = new Date().toISOString();
+    this.save();
+    return l.telegramId;
+  }
+
+  async linkPlayer(alias, playerId) {
+    if (alias === playerId || this.state.links[alias]) return;
+    this.state.links[alias] = { playerId, linkedAt: new Date().toISOString() };
+    this.save();
+  }
+
+  async aliasesOf(playerId) {
+    return Object.entries(this.state.links).filter(([, l]) => l.playerId === playerId).map(([alias]) => alias);
   }
 
   async close() {}
@@ -219,6 +270,50 @@ export class PgBotStore {
     await this.query(
       `update ${this.s}.bot_broadcasts set last_user_id = $2, sent = $3, failed = $4, finished_at = now(), lease_until = null
        where announcement_id = $1`, [announcementId, cursor, sent, failed]);
+  }
+
+  async createLogin({ nonceHash, code, webPlayer, expiresAt }) {
+    await this.query(`delete from ${this.s}.web_logins where expires_at < now() - interval '1 day'`);
+    await this.query(
+      `insert into ${this.s}.web_logins (nonce_hash, code, web_player, expires_at) values ($1, $2, $3, $4)`,
+      [nonceHash, code, webPlayer, expiresAt]);
+  }
+
+  async getLogin(nonceHash) {
+    const { rows } = await this.query(`select * from ${this.s}.web_logins where nonce_hash = $1`, [nonceHash]);
+    const r = rows[0];
+    return r ? {
+      code: r.code, webPlayer: r.web_player, telegramId: r.telegram_id === null ? null : Number(r.telegram_id),
+      expiresAt: r.expires_at.toISOString(), claimedAt: r.claimed_at?.toISOString() ?? null,
+    } : null;
+  }
+
+  async approveLogin(nonceHash, telegramId) {
+    // first tap wins: a second Telegram account cannot take over a sign-in someone already approved
+    const { rows } = await this.query(
+      `update ${this.s}.web_logins set telegram_id = $2, approved_at = coalesce(approved_at, now())
+       where nonce_hash = $1 and expires_at > now() and claimed_at is null and (telegram_id is null or telegram_id = $2)
+       returning nonce_hash`, [nonceHash, telegramId]);
+    return rows.length > 0;
+  }
+
+  async claimLogin(nonceHash, webPlayer) {
+    const { rows } = await this.query(
+      `update ${this.s}.web_logins set claimed_at = now()
+       where nonce_hash = $1 and web_player = $2 and telegram_id is not null and claimed_at is null and expires_at > now()
+       returning telegram_id`, [nonceHash, webPlayer]);
+    return rows.length ? Number(rows[0].telegram_id) : null;
+  }
+
+  async linkPlayer(alias, playerId) {
+    if (alias === playerId) return;
+    await this.query(
+      `insert into ${this.s}.player_links (alias, player_id) values ($1, $2) on conflict (alias) do nothing`, [alias, playerId]);
+  }
+
+  async aliasesOf(playerId) {
+    const { rows } = await this.query(`select alias from ${this.s}.player_links where player_id = $1`, [playerId]);
+    return rows.map((r) => r.alias);
   }
 
   async close() {} // the ledger owns the pool

@@ -1,6 +1,7 @@
 import { ACHIEVEMENTS, ACHIEVEMENT_BY_ID } from './achievements.js';
 import { announcementHtml, broadcastable, escapeHtml, imageUrl } from './announcements.js';
 import { unreachable } from './api.js';
+import { NONCE, hashNonce } from '../auth.js';
 
 /**
  * The Notable Fishing Terrains bot (@NotableFishingTerrainsBot). It runs in this server: Telegram
@@ -13,6 +14,7 @@ import { unreachable } from './api.js';
  *   /news            the latest update announcement
  *   /notifications   turn achievement messages and update announcements on or off
  *   /help            how to play
+ *   /start login_…   sign in to the game in a browser: asks the player to confirm (src/auth.js)
  *
  * It also messages players on its own: notifyAchievements when the game reports new ones, and
  * broadcastPending after a deploy that adds an announcement (src/bot/announcements.js).
@@ -127,7 +129,11 @@ export class Bot {
     } catch (error) {
       this.log.error(`Could not save Telegram user ${from.id}, answering anyway: ${error.message}`);
     }
-    if (command === 'start') return this.welcome(chatId, from);
+    if (command === 'start') {
+      const param = /^\/start(?:@\w+)?\s+(\S+)/i.exec(text)?.[1] ?? '';
+      if (param.startsWith('login_')) return this.loginPrompt(chatId, param.slice('login_'.length));
+      return this.welcome(chatId, from);
+    }
     if (command === 'play' || text === KEY.play) return this.play(chatId);
     if (command === 'achievements' || text === KEY.achievements) return this.achievements(chatId, from.id);
     if (command === 'news' || text === KEY.news) return this.news(chatId);
@@ -144,6 +150,17 @@ export class Bot {
     const answer = (text) => this.api.call('answerCallbackQuery', { callback_query_id: query.id, ...(text ? { text } : {}) }).catch(() => {});
     if (!chatId) return answer();
 
+    if (data.startsWith('login:') || data.startsWith('login-no:')) {
+      const yes = data.startsWith('login:');
+      const nonce = data.slice(data.indexOf(':') + 1);
+      const ok = yes && NONCE.test(nonce) && await this.store.approveLogin(hashNonce(nonce), userId);
+      await answer(yes && !ok ? 'That sign-in has expired' : undefined);
+      const text = !yes ? 'Sign-in cancelled. Nothing changed.'
+        : ok ? '✅ <b>Signed in.</b> Go back to the game in your browser - it will pick it up in a moment.'
+        : 'That sign-in link has expired or was already used. Press <b>Sign in with Telegram</b> in the game again.';
+      return this.api.call('editMessageText', { chat_id: chatId, message_id: query.message.message_id, parse_mode: 'HTML', text })
+        .catch(() => {});
+    }
     if (data === 'help') { await answer(); return this.help(chatId); }
     if (data === 'achievements') { await answer(); return this.achievements(chatId, userId); }
     if (data === 'news') { await answer(); return this.news(chatId); }
@@ -165,6 +182,30 @@ export class Bot {
   }
 
   // ---- screens ----------------------------------------------------------------------------------
+
+  /**
+   * Somebody opened a sign-in link. Nothing is approved until they tap Yes, and the message shows
+   * the code the browser shows: a link someone else sent them would otherwise sign that person's
+   * browser in as them.
+   */
+  async loginPrompt(chatId, nonce) {
+    const login = NONCE.test(nonce) ? await this.store.getLogin(hashNonce(nonce)) : null;
+    if (!login || login.claimedAt || Date.parse(login.expiresAt) < Date.now()) {
+      return this.send(chatId, 'That sign-in link has expired. Press <b>Sign in with Telegram</b> in the game to get a new one.');
+    }
+    return this.send(chatId, [
+      '🔑 <b>Sign in to Notable Fishing Terrains in your browser?</b>',
+      '',
+      `Code: <b>${escapeHtml(login.code)}</b>`,
+      '',
+      'Check this matches the code your browser shows. Only tap Yes if you pressed <b>Sign in with Telegram</b> yourself just now - your purchases and rewards will be shared with that browser.',
+    ].join('\n'), {
+      reply_markup: { inline_keyboard: [[
+        { text: '✅ Yes, sign me in', callback_data: `login:${nonce}` },
+        { text: 'Cancel', callback_data: `login-no:${nonce}` },
+      ]] },
+    });
+  }
 
   async welcome(chatId, from) {
     const name = escapeHtml(from.first_name || 'sailor');

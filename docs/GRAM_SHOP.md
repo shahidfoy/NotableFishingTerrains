@@ -187,6 +187,19 @@ and the button being pressed (the tap was lost). `Hud.renderSheet` now swaps onl
 HTML changed, the shop tabs stay pinned while the list scrolls, and the purchase panel is pinned
 to the bottom of the sheet, so it is visible whichever item was tapped.
 
+**Sign in with Telegram, in the browser.** In the Mini App a player is their Telegram account; in a
+browser they used to be an anonymous id in this browser only. Now the shop offers **Sign in with
+Telegram** wherever the bot runs. Telegram's Login Widget needs a popup, which Tamamo's sandboxed
+player never allows, so the game's own bot does the proving (`server/src/auth.js`): the browser gets
+a `t.me/<bot>?start=login_<nonce>` link and a 4-digit code, the bot asks the player to confirm and
+shows the same code (so a link somebody else sent cannot sign *their* browser in as you), and the
+browser, polling, receives a signed session for `tg_<id>` - the same id the Mini App uses. The
+browser's old anonymous id is linked to it, so what it bought before comes along (purchases stay
+recorded under the id that paid; inventory merges them). The nonce is stored only as a hash, expires
+in ten minutes, is approved by the first Telegram account that taps Yes and is collected once, by
+the browser that started it. Sessions last 90 days and are signed with a key derived from the bot
+token. Buying while signed in is a web purchase: `TELEGRAM_PURCHASES` governs only the Mini App.
+
 **Off unless configured.** Without `VITE_GRAM_SHOP_API` at build time the game is exactly the static
 site it was: the SDK and TON Connect sit in lazy chunks that are never fetched.
 

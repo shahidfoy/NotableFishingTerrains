@@ -56,11 +56,42 @@ const rememberPlayer = (id: unknown) => {
   }
 };
 
-/** Who the player is, for the shop server: Telegram's signed initData inside the Mini App, else the stored id (or the cookie). */
-const identity = (): Record<string, string> => {
-  if (tg?.initData) return { 'X-Telegram-Init-Data': tg.initData };
+/**
+ * Signed in with Telegram outside the Mini App (server/src/auth.js): the session token the server
+ * issued, and the name to greet them by. Beside the save, like the player id, for the same reason.
+ */
+const SESSION_KEY = 'nft_session';
+const NAME_KEY = 'nft_session_name';
+const stored = (key: string): string | null => {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+};
+const storeValue = (key: string, value: string | null) => {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    /* storage blocked: signed in for this page only */
+  }
+};
+
+/** The browser's own anonymous id, for starting and collecting a sign-in. */
+const webIdentity = (): Record<string, string> => {
   const id = storedPlayer();
   return id ? { 'X-Player-Id': id } : {};
+};
+
+/**
+ * Who the player is, for the shop server: Telegram's signed initData inside the Mini App, else the
+ * Telegram session they signed in with, else the stored id (or the cookie).
+ */
+const identity = (): Record<string, string> => {
+  if (tg?.initData) return { 'X-Telegram-Init-Data': tg.initData };
+  const session = stored(SESSION_KEY);
+  return session ? { 'X-Player-Session': session } : webIdentity();
 };
 
 /** How a purchase is paid: in GRAM, or in the game's token. */
@@ -93,6 +124,19 @@ export interface ShopView {
   wallet: string | null;
   /** The purchase in progress (or just finished), one at a time. */
   busy: { item: string; currency: Currency; stage: ShopStage; text: string; done: boolean } | null;
+  /** Sign-in with Telegram, for browser players (never shown inside the Mini App). */
+  account: AccountView;
+}
+
+export interface AccountView {
+  /** The server offers it (its bot is running) and this is not the Mini App. */
+  available: boolean;
+  /** Signed in: the Telegram first name (may be empty). Null: not signed in. */
+  name: string | null;
+  /** A sign-in under way: the code to compare in Telegram and the link that opens the bot. */
+  pending: { code: string; url: string; linkShown: boolean } | null;
+  /** Why the last sign-in did not finish, for the player. */
+  note: string;
 }
 
 interface ShopConfig {
@@ -106,6 +150,8 @@ interface ShopConfig {
   telegram: boolean;
   /** The server takes the game's token (TOKEN_PAYMENTS), and where players get it. Absent on older servers. */
   token?: { url: string } | null;
+  /** The server can sign browser players in with Telegram. Absent on older servers. */
+  telegramLogin?: boolean;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -114,7 +160,10 @@ export class GramShop {
   /** Built with a shop server, and (inside Telegram) built to sell there too. */
   static readonly available = !!API && (!tg || IN_TELEGRAM);
 
-  readonly view: ShopView = { status: 'idle', note: '', mode: null, products: [], token: null, tokenLinkShown: false, owned: new Set(), wallet: null, busy: null };
+  readonly view: ShopView = {
+    status: 'idle', note: '', mode: null, products: [], token: null, tokenLinkShown: false, owned: new Set(), wallet: null, busy: null,
+    account: { available: false, name: stored(SESSION_KEY) ? stored(NAME_KEY) ?? '' : null, pending: null, note: '' },
+  };
   /** The view changed: redraw. */
   onChange: () => void = () => {};
   /** The server listed purchases: deliver whichever this save has not had yet. */
@@ -141,6 +190,13 @@ export class GramShop {
     this.syncing ??= (async () => {
       try {
         const res = await fetch(`${API}/shop/inventory`, { credentials: 'same-origin', headers: identity() });
+        if (res.status === 401 && !tg?.initData && stored(SESSION_KEY)) {
+          // the session no longer checks out (expired, or the server's bot token changed): sign out
+          // and carry on as the browser's own player, whose purchases are still theirs
+          this.forgetSession('Your Telegram sign-in expired. Sign in again to see everything you own.');
+          this.syncing = null;
+          return this.sync();
+        }
         if (!res.ok) return [];
         const { items, playerId } = (await res.json()) as { items: GramGrant[]; playerId?: string };
         if (!tg?.initData) rememberPlayer(playerId);
@@ -176,7 +232,8 @@ export class GramShop {
       const priced = products.find((p) => p.jetton);
       const canPay = typeof (tamamo as { getTransaction?: unknown }).getTransaction === 'function';
       const token = this.config.token && priced?.jetton && canPay ? { symbol: priced.jetton.symbol, url: this.config.token.url } : null;
-      this.set({ status: 'ready', mode: tamamo.mode, products, token });
+      this.set({ status: 'ready', mode: tamamo.mode, products, token,
+        account: { ...this.view.account, available: !tg && !!this.config.telegramLogin } });
       this.sync();
     } catch (err) {
       console.warn('GRAM shop unavailable', err);
@@ -326,6 +383,84 @@ export class GramShop {
       body: JSON.stringify({ ...failure, wallet: this.view.wallet, walletEvent: this.walletEvent,
         platform: tg ? `telegram-${tg.platform ?? 'unknown'}` : `browser-${device}` }),
     }).catch(() => undefined);
+  }
+
+  // ---- sign in with Telegram (browser players) ---------------------------------------------------
+
+  private signInRun = 0;
+
+  /**
+   * Starts a sign-in: the server gives a link to the game's bot and a code. The player confirms in
+   * Telegram; meanwhile this polls until the server hands over a session. Where no tab can be
+   * opened (Tamamo's sandboxed player) the link is shown to copy or scan instead.
+   */
+  async signIn() {
+    if (tg || this.view.account.name !== null || this.view.account.pending) return;
+    if (!storedPlayer()) await this.sync(); // the sign-in belongs to this browser's player id
+    const run = ++this.signInRun;
+    try {
+      const res = await fetch(`${API}/auth/telegram/start`, {
+        method: 'POST', credentials: 'same-origin', headers: { ...webIdentity(), 'Content-Type': 'application/json' }, body: '{}',
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const login = (await res.json()) as { nonce: string; code: string; url: string; expiresAt: string };
+      const opened = openExternal(login.url);
+      this.setAccount({ pending: { code: login.code, url: login.url, linkShown: !opened }, note: '' });
+      const until = Date.parse(login.expiresAt);
+      while (run === this.signInRun && Date.now() < until) {
+        await sleep(2500);
+        if (run !== this.signInRun) return;
+        const poll = await fetch(`${API}/auth/telegram/poll`, {
+          method: 'POST', credentials: 'same-origin', headers: { ...webIdentity(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ nonce: login.nonce }),
+        }).then((r) => (r.ok ? r.json() : { status: 'pending' }), () => ({ status: 'pending' })) as
+          { status: 'pending' | 'expired' | 'signed_in'; session?: string; firstName?: string };
+        if (poll.status === 'signed_in' && poll.session) {
+          storeValue(SESSION_KEY, poll.session);
+          storeValue(NAME_KEY, poll.firstName ?? '');
+          this.setAccount({ name: poll.firstName ?? '', pending: null, note: '' });
+          this.sync();
+          return;
+        }
+        if (poll.status === 'expired') break;
+      }
+      if (run === this.signInRun) this.setAccount({ pending: null, note: 'That sign-in expired. Try again.' });
+    } catch (err) {
+      console.warn('Telegram sign-in failed', err);
+      if (run === this.signInRun) this.setAccount({ pending: null, note: "Couldn't start the sign-in. Check your connection and try again." });
+    }
+  }
+
+  /** Open the bot again (the first tab may have been closed). */
+  openSignInLink() {
+    const pending = this.view.account.pending;
+    if (pending && !openExternal(pending.url)) this.setAccount({ pending: { ...pending, linkShown: true } });
+  }
+
+  copySignInLink() {
+    const pending = this.view.account.pending;
+    return pending ? copyText(pending.url) : Promise.resolve(false);
+  }
+
+  cancelSignIn() {
+    this.signInRun++;
+    this.setAccount({ pending: null, note: '' });
+  }
+
+  /** Back to this browser's own player. What it bought before signing in is still its own. */
+  signOut() {
+    this.forgetSession('');
+    this.sync();
+  }
+
+  private forgetSession(note: string) {
+    storeValue(SESSION_KEY, null);
+    storeValue(NAME_KEY, null);
+    this.setAccount({ name: null, pending: null, note });
+  }
+
+  private setAccount(patch: Partial<AccountView>) {
+    this.set({ account: { ...this.view.account, ...patch } });
   }
 
   /** "Get TONFISH": open the token's page, or, where no tab can be opened, show its link to copy. */
