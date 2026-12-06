@@ -716,6 +716,8 @@ export class Hud {
     const token = v.token;
     const intro = token
       ? `<div class="row gram-intro"><div class="grow"><b>Pay with GRAM or ${esc(token.symbol)}</b><small>Everything costs less in <b>${esc(token.symbol)}</b>, the game's own token. You pay from your own TON wallet and the item arrives a few seconds later.${v.mode === 'test' ? ' <b>Test mode:</b> testnet coins only.' : ''}</small></div><button class="btn token" data-act="gramGetToken">Get ${esc(token.symbol)}</button></div>`
+        // the player's browser (or Tamamo's sandboxed player) would not open a tab: the link to open by hand
+        + (v.tokenLinkShown ? `<div class="row gram-link"><div class="grow"><small>Open this page in your browser to get ${esc(token.symbol)}:</small><input class="gram-url" readonly value="${esc(token.url)}" /></div><button class="btn" data-act="gramCopyTokenLink">Copy link</button></div>` : '')
       : `<p class="note">Support the game with <b>GRAM</b>, TON's coin. You pay from your own TON wallet and the item arrives a few seconds later.${v.mode === 'test' ? ' <b>Test mode:</b> pay with free testnet GRAM.' : ''}</p>`;
     if (v.status === 'idle' || v.status === 'loading') return intro + '<p class="note">Opening the shop…</p>';
     if (v.status === 'closed') return intro + `<p class="note">${esc(v.note)}</p><button class="btn wide" data-act="gramRetry">Try again</button>`;

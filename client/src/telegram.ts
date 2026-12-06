@@ -75,8 +75,46 @@ export function cloudSet(key: string, value: string): Promise<void> {
   return new Promise((resolve, reject) => tg.CloudStorage.setItem(key, value, (err: unknown) => (err ? reject(err) : resolve())));
 }
 
-/** Open a web page outside the game: Telegram's in-app browser in the Mini App, a new tab elsewhere. */
-export function openExternal(url: string) {
-  if (tg?.openLink) tg.openLink(url);
-  else window.open(url, '_blank', 'noopener');
+/**
+ * Open a web page outside the game: Telegram's in-app browser in the Mini App, a new tab elsewhere.
+ * Returns false when the browser refused the tab - always the case inside Tamamo's player, whose
+ * sandboxed iframe allows no pop-ups - so the caller can offer the link another way.
+ * (Not opened with 'noopener', which makes window.open return null even when it worked.)
+ */
+export function openExternal(url: string): boolean {
+  if (tg?.openLink) {
+    tg.openLink(url);
+    return true;
+  }
+  try {
+    const tab = window.open(url, '_blank');
+    if (!tab) return false;
+    tab.opener = null; // the token page has no business with this window
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Copy text from a tap. The async clipboard needs a permission a cross-site iframe is not given, so fall back to a selected textarea. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+    document.body.appendChild(area);
+    area.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    area.remove();
+    return ok;
+  }
 }
