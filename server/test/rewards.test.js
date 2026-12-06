@@ -16,6 +16,7 @@ const amount = (units) => ({ units: String(units), display: (Number(BigInt(units
 /** A fake Tamamo rewards API with a real little ledger: credits are idempotent on reference. */
 function fakeTamamo({ priceUnits = 150_000_000_000n, refuse = null } = {}) {
   const entries = new Map(); // reference -> { playerId, units }
+  const topups = new Map(); // reference -> top-up
   const calls = [];
   const balance = (p) => [...entries.values()].filter((e) => e.playerId === p).reduce((a, e) => a + e.units, 0n);
   const ok = (body) => new Response(JSON.stringify(body), { status: 200 });
@@ -29,7 +30,16 @@ function fakeTamamo({ priceUnits = 150_000_000_000n, refuse = null } = {}) {
     if (pathname.startsWith('/api/v1/rewards/players/')) {
       const p = decodeURIComponent(pathname.split('/').pop());
       return ok({ object: 'reward_player', playerId: p, token: TOKEN, balance: amount(balance(p)), earnedToday: amount(0),
-        dailyCap: null, minWithdrawal: amount(0), withdrawalDelaySeconds: 86400, recent: [], withdrawals: [] });
+        dailyCap: null, minWithdrawal: amount(0), withdrawalDelaySeconds: 86400, recent: [], withdrawals: [], topups: true });
+    }
+    if (pathname === '/api/v1/rewards/topups') {
+      const t = topups.get(body.reference) ?? { id: `rtu_${topups.size + 1}`, playerId: body.playerId, status: 'pending', amount: amount(body.amount), credited: amount(0) };
+      topups.set(body.reference, t);
+      return ok({ object: 'reward_topup_result', topup: t, transactionRequest: { validUntil: 1, messages: [{ address: 'EQ_jw', amount: '50000000', payload: 'te6' }] }, replayed: false });
+    }
+    if (pathname.startsWith('/api/v1/rewards/topups/')) {
+      const t = [...topups.values()].find((x) => x.id === decodeURIComponent(pathname.split('/').pop()));
+      return t ? ok(t) : fail(404, 'TOPUP_NOT_FOUND', 'no');
     }
     const replay = entries.get(body?.reference);
     if (pathname === '/api/v1/rewards/credits') {
@@ -50,7 +60,14 @@ function fakeTamamo({ priceUnits = 150_000_000_000n, refuse = null } = {}) {
     }
     return fail(404, 'NOT_FOUND', 'no');
   };
-  return { fetch, calls };
+  /** The chain delivering a top-up: Tamamo credits what arrived. */
+  const arrive = (id) => {
+    const t = [...topups.values()].find((x) => x.id === id);
+    t.status = 'credited';
+    t.credited = t.amount;
+    entries.set(`tamamo:topup:${id}`, { playerId: t.playerId, units: BigInt(t.amount.units) });
+  };
+  return { fetch, calls, arrive };
 }
 
 async function start(tamamo, env = {}) {
@@ -132,6 +149,63 @@ test('a daily check-in pays the streak day once, and spending delivers the item'
     const out = await (await post(app.base, '/api/rewards/withdraw', { address: 'UQ_player' })).json();
     assert.equal(out.withdrawal.amount.units, '5000000000');
     assert.equal(out.balance.units, '0');
+  } finally {
+    await app.close();
+  }
+});
+
+test('a supply pack can be bought again and again from earned tokens, one spend per attempt', async () => {
+  const tamamo = fakeTamamo({ priceUnits: 100_000_000_000n });
+  const app = await start(tamamo);
+  try {
+    await tamamo.fetch('https://tamamo.test/api/v1/rewards/credits', { method: 'POST', body: JSON.stringify({ playerId: 'tg_42', amount: '250000000000', reference: 'extra' }) });
+    const buy = (key) => post(app.base, '/api/rewards/spend', { productId: 'wood_100' }, { ...as42, 'Idempotency-Key': key });
+    assert.equal((await buy('a1')).status, 200);
+    const again = await (await buy('a1')).json(); // a retry of the same tap pays nothing more
+    assert.equal(again.balance.units, '150000000000');
+    const second = await (await buy('a2')).json();
+    assert.equal(second.balance.units, '50000000000');
+    assert.deepEqual(second.items.map((g) => g.paymentId), ['reward:spend:tg_42:wood_100:a1', 'reward:spend:tg_42:wood_100:a2']);
+    const short = await buy('a3');
+    assert.equal(short.status, 409);
+    assert.equal((await short.json()).error, 'REWARD_BALANCE_TOO_LOW');
+  } finally {
+    await app.close();
+  }
+});
+
+test('a top-up offers only the configured amounts, goes to Tamamo in base units, and reports when it arrived', async () => {
+  const tamamo = fakeTamamo();
+  const app = await start(tamamo, { REWARD_TOPUPS: '1000,5000,25000' });
+  try {
+    const status = await (await fetch(`${app.base}/api/rewards`, { headers: as42 })).json();
+    assert.deepEqual(status.topups, ['1000', '5000', '25000']);
+    assert.equal((await post(app.base, '/api/rewards/topup', { amount: '1', wallet: 'UQ_w' })).status, 400, 'no dust');
+    const asked = await (await post(app.base, '/api/rewards/topup', { amount: '5000', wallet: 'UQ_w' }, { ...as42, 'Idempotency-Key': 'k1' })).json();
+    assert.equal(asked.status, 'pending');
+    assert.ok(asked.transactionRequest.messages.length);
+    const call = tamamo.calls.find((c) => c.pathname === '/api/v1/rewards/topups');
+    assert.deepEqual(call.body, { playerId: 'tg_42', wallet: 'UQ_w', amount: '5000000000000', reference: 'topup:tg_42:k1' });
+
+    const poll = () => fetch(`${app.base}/api/rewards/topup?id=${asked.id}`, { headers: as42 });
+    assert.equal((await (await poll()).json()).status, 'pending');
+    tamamo.arrive(asked.id);
+    const done = await (await poll()).json();
+    assert.equal(done.status, 'credited');
+    assert.equal(done.balance.units, '5000000000000');
+    // someone else's top-up is not theirs to read
+    const other = { 'X-Player-Session': signSession(7, BOT_TOKEN) };
+    assert.equal((await fetch(`${app.base}/api/rewards/topup?id=${asked.id}`, { headers: other })).status, 404);
+  } finally {
+    await app.close();
+  }
+});
+
+test('top-ups are off unless REWARD_TOPUPS lists amounts', async () => {
+  const app = await start(fakeTamamo());
+  try {
+    assert.deepEqual((await (await fetch(`${app.base}/api/rewards`, { headers: as42 })).json()).topups, []);
+    assert.equal((await post(app.base, '/api/rewards/topup', { amount: '1000', wallet: 'UQ_w' })).status, 400);
   } finally {
     await app.close();
   }

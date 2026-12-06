@@ -44,6 +44,9 @@ import { FileBotStore, PgBotStore } from './bot/store.js';
  *   POST /api/rewards/checkin                the daily check-in: credits the streak day's reward
  *   POST /api/rewards/spend                  {productId}: pay for a shop item with earned tokens
  *   POST /api/rewards/withdraw               {address}: ask for the whole balance on chain
+ *   POST /api/rewards/topup                  {amount, wallet}: add tokens from the player's wallet
+ *                                            (REWARD_TOPUPS): the transfer for their wallet to sign
+ *   GET  /api/rewards/topup?id=rtu_...       whether that top-up's tokens have arrived
  *
  * Everything sits under /api so the game's static host can route that prefix here and serve the
  * game itself, keeping one origin (and so a plain first-party cookie) for both.
@@ -83,6 +86,11 @@ export function createApp(env = process.env, options = {}) {
     // still apply on top: set them in the dashboard (Payments > Rewards).
     rewards: env.REWARDS === 'true',
     rewardSchedule: parseSchedule(env.REWARD_DAILY || '10,10,15,15,20,20,30'),
+    // Adding $TONFISH from the player's own wallet (Tamamo Rewards top-ups): off unless REWARD_TOPUPS
+    // lists the amounts offered, e.g. "1000,5000,25000". The tokens go straight into the rewards pool.
+    // Each top-up is one wallet transaction with its network fee, so keep the amounts well above the
+    // price of one supply pack. Needs TAMAMO_REWARDS_TOPUPS_ENABLED on Tamamo too.
+    topupAmounts: env.REWARD_TOPUPS ? parseSchedule(env.REWARD_TOPUPS) : null,
   };
   const secure = config.publicUrl.startsWith('https://');
   // Postgres when DATABASE_URL is set (production); otherwise a JSON file, for local development.
@@ -246,6 +254,8 @@ export function createApp(env = process.env, options = {}) {
       checkedInToday: state.checkedInToday,
       nextReward: dailyAmount(config.rewardSchedule, state.nextStreak),
       schedule: config.rewardSchedule,
+      // the top-up amounts on offer, when both this server and Tamamo allow them
+      topups: config.topupAmounts && summary.topups ? config.topupAmounts : [],
     };
   }
 
@@ -287,14 +297,40 @@ export function createApp(env = process.env, options = {}) {
     return send(res, 200, { balance: change.balance, items: await inventory(playerId) });
   }
 
+  /**
+   * Adding tokens from the player's own wallet: only the amounts this server offers, so a modified
+   * client cannot ask for dust. Tamamo builds the transfer into the pool and credits what arrives.
+   */
+  async function topup(res, playerId, body, attempt) {
+    const amount = String(body.amount ?? '');
+    if (!config.topupAmounts?.includes(amount)) {
+      return send(res, 400, { error: 'INVALID_REQUEST', message: `amount is one of ${config.topupAmounts?.join(', ') ?? 'nothing (top-ups are off)'}` });
+    }
+    const summary = await rewards.player(playerId);
+    const units = toUnits(amount, summary.token.decimals);
+    if (!units) throw Object.assign(new Error('REWARD_TOPUPS has more decimal places than the token'), { code: 'CONFIGURATION_ERROR' });
+    const result = await rewards.topup({ playerId, wallet: String(body.wallet ?? ''), amount: units, reference: `topup:${playerId}:${attempt}` });
+    log.info(`Rewards: ${playerId} asked to top up ${amount} ${summary.token.symbol} (${result.topup.id})`);
+    return send(res, 200, { id: result.topup.id, status: result.topup.status, amount: result.topup.amount, transactionRequest: result.transactionRequest });
+  }
+
+  /** A top-up's status, for its own player only. */
+  async function topupStatus(res, playerId, id) {
+    const t = await rewards.topupStatus(id);
+    if (t.playerId !== playerId) return send(res, 404, { error: 'TOPUP_NOT_FOUND', message: 'No such top-up' });
+    const balance = t.status === 'credited' ? (await rewards.player(playerId)).balance : null;
+    return send(res, 200, { id: t.id, status: t.status, credited: t.credited, balance });
+  }
+
   /** Tamamo's refusals, passed on with a status the game can act on. */
   function rewardError(res, error) {
     const code = error.code ?? 'INTERNAL_ERROR';
     const client = ['REWARD_CAP_REACHED', 'REWARD_POOL_EMPTY', 'REWARD_BALANCE_TOO_LOW', 'WITHDRAWAL_TOO_SMALL',
-      'CURRENCY_UNAVAILABLE', 'INVALID_REQUEST', 'INVALID_PRODUCT', 'IDEMPOTENCY_KEY_REUSED'];
+      'CURRENCY_UNAVAILABLE', 'INVALID_REQUEST', 'INVALID_PRODUCT', 'IDEMPOTENCY_KEY_REUSED', 'INSUFFICIENT_BALANCE',
+      'TOPUP_NOT_FOUND'];
     if (!client.includes(code)) log.warn(`Rewards call failed: ${code} ${error.message}`);
-    const status = client.includes(code) ? (code === 'INVALID_REQUEST' || code === 'INVALID_PRODUCT' ? 400 : 409)
-      : code === 'REWARD_POOL_NOT_FOUND' || code === 'REWARDS_DISABLED' ? 503 : 502;
+    const status = client.includes(code) ? (code === 'INVALID_REQUEST' || code === 'INVALID_PRODUCT' ? 400 : code === 'TOPUP_NOT_FOUND' ? 404 : 409)
+      : code === 'REWARD_POOL_NOT_FOUND' || code === 'REWARDS_DISABLED' || code === 'REWARD_TOPUPS_DISABLED' ? 503 : 502;
     return send(res, status, { error: code, message: error.message });
   }
 
@@ -440,6 +476,14 @@ export function createApp(env = process.env, options = {}) {
           if (!eligible) return send(res, 200, { enabled: true, eligible: false, signIn: Boolean(bot) });
           return send(res, 200, await rewardStatus(playerId));
         }
+        if (req.method === 'GET' && url.pathname === '/api/rewards/topup') {
+          if (!eligible) return send(res, 403, { error: 'SIGN_IN_REQUIRED', message: 'Sign in with Telegram to earn rewards' });
+          try {
+            return await topupStatus(res, playerId, String(url.searchParams.get('id') ?? ''));
+          } catch (error) {
+            return rewardError(res, error);
+          }
+        }
         if (req.method !== 'POST') return send(res, 404, { error: 'NOT_FOUND' });
         if (!String(req.headers['content-type']).startsWith('application/json')) {
           return send(res, 415, { error: 'INVALID_REQUEST', message: 'Send JSON' });
@@ -456,6 +500,7 @@ export function createApp(env = process.env, options = {}) {
         try {
           if (url.pathname === '/api/rewards/checkin') return await checkin(res, playerId);
           if (url.pathname === '/api/rewards/spend') return await spendReward(res, playerId, body.productId, attempt);
+          if (url.pathname === '/api/rewards/topup') return await topup(res, playerId, body, attempt);
           if (url.pathname === '/api/rewards/withdraw') {
             const result = await rewards.withdraw({ playerId, address: String(body.address ?? ''), reference: `withdraw:${playerId}:${attempt}` });
             log.info(`Rewards: ${playerId} asked to withdraw ${result.withdrawal.amount.display} (${result.withdrawal.id})`);
@@ -556,6 +601,10 @@ export function createApp(env = process.env, options = {}) {
         }
         const productId = body.productId;
         if (!isItem(productId)) return send(res, 400, { error: 'INVALID_PRODUCT', message: 'Unknown item' });
+        // supply packs are paid from the earned balance only (POST /api/rewards/spend), never from a wallet
+        if (CATALOG[productId].earnedOnly) {
+          return send(res, 409, { error: 'EARNED_ONLY', message: 'This pack is bought with earned tokens only' });
+        }
         const currency = body.currency ?? 'GRAM';
         if (currency !== 'GRAM' && currency !== 'JETTON') {
           return send(res, 400, { error: 'INVALID_REQUEST', message: 'currency is GRAM or JETTON' });

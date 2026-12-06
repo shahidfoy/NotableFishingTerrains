@@ -14,6 +14,13 @@
  * Every item can also carry a second price in the game's own token ($TONFISH), set in Tamamo
  * (`jettonPrice`) and offered only when TOKEN_PAYMENTS=true. setup-products derives it from the GRAM
  * price with TOKEN_PER_GRAM and TOKEN_DISCOUNT, so the token is always the cheaper way to pay.
+ *
+ * Supply packs (earnedOnly) are sold only for $TONFISH the player has *earned* (Tamamo Rewards), at
+ * their fixed priceTokens. A spend never moves anything on chain: the tokens stay in the game's
+ * rewards pool for other players to earn, and there is no wallet prompt and no network fee. That is
+ * why they are not sold through the wallet: at a few hundred tokens, the ~0.05 GRAM a jetton transfer
+ * needs for gas would cost far more than the pack. Tamamo still requires a GRAM price on every
+ * product; theirs is nominal, and the shop server refuses to open a wallet payment for them.
  */
 export const CATALOG = {
   starter_kit: {
@@ -73,6 +80,20 @@ export const CATALOG = {
     // a material, not a keepsake: buy as many as you like, each payment delivers one
     once: false,
   },
+  // ---- supply packs: earned $TONFISH only, repeatable. What each holds is in client/src/data/gram.ts.
+  wood_100: supply('100 Wood', 'A bundle of 100 dry planks for building.', '100'),
+  fiber_100: supply('100 Fiber', 'A bale of 100 fiber for rope and nets.', '100'),
+  scrap_100: supply('100 Scrap', 'A crate of 100 scrap for the smelter and machines.', '100'),
+  rope_50: supply('50 Rope', '50 coils of ready-made rope, no workbench time needed.', '100'),
+  metal_20: supply('20 Metal', '20 smelted metal bars for gear, sprinklers and boats.', '150'),
+  seed_bag: supply('Garden Seed Bag', '10 each of radish, carrot, tomato and cabbage seeds.', '100'),
+  rare_seed_bag: supply('Rare Seed Bag', '5 eggplant, 3 pumpkin and 2 melon seeds.', '150'),
+  builder_crate: supply('Builder\'s Crate', '200 wood, 100 fiber, 100 scrap and 50 rope: a big build in one go.', '400'),
 };
+
+/** A pack bought with earned tokens only: repeatable, priced in tokens, with Tamamo's required GRAM price set nominally. */
+function supply(name, description, priceTokens) {
+  return { name, description, priceGram: '0.1', priceTokens, earnedOnly: true, once: false };
+}
 
 export const isItem = (id) => typeof id === 'string' && Object.hasOwn(CATALOG, id);

@@ -178,6 +178,10 @@ test('buying refuses unknown items, non-JSON bodies and items the player already
     const owned = await buy('starter_kit');
     assert.equal(owned.status, 409);
     assert.equal((await owned.json()).error, 'ALREADY_OWNED');
+    // a supply pack is paid from earned tokens only: never a wallet payment
+    const supply = await buy('wood_100');
+    assert.equal(supply.status, 409);
+    assert.equal((await supply.json()).error, 'EARNED_ONLY');
     assert.equal(app.calls.filter((c) => c.key === 'POST /api/v1/payments').length, 0);
   } finally {
     await app.close();
@@ -463,7 +467,8 @@ test('config and the manifest never carry a secret', async () => {
     assert.equal(config.enabled, true);
     assert.equal(config.manifestUrl, 'https://fish.example/api/shop/tonconnect-manifest.json');
     assert.deepEqual(config.items, ['starter_kit', 'kitsune_kasa', 'tidecaller_rod', 'tonfish_beanie', 'angler_hood', 'coral_crown',
-      'samurai_kabuto', 'hat_trunk', 'dragon_scale']);
+      'samurai_kabuto', 'hat_trunk', 'dragon_scale',
+      'wood_100', 'fiber_100', 'scrap_100', 'rope_50', 'metal_20', 'seed_bag', 'rare_seed_bag', 'builder_crate']);
     const text = JSON.stringify(config) + (await (await fetch(config.manifestUrl.replace('https://fish.example', app.base))).text());
     assert.ok(!text.includes('tm_test_sk_'), 'the secret key must never reach the browser');
     assert.ok(!text.includes('whsec_'), 'the webhook secret must never reach the browser');

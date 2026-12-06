@@ -6,7 +6,8 @@
 // Ids must match server/src/catalog.js.
 //
 // Mostly cosmetics (hats first: they are what the shop is for), plus one early-game crate of common materials. Coins and pearls are never for
-// sale; dragon scales are the one drop-only material also sold, one per payment.
+// sale; dragon scales are the one drop-only material also sold, one per payment. Supply packs of the
+// common materials and seeds are sold for earned $TONFISH only.
 
 import type { Mat } from './content';
 
@@ -25,7 +26,12 @@ export interface GramItem {
   rodSkin?: string;
   /** Can be bought again and again (server/src/catalog.js `once: false`), so never shown as owned. */
   repeat?: boolean;
+  /** Sold only for earned tokens (server/src/catalog.js `earnedOnly`): no GRAM or wallet buttons. */
+  earnedOnly?: boolean;
 }
+
+/** A supply pack: bought again and again, with earned $TONFISH only (the tokens stay in the rewards pool). */
+const supply = (label: string, give: Pick<GramItem, 'mats' | 'seeds'>): GramItem => ({ label, ...give, repeat: true, earnedOnly: true });
 
 export const GRAM_ITEMS: Record<string, GramItem> = {
   starter_kit: {
@@ -42,6 +48,15 @@ export const GRAM_ITEMS: Record<string, GramItem> = {
   // every coin-shop hat but the crown, which also asks for pearls and stays an achievement
   hat_trunk: { label: 'Hat Trunk', hats: ['frog', 'chef', 'cat', 'panda', 'bunny', 'captain', 'fox', 'pirate', 'wizard', 'viking'] },
   dragon_scale: { label: 'Dragon Scale', mats: { scale: 1 }, repeat: true },
+  // ---- supply packs (earned $TONFISH only)
+  wood_100: supply('100 Wood', { mats: { wood: 100 } }),
+  fiber_100: supply('100 Fiber', { mats: { fiber: 100 } }),
+  scrap_100: supply('100 Scrap', { mats: { scrap: 100 } }),
+  rope_50: supply('50 Rope', { mats: { rope: 50 } }),
+  metal_20: supply('20 Metal', { mats: { metal: 20 } }),
+  seed_bag: supply('Garden Seed Bag', { seeds: { radish: 10, carrot: 10, tomato: 10, cabbage: 10 } }),
+  rare_seed_bag: supply('Rare Seed Bag', { seeds: { eggplant: 5, pumpkin: 3, melon: 2 } }),
+  builder_crate: supply("Builder's Crate", { mats: { wood: 200, fiber: 100, scrap: 100, rope: 50 } }),
 };
 
 /** One purchase as the shop server reports it. `paymentId` is unique per purchase. */
