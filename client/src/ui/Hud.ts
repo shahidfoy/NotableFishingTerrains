@@ -140,6 +140,19 @@ function requirement(s: Species) {
   ].filter(Boolean).join(' · ');
 }
 
+/**
+ * Writes HTML only when it differs from what this function last wrote there. Compared with the
+ * string written, never with innerHTML: the browser reads markup back in its own spelling (an SVG's
+ * <circle/> comes back as <circle></circle>), so that comparison never matched and every redraw
+ * rebuilt the element - replaying the daily reward card's slide-up animation twice a second.
+ */
+const written = new WeakMap<Element, string>();
+function setHtml(el: Element, html: string) {
+  if (written.get(el) === html) return;
+  el.innerHTML = html;
+  written.set(el, html);
+}
+
 export class Hud {
   /** Analog steering stick, shown while sailing. */
   readonly stick = new Joystick();
@@ -382,14 +395,14 @@ export class Hud {
           : `<button class="btn token wide" data-act="gramCheckIn" ${r.busy ? 'disabled' : ''}>${r.busy === 'checkin' ? 'Claiming…' : `Claim +${esc(groupDigits(r.nextReward))} ${sym}`}</button><div class="rpop-row"><button class="link" data-act="rpopClose">Not now</button></div>`}`;
     }
     const body = `<div class="rpop-card" role="dialog" aria-modal="true">${html}</div>`;
-    if (this.rpopEl.innerHTML !== body) this.rpopEl.innerHTML = body;
+    setHtml(this.rpopEl, body);
   }
 
   private closeRewardPop(never: boolean) {
     if (never) localValue(RPOP_NEVER, '1');
     this.rpop = null;
     this.rpopEl.classList.add('hidden');
-    this.rpopEl.innerHTML = '';
+    setHtml(this.rpopEl, '');
   }
 
   setMode(m: Mode) {
@@ -613,7 +626,7 @@ export class Hud {
       const edge = t < 1;
       pin.el.className = `pin ${p.cls} ${edge ? 'edge' : ''}`;
       const span = pin.el.querySelector('span')!;
-      if (span.innerHTML !== p.html) span.innerHTML = p.html;
+      setHtml(span, p.html);
       pin.el.style.transform = `translate(${pin.x}px, ${pin.y}px) translate(-50%, -50%)`;
       if (edge) (pin.el.querySelector('.arrow') as HTMLElement).style.transform = `rotate(${Math.atan2(dy, dx)}rad) translateX(30px)`;
     }
@@ -769,7 +782,7 @@ export class Hud {
       inner.innerHTML = `<header><h1></h1><button class="x" data-act="close">${icon.close}</button></header><div class="body"></div>`;
     }
     const h1 = inner.querySelector('h1') as HTMLElement;
-    if (h1.innerHTML !== title) h1.innerHTML = title;
+    setHtml(h1, title);
     const bodyEl = inner.querySelector('.body') as HTMLElement;
     patchChildren(bodyEl, body);
     if (fresh) bodyEl.scrollTop = 0;
