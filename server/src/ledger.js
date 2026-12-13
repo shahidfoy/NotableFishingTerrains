@@ -16,7 +16,11 @@ import { isItem } from './catalog.js';
  *
  * Interface:
  *   applyEvent(event)         -> 'granted' | 'duplicate_event' | 'duplicate_payment' | 'ignored' | 'no_player' | 'unknown_product'
- *   restore(entitlement)      -> true when it recorded a purchase the webhook had not
+ *   restore(entitlement, playerId = entitlement.playerId)
+ *                             -> true when it recorded a purchase the webhook had not. `playerId` is
+ *                                who receives it: a wallet restore gives it to the player who proved the
+ *                                wallet. Keyed on paymentId all the same, so a payment already recorded
+ *                                for anyone is never recorded again.
  *   grantsFor(playerId)       -> [{ paymentId, item, grantedAt }] oldest first
  *   owns(playerId, item)      -> boolean
  *   latestPayment(playerId, item)       -> { paymentId, idempotencyKey, expiresAt } | null
@@ -57,10 +61,10 @@ export const purchaseFromReward = ({ playerId, item, reference, amount, mode }) 
   mode: mode ?? null,
 });
 
-/** The purchase an un-revoked Tamamo entitlement describes. */
-export const purchaseFromEntitlement = (entitlement) => ({
+/** The purchase an un-revoked Tamamo entitlement describes, delivered to `playerId`. */
+export const purchaseFromEntitlement = (entitlement, playerId = entitlement.playerId) => ({
   paymentId: entitlement.paymentId,
-  playerId: entitlement.playerId,
+  playerId,
   item: entitlement.externalProductId,
   source: 'entitlement',
   entitlementId: entitlement.id,
@@ -95,9 +99,9 @@ export class FileLedger {
   }
 
   /** Record a purchase found in Tamamo's entitlements that the webhook has not delivered (yet). */
-  async restore(entitlement) {
+  async restore(entitlement, playerId = entitlement.playerId) {
     if (entitlement.revokedAt) return false;
-    if (this.grant(purchaseFromEntitlement(entitlement)) !== 'granted') return false;
+    if (this.grant(purchaseFromEntitlement(entitlement, playerId)) !== 'granted') return false;
     this.save();
     return true;
   }

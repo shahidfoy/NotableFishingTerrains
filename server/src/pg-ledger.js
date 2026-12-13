@@ -48,10 +48,10 @@ export class PgLedger {
   }
 
   /** Record a purchase found in Tamamo's entitlements that the webhook has not delivered (yet). */
-  async restore(entitlement) {
+  async restore(entitlement, playerId = entitlement.playerId) {
     if (entitlement.revokedAt) return false;
     await this.ready;
-    return (await this.grant(this.pool, purchaseFromEntitlement(entitlement))) === 'granted';
+    return (await this.grant(this.pool, purchaseFromEntitlement(entitlement, playerId))) === 'granted';
   }
 
   async grantsFor(playerId) {

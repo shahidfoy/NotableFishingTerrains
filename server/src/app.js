@@ -7,6 +7,7 @@ import { PgLedger, pgOptions } from './pg-ledger.js';
 import { telegramUser, telegramUserId } from './telegram.js';
 import { NONCE, hashNonce, newLogin, sessionTelegramId, signSession } from './auth.js';
 import { RewardsClient, dailyAmount, parseSchedule, toUnits, utcDay } from './rewards.js';
+import { WalletProofsClient, isProof, proofDomains } from './wallet-proofs.js';
 import { isAchievement } from './bot/achievements.js';
 import { loadAnnouncements } from './bot/announcements.js';
 import { TelegramApi } from './bot/api.js';
@@ -24,6 +25,10 @@ import { FileBotStore, PgBotStore } from './bot/store.js';
  *                                            in GRAM, or in the game's token ($TONFISH) with
  *                                            {currency: "JETTON"} when TOKEN_PAYMENTS=true
  *   POST /api/shop/report                    the game says why a purchase failed in the player's browser
+ *   POST /api/shop/tamamogram/challenge      a ton_proof payload, to restore what a wallet bought on
+ *                                            the game's Tamamogram page
+ *   POST /api/shop/tamamogram/restore        {address, proof}: once Tamamo has checked the proof, give
+ *                                            this player whatever that wallet bought and no one has had
  *   POST /api/tamamo/webhook                 verify the signature, record the purchase exactly once
  *
  * and the Telegram bot (src/bot/), when TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET are set:
@@ -91,6 +96,10 @@ export function createApp(env = process.env, options = {}) {
     // straight into the rewards pool. Each top-up is one wallet transaction with its network fee, so
     // keep the amounts well above the price of one supply pack. Shown only when Tamamo allows top-ups.
     topupAmounts: env.REWARD_TOPUPS === 'off' ? null : parseSchedule(env.REWARD_TOPUPS || '1000,5000,25000'),
+    // "Restore from Tamamogram": the hostnames a wallet's ton_proof may be made for. Without
+    // TAMAMOGRAM_PROOF_DOMAINS, PUBLIC_URL's host (the url wallets sign for, from the TON Connect
+    // manifest); without either, restoring is refused rather than taking a proof made for any site.
+    proofDomains: proofDomains(env),
   };
   const secure = config.publicUrl.startsWith('https://');
   // Postgres when DATABASE_URL is set (production); otherwise a JSON file, for local development.
@@ -100,6 +109,9 @@ export function createApp(env = process.env, options = {}) {
     ? new TamamoServer({ secretKey: config.secretKey, apiBaseUrl: config.apiBaseUrl, fetch: options.fetch })
     : null;
   const log = options.log ?? console;
+  const walletProofs = tamamo
+    ? new WalletProofsClient({ apiBaseUrl: config.apiBaseUrl, secretKey: config.secretKey, fetch: options.fetch })
+    : null;
   const rewards = config.rewards && config.secretKey && config.rewardSchedule
     ? new RewardsClient({ apiBaseUrl: config.apiBaseUrl, secretKey: config.secretKey, fetch: options.fetch })
     : null;
@@ -204,6 +216,30 @@ export function createApp(env = process.env, options = {}) {
       log.error(`REFUND NEEDED: ${playerId} paid ${paid.length} times for ${item}, which they can own once: `
         + `${paid.map((g) => g.paymentId).join(', ')}. Keep the first, refund the rest from the game wallet.`);
     }
+  }
+
+  /**
+   * "Restore from Tamamogram": after Tamamo has checked that this player controls `wallet`, deliver
+   * what it paid for. A purchase made on the game's Tamamogram page goes to this player. One made in
+   * the game (source "api") already belongs to the player who bought it, so it is delivered to them,
+   * not to whoever holds the wallet now. Either way the ledger keys on the payment id: a payment
+   * recorded for anyone, by the webhook, the entitlement backstop or an earlier restore, is never
+   * delivered again.
+   */
+  async function restoreWallet(playerId, wallet) {
+    const restored = [];
+    let found = 0;
+    for (const entitlement of await walletProofs.entitlements(wallet)) {
+      if (entitlement.revokedAt || !isItem(entitlement.externalProductId)) continue;
+      found++;
+      const owner = entitlement.source !== 'tamamogram' && entitlement.playerId ? entitlement.playerId : playerId;
+      if (!await ledger.restore(entitlement, owner)) continue;
+      log.info(`Restored ${entitlement.paymentId} (${entitlement.externalProductId}) from wallet ${wallet} to ${owner}`
+        + (owner === playerId ? '' : ` (bought in the game by them; ${playerId} restored it)`));
+      if (owner === playerId) restored.push({ paymentId: entitlement.paymentId, item: entitlement.externalProductId });
+      await warnIfPaidTwice(owner, entitlement.externalProductId);
+    }
+    return { found, restored };
   }
 
   /**
@@ -358,6 +394,21 @@ export function createApp(env = process.env, options = {}) {
     recent.push(now);
     reports.set(playerId, recent);
     if (reports.size > 10_000) reports.delete(reports.keys().next().value); // forget the oldest player
+    return true;
+  }
+
+  /**
+   * At most 20 restore calls per player per 10 minutes (a restore is two: challenge, then restore).
+   * Each one is a Tamamo call, and a verify reads the chain.
+   */
+  const restores = new Map();
+  function restoreAllowed(playerId) {
+    const now = Date.now();
+    const recent = (restores.get(playerId) ?? []).filter((t) => now - t < 10 * 60_000);
+    if (recent.length >= 20) return false;
+    recent.push(now);
+    restores.set(playerId, recent);
+    if (restores.size > 10_000) restores.delete(restores.keys().next().value);
     return true;
   }
 
@@ -688,6 +739,73 @@ export function createApp(env = process.env, options = {}) {
         } finally {
           release();
         }
+      }
+
+      // ---- Restore from Tamamogram: what a wallet the player proves bought on the game's page -------
+      if (req.method === 'POST' && url.pathname.startsWith('/api/shop/tamamogram/')) {
+        // the same conditions as buying: a configured shop, and inside Telegram only when it sells there
+        if (!walletProofs) return send(res, 503, { error: 'SHOP_NOT_CONFIGURED', message: 'TAMAMO_SECRET_KEY is not set on the server' });
+        if (!String(req.headers['content-type']).startsWith('application/json')) {
+          return send(res, 415, { error: 'INVALID_REQUEST', message: 'Send JSON' });
+        }
+        const playerId = player(req, res);
+        if (!playerId) return send(res, 401, { error: 'AUTHENTICATION_REQUIRED', message: 'Telegram sign-in could not be verified' });
+        if (req.headers['x-telegram-init-data'] && !config.telegramPurchases) {
+          return send(res, 403, { error: 'TELEGRAM_PURCHASES_DISABLED', message: 'GRAM purchases are not enabled inside Telegram' });
+        }
+        // A proof is only worth checking against the domains the game is served from. Without them
+        // any site could ask a wallet for a proof and replay it here.
+        if (!config.proofDomains) {
+          log.warn('Restore from Tamamogram refused: set TAMAMOGRAM_PROOF_DOMAINS (or PUBLIC_URL) to the game\'s hostname');
+          return send(res, 503, { error: 'RESTORE_NOT_CONFIGURED', message: 'Restoring from Tamamogram is not set up on this server' });
+        }
+        if (!restoreAllowed(playerId)) return send(res, 429, { error: 'RATE_LIMITED', message: 'Too many tries. Wait a few minutes.' });
+
+        if (url.pathname === '/api/shop/tamamogram/challenge') {
+          try {
+            const challenge = await walletProofs.challenge();
+            return send(res, 200, { payload: challenge.payload, expiresAt: challenge.expiresAt });
+          } catch (error) {
+            log.warn(`Could not get a wallet-proof challenge: ${error.code} ${error.message}`);
+            return send(res, 502, { error: error.code ?? 'INTERNAL_ERROR', message: error.message });
+          }
+        }
+
+        if (url.pathname === '/api/shop/tamamogram/restore') {
+          let body;
+          try {
+            body = JSON.parse((await readBody(req, 4096)) || '{}');
+          } catch {
+            return send(res, 400, { error: 'INVALID_REQUEST', message: 'Body is not JSON' });
+          }
+          const address = typeof body.address === 'string' ? body.address.trim().slice(0, 100) : '';
+          if (!address || !isProof(body.proof)) {
+            return send(res, 400, { error: 'INVALID_REQUEST', message: 'address and proof (TON Connect ton_proof) are required' });
+          }
+          let wallet;
+          try {
+            // Tamamo checks the signature, the challenge (single use), the domain and the time, and
+            // answers with the address it proved; only that address is ever looked up.
+            wallet = (await walletProofs.verify({ address, proof: body.proof, domains: config.proofDomains })).address;
+          } catch (error) {
+            const code = error.code ?? 'INTERNAL_ERROR';
+            if (code !== 'WALLET_PROOF_INVALID') log.warn(`Wallet proof could not be checked: ${code} ${error.message}`);
+            const status = code === 'WALLET_PROOF_INVALID' ? 400 : code === 'CHAIN_UNAVAILABLE' ? 503 : 502;
+            return send(res, status, { error: code, message: error.message });
+          }
+          if (!wallet) return send(res, 502, { error: 'INTERNAL_ERROR', message: 'Tamamo did not return the proven address' });
+          let outcome;
+          try {
+            outcome = await restoreWallet(playerId, wallet);
+          } catch (error) {
+            log.warn(`Could not read what ${wallet} bought: ${error.code ?? ''} ${error.message}`);
+            return send(res, 502, { error: error.code ?? 'INTERNAL_ERROR', message: 'Could not read what this wallet bought. Try again.' });
+          }
+          log.info(`Restore from Tamamogram: ${playerId} proved ${wallet}, ${outcome.found} purchase(s) found, ${outcome.restored.length} new`);
+          // the same shape as /api/shop/inventory, plus what this restore added
+          return send(res, 200, { playerId, restored: outcome.restored, found: outcome.found, items: await inventory(playerId) });
+        }
+        return send(res, 404, { error: 'NOT_FOUND' });
       }
 
       // ---- A purchase failed in the player's browser: put it in the log ----------------------------

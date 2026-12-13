@@ -90,6 +90,25 @@ for (const [name, open] of Object.entries(implementations)) {
     }
   });
 
+  test(`${name} ledger: a wallet restore delivers to the given player, once for anyone`, { skip }, async () => {
+    const ledger = await open();
+    try {
+      // bought on Tamamogram with no player id: the player who proved the wallet receives it
+      const site = { id: 'ent_3', paymentId: 'pay_9', externalProductId: 'kitsune_kasa', playerId: null, revokedAt: null };
+      assert.equal(await ledger.restore(site, 'p_restorer'), true);
+      assert.equal(await ledger.restore(site, 'tg_2002'), false);
+      assert.deepEqual((await ledger.grantsFor('p_restorer')).map((g) => g.paymentId), ['pay_9']);
+      assert.deepEqual(await ledger.grantsFor('tg_2002'), []);
+      // already delivered to the player Tamamogram named: nobody else gets it again
+      const named = { ...site, id: 'ent_4', paymentId: 'pay_10', playerId: 'tg_1001' };
+      assert.equal(await ledger.restore(named), true);
+      assert.equal(await ledger.restore(named, 'p_restorer'), false);
+      assert.deepEqual((await ledger.grantsFor('p_restorer')).map((g) => g.paymentId), ['pay_9']);
+    } finally {
+      await ledger.close();
+    }
+  });
+
   test(`${name} ledger: an item bought with earned tokens is granted once, by its reference`, { skip }, async () => {
     const ledger = await open();
     try {
