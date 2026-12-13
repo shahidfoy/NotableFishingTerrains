@@ -19,9 +19,14 @@
 // returns a token price for an item, the shop offers both prices, the token's being the lower one.
 // The server asks Tamamo for a JETTON payment and the SDK (1.4.0 and up) builds the transfer once
 // the wallet is connected, after checking the wallet holds enough. Delivery is exactly the same.
+//
+// Restore from Tamamogram: items bought on the game's Tamamogram page, with a wallet, reach a player
+// whose id Tamamogram did not know. The player connects that wallet with a TON Connect ton_proof
+// for a challenge the server got from Tamamo; Tamamo checks the proof and the server delivers what
+// the wallet bought that no one has received yet.
 
 import type { Product, PurchaseStage, Tamamo, TamamoError as TamamoErrorType } from '@tamamo/sdk';
-import type { TonConnectUI } from '@tonconnect/ui';
+import type { ConnectedWallet, TonConnectUI } from '@tonconnect/ui';
 import type { GramGrant } from '../data/gram';
 import { copyText, openExternal, tg } from '../telegram';
 
@@ -128,6 +133,8 @@ export interface ShopView {
   account: AccountView;
   /** Earning the game's token from its rewards pool. Null: the server does not offer it. */
   rewards: RewardsView | null;
+  /** Restoring what a wallet bought on Tamamogram: under way, and the last answer for the player. */
+  restore: { busy: boolean; note: { text: string; good: boolean } | null };
 }
 
 /** An amount as Tamamo gives it: base units for sums, and how to show it. */
@@ -201,6 +208,19 @@ function rewardMessage(code: string | undefined, fallback: string | undefined): 
   }
 }
 
+/** Why restoring from Tamamogram did not work, in the player's words. */
+function restoreMessage(code: string | undefined): string {
+  switch (code) {
+    case 'WALLET_PROOF_INVALID': return "We couldn't confirm that wallet. Try again — nothing was changed.";
+    case 'CHAIN_UNAVAILABLE': return "We couldn't check your wallet just now. Try again in a moment.";
+    case 'RATE_LIMITED': return 'Too many tries. Wait a few minutes, then try again.';
+    case 'AUTHENTICATION_REQUIRED': return 'We could not confirm your Telegram account. Reopen the game and try again.';
+    case 'RESTORE_NOT_CONFIGURED': case 'SHOP_NOT_CONFIGURED': case 'TELEGRAM_PURCHASES_DISABLED':
+      return "Restoring isn't available right now.";
+    default: return 'Something went wrong. Try again in a moment.';
+  }
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const groupThousands = (n: string) => n.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
@@ -212,6 +232,7 @@ export class GramShop {
     status: 'idle', note: '', mode: null, products: [], token: null, tokenLinkShown: false, owned: new Set(), wallet: null, busy: null,
     account: { available: false, name: stored(SESSION_KEY) ? stored(NAME_KEY) ?? '' : null, pending: null, note: '' },
     rewards: null,
+    restore: { busy: false, note: null },
   };
   /** The view changed: redraw. */
   onChange: () => void = () => {};
@@ -668,6 +689,89 @@ export class GramShop {
   /** Copy the token page's link. Resolves whether it worked, for the toast. */
   copyTokenLink() {
     return this.view.token ? copyText(this.view.token.url) : Promise.resolve(false);
+  }
+
+  // ---- restore from Tamamogram ---------------------------------------------------------------
+
+  /**
+   * Deliver what the player bought on Tamamogram with a wallet: the server gets a challenge from
+   * Tamamo, the player connects that wallet with a ton_proof over it, and the server has Tamamo check
+   * the proof before giving this player whatever the wallet paid for and no one has received. A proof
+   * only comes with a fresh connection, so a wallet already connected is disconnected first.
+   */
+  async restoreFromTamamogram() {
+    if (this.view.restore.busy || this.buying || (this.view.busy && !this.view.busy.done)) return;
+    const step = (text: string) => this.set({ restore: { busy: true, note: { text, good: true } } });
+    const finish = (text: string, good: boolean) => this.set({ restore: { busy: false, note: { text, good } } });
+    step('Getting ready…');
+    const ton = (await this.loadSdk().catch(() => null)) && this.ton;
+    if (!ton) return finish("Couldn't open your wallet. Check your connection and try again.", false);
+    try {
+      // the items go to the player whose inventory the game reads: get an id first if there is none
+      if (!tg?.initData && !storedPlayer()) await this.sync();
+      const res = await fetch(`${API}/shop/tamamogram/challenge`, {
+        method: 'POST', credentials: 'same-origin', headers: { ...identity(), 'Content-Type': 'application/json' }, body: '{}',
+      });
+      const challenge = await res.json().catch(() => ({}));
+      if (!res.ok) return finish(restoreMessage(challenge.error), false);
+      await Promise.race([ton.connectionRestored, sleep(4000)]).catch(() => undefined);
+      if (ton.connected) await ton.disconnect().catch(() => undefined);
+      step('Connect the wallet you paid with on Tamamogram.');
+      ton.setConnectRequestParameters({ state: 'ready', value: { tonProof: challenge.payload } });
+      let wallet: ConnectedWallet | null;
+      try {
+        wallet = await this.connectForProof(ton, Date.parse(challenge.expiresAt) || Date.now() + 10 * 60_000);
+      } finally {
+        ton.setConnectRequestParameters(null); // purchases connect without a proof, as before
+      }
+      if (!wallet) return finish('No wallet connected. Nothing was changed.', false);
+      const reply = wallet.connectItems?.tonProof;
+      if (!reply || !('proof' in reply)) {
+        return finish("Your wallet didn't confirm it's yours. Try again, or use another wallet.", false);
+      }
+      step('Checking what this wallet bought…');
+      const out = await fetch(`${API}/shop/tamamogram/restore`, {
+        method: 'POST', credentials: 'same-origin', headers: { ...identity(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ address: wallet.account.address, proof: reply.proof }),
+      });
+      const body = await out.json().catch(() => ({}));
+      if (!out.ok) return finish(restoreMessage(body.error), false);
+      const { items, restored, found } = body as { items: GramGrant[]; restored: { item: string }[]; found: number };
+      this.view.owned = new Set(items.map((g) => g.item));
+      this.onGrants(items);
+      const name = (item: string) => this.view.products.find((p) => p.externalProductId === item)?.name ?? item;
+      finish(restored.length ? `Restored: ${restored.map((r) => name(r.item)).join(', ')}. Enjoy ✨`
+        : found ? 'Everything this wallet bought on Tamamogram has already been delivered.'
+        : "This wallet hasn't bought anything for this game on Tamamogram.", restored.length > 0 || found > 0);
+    } catch (err) {
+      console.warn('Restore from Tamamogram failed', err);
+      finish("Couldn't reach the game server. Check your connection and try again.", false);
+    }
+  }
+
+  /**
+   * Opens the wallet picker and waits for a connection: the wallet, or null when the player closes
+   * the picker, the wallet refuses, or the challenge runs out.
+   */
+  private connectForProof(ton: TonConnectUI, until: number): Promise<ConnectedWallet | null> {
+    return new Promise((resolve) => {
+      let settled = false;
+      const offs: (() => void)[] = [];
+      const timer = setTimeout(() => finish(null), Math.max(until - Date.now(), 0));
+      function finish(wallet: ConnectedWallet | null) {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        offs.forEach((off) => off());
+        resolve(wallet);
+      }
+      offs.push(ton.onStatusChange((w) => { if (w) finish(w); }, () => finish(null)));
+      // 'wallet-selected' also closes the picker: then the wallet answers through onStatusChange
+      offs.push(ton.onModalStateChange((state) => {
+        if (state.status === 'closed' && state.closeReason === 'action-cancelled') finish(null);
+      }));
+      ton.openModal().catch(() => finish(null));
+    });
   }
 
   /** Close the finished purchase panel. */

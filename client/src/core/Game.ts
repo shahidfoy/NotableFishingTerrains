@@ -705,6 +705,7 @@ export class Game {
       case 'gramWithdraw': this.gram?.withdraw(); return;
       case 'gramTopUp': this.gram?.topUp(arg!); return;
       case 'gramSwitchWallet': this.gram?.switchWallet(); return;
+      case 'gramRestore': this.gram?.restoreFromTamamogram(); return;
       case 'playAs': return this.playAs(arg ?? '');
       case 'plant':
         r = s.plant(id, arg!);

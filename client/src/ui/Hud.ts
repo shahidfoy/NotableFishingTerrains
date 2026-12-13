@@ -924,7 +924,12 @@ export class Hud {
     const sym = esc(supplies[0]?.jetton?.symbol ?? '');
     const supplyNote = `<p class="note">Paid from the ${sym} you earn by playing: no wallet, no network fee. What you spend goes back into the game's reward pool for other players to earn.${rewards?.eligible && rewards.topups.length ? ` Short? Add some from your wallet above.` : ''}${rewards?.eligible ? '' : ` ${rewards?.signIn || v.account.available ? 'Sign in with Telegram' : 'Play in Telegram'} to start earning.`}</p>`;
     const shelves = section('Hats', hats) + section('Gear', other) + section(`Supplies for earned ${sym}`, supplies, supplyNote);
-    return intro + account + this.rewardsHtml(v.rewards, v.account.available) + wallet + (shelves || '<p class="note">Nothing on the shelves right now.</p>')
+    // bought on the game's Tamamogram page: connect the wallet that paid, and it comes aboard
+    const r = v.restore;
+    const restore = `<div class="row gram-restore"><div class="grow"><b>Bought on Tamamogram?</b><small>Restore with your wallet: connect the one you paid with and your items come aboard.</small>`
+      + (r.note ? `<small class="${r.note.good ? 'good' : 'bad'}">${esc(r.note.text)}</small>` : '')
+      + `</div><button class="btn" data-act="gramRestore" ${r.busy || locked ? 'disabled' : ''}>${r.busy ? 'Restoring…' : 'Restore'}</button></div>`;
+    return intro + account + this.rewardsHtml(v.rewards, v.account.available) + wallet + (shelves || '<p class="note">Nothing on the shelves right now.</p>') + restore
       + `<p class="note">Payments by Tamamo. Coins and pearls are never for sale — those come from fishing. USD prices are paid in GRAM at the current rate.${token ? ` Paying in ${esc(token.symbol)} needs a little GRAM in the wallet for the network fee (most of it comes back).` : ''}</p>`
       + panel;
   }
