@@ -45,6 +45,7 @@ Read them in this order.
 | `server/db/schema.sql` | The purchase ledger: one row per Tamamo event id, one per payment id. |
 | `server/src/pg-ledger.js` | Idempotent recording in Postgres: claim the event id, insert the purchase, in one transaction; unique keys absorb duplicates and races. (`src/ledger.js` is the same contract over a JSON file, for local runs.) |
 | `server/src/telegram.js` | Verifying a Telegram Mini App's signed `initData`, so a Telegram player is their account. |
+| `server/src/wallet-proofs.js`, `app.js` `/api/shop/tamamogram/*` | Restoring purchases made on tamamogram.com: a TON Connect `ton_proof` checked by Tamamo, then that wallet's entitlements, each delivered once. |
 | `server/src/app.js` `inventory()` | Restoring from `tamamo.entitlements.list({ playerId })`, so a lost or late webhook never loses a purchase. |
 | `server/test/shop.test.js`, `ledger.test.js` | Every rule above as a test, against a fake Tamamo API and (with `TEST_DATABASE_URL`) real Postgres. |
 | `client/src/shop/GramShop.ts` | The client: lazy-loads `@tamamo/sdk` and `@tonconnect/ui`, `tamamo.getProducts()` for names and prices, `tamamo.purchase({ createPayment, onStage })`, then polls the server until the payment shows up. |
@@ -243,6 +244,32 @@ the one identity the server can check. Abuse limits live in Tamamo (per-player a
 caps, a smallest withdrawal, the withdrawal delay) and every credit must be covered by what the pool
 wallet holds. To turn it on: deploy Tamamo with `TAMAMO_REWARDS_ENABLED=true`, set the pool up in
 Payments > Rewards and fund it, then `REWARDS=true` here.
+
+**Bought on Tamamogram.** Players can also buy the game's items on its project page on
+tamamogram.com, outside the game. Such a purchase is an ordinary Tamamo payment (same webhook, same
+entitlement), so the only question is which player it belongs to. It reaches the game in one of two
+ways:
+
+1. **Automatically, by Telegram account.** In the Tamamo payments dashboard, set the project's
+   "Player id for Tamamogram purchases" to `tg_{telegramId}`. A buyer signed in to tamamogram.com with
+   Telegram then pays as `tg_<their id>`, the very id the Mini App and Sign in with Telegram use, and
+   `inventory()` delivers it from `entitlements.list({ playerId })` like any other purchase. No code.
+2. **Restore with the wallet that paid.** For a buyer whose Telegram account differs from the one
+   they play with, who plays as an anonymous browser player, or who bought before the dashboard
+   setting existed, the shop has **Bought on Tamamogram? Restore**. The server asks Tamamo for a
+   single-use challenge (`POST /api/shop/tamamogram/challenge`); the game reconnects TON Connect with
+   a `ton_proof` over it; `POST /api/shop/tamamogram/restore` has Tamamo check the proof
+   (`/api/v1/wallet-proofs/verify`, which also checks the proof was made for this game's domain) and
+   reads `GET /api/v1/entitlements?wallet=` for the address Tamamo proved, never one the browser
+   claims. Each Tamamogram purchase then goes to the player who restored it, through
+   `ledger.restore(entitlement, playerId)`. The ledger keys on the payment id, so a purchase already
+   delivered to anyone, by webhook, backstop or an earlier restore, is never delivered again; a
+   purchase made *in the game* with that wallet stays with the player who made it. The domains a
+   proof may name are `TAMAMOGRAM_PROOF_DOMAINS` (comma-separated), else `PUBLIC_URL`'s host (the url
+   wallets sign for, from the TON Connect manifest); with neither the server refuses to restore
+   rather than accept a proof made for any site. Restoring follows the same switches as buying,
+   `TELEGRAM_PURCHASES` included, and is rate-limited per player. These Tamamo endpoints are newer
+   than `@tamamo/sdk`, so `server/src/wallet-proofs.js` calls them directly with the secret key.
 
 **Off unless configured.** Without `VITE_GRAM_SHOP_API` at build time the game is exactly the static
 site it was: the SDK and TON Connect sit in lazy chunks that are never fetched.

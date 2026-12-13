@@ -48,6 +48,11 @@ Three things carry the weight:
    `tamamo.entitlements.list({ playerId })`. A webhook that is misconfigured, still retrying, or that
    landed on a disk the host has since wiped does not cost the player their item.
 
+Purchases made on the game's page on tamamogram.com arrive the same way when the dashboard's "Player
+id for Tamamogram purchases" is `tg_{telegramId}`; otherwise the player restores them with the wallet
+that paid (`POST /api/shop/tamamogram/challenge`, then `/restore`; see "Bought on Tamamogram" in
+`docs/GRAM_SHOP.md`).
+
 On the game side, `Store.deliverGram` (`client/src/state/Store.ts`) applies each payment to the save
 once, keyed by payment id, and `client/src/data/gram.ts` says what each item gives.
 
@@ -168,6 +173,7 @@ Setup is in [docs/DEPLOY.md](../docs/DEPLOY.md#3-turn-on-the-telegram-bot).
 | `PUBLIC_URL` | no | The https origin the game is served from. Used for the TON Connect manifest and the `Secure` cookie flag. |
 | `TONCONNECT_ICON_URL` | no | The icon wallets show; defaults to Tamamo's. |
 | `TAMAMO_API_URL` | no | Defaults to `https://tamamogram.com`. |
+| `TAMAMOGRAM_PROOF_DOMAINS` | no | Hostnames the game is served from, comma-separated (`fish.example,www.fish.example`). A wallet proof for **Restore from Tamamogram** must name one. Default: `PUBLIC_URL`'s host; with neither set, restoring answers 503. |
 | `DATABASE_URL` | **yes** | Postgres connection string. Set it in production. |
 | `DATABASE_CA_CERT` | no | The managed database's CA certificate (PEM), to verify its TLS. |
 | `DATABASE_POOL_MAX` | no | Connections the server may hold. Default 5. Lower it on a small shared cluster. |
