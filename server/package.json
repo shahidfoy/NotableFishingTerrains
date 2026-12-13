@@ -1,6 +1,7 @@
 {
   "name": "notable-fishing-terrains-shop",
   "private": true,
+  "license": "MIT",
   "version": "0.1.0",
   "description": "The GRAM shop backend for Notable Fishing Terrains: creates Tamamo payments for players (web or Telegram), verifies signed webhooks and records each purchase exactly once in Postgres.",
   "type": "module",

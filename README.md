@@ -14,6 +14,20 @@ four dragons living far offshore.
 - `docs/ARCHITECTURE.md`: system design, data model, API, and the phase plan (backend is Phase 2)
 - `docs/GRAM_SHOP.md`: how the GRAM shop works, written as a reference for adding Tamamo Payments to any web game
 
+## Learn Tamamo Payments from a real game
+
+This repository is open source so game developers can see a complete, working
+[Tamamo Payments](https://tamamogram.com/docs/payments) integration in a game that is live with real players.
+It shows how to:
+
+- sell items for GRAM from the player's own TON wallet, confirmed by a signed webhook (`server/`)
+- deliver each purchase once and record it in Postgres
+- restore purchases from Tamamogram with a wallet proof, and treat NFTs from the game's collection as owned items
+- take payments in the game's own token and pay out daily rewards from a pool
+
+Start with [`docs/GRAM_SHOP.md`](docs/GRAM_SHOP.md), which is written as a guide for adding Tamamo
+Payments to any web game, then [`server/README.md`](server/README.md) for setup in test mode.
+
 ## Run
 
 ```bash
@@ -108,3 +122,9 @@ how to reuse it in another game: [`docs/GRAM_SHOP.md`](docs/GRAM_SHOP.md).
    across devices.
 
 In dev builds, `window.game` exposes the running game for debugging.
+
+## License
+
+The source code is [MIT licensed](LICENSE): copy it into your own game, paid or free. The game's
+name, art, models and videos are not: see [`ASSETS_LICENSE.md`](ASSETS_LICENSE.md). To report a
+security problem, see [`SECURITY.md`](SECURITY.md).
