@@ -20,6 +20,13 @@
 // The server asks Tamamo for a JETTON payment and the SDK (1.4.0 and up) builds the transfer once
 // the wallet is connected, after checking the wallet holds enough. Delivery is exactly the same.
 //
+// Items Tamamo mints as NFTs ("Mint as NFT" on the product, `mintAsNft`): the mint is signed for the
+// wallet that pays, and only that wallet can send it. So the shop connects the wallet first and sends
+// its address with the buy; the server fixes it on the payment (Tamamo then builds the transfer to the
+// game's NFT collection), and the SDK pays it like any GRAM payment. The NFT lands in that wallet;
+// the server gives the player the item once it shows there (GramGrant.mintedBy names the payment).
+// Only GRAM mints: Tamamo refuses the token for such an item, and earned tokens buy the plain item.
+//
 // Restore from Tamamogram: items bought on the game's Tamamogram page, with a wallet, reach a player
 // whose id Tamamogram did not know. The player connects that wallet with a TON Connect ton_proof
 // for a challenge the server got from Tamamo; Tamamo checks the proof and the server delivers what
@@ -106,7 +113,7 @@ export type Currency = 'GRAM' | 'JETTON';
  * A product as Tamamo returns it. `jetton` is the token price (Tamamo 4.0, @tamamo/sdk 1.4.0),
  * declared here too so this build compiles against an SDK from before it.
  */
-export type ShopProduct = Product & { jetton?: { symbol: string; priceDisplay: string } | null };
+export type ShopProduct = Product & { jetton?: { symbol: string; priceDisplay: string } | null; mintAsNft?: boolean };
 
 /** The SDK's stages, then ours: waiting for the server to list it, it arrived, still on its way, or it failed. */
 export type ShopStage = PurchaseStage | 'delivering' | 'delivered' | 'pending' | 'error';
@@ -125,6 +132,8 @@ export interface ShopView {
   tokenLinkShown: boolean;
   /** Item ids the server says this player has paid for. */
   owned: Set<string>;
+  /** Items bought as NFTs are had only while the wallet holds the NFT (the server reads the collection). */
+  nftsHeld: boolean;
   /** The connected wallet's name, or null while none is connected. */
   wallet: string | null;
   /** The purchase in progress (or just finished), one at a time. */
@@ -186,6 +195,8 @@ interface ShopConfig {
   token?: { url: string } | null;
   /** The server can sign browser players in with Telegram. Absent on older servers. */
   telegramLogin?: boolean;
+  /** The server reads the game's NFT collection (TAMAMOGRAM_NFT_COLLECTION): NFT items are had while held. */
+  nfts?: boolean;
 }
 
 const randomKey = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
@@ -229,7 +240,7 @@ export class GramShop {
   static readonly available = !!API && (!tg || IN_TELEGRAM);
 
   readonly view: ShopView = {
-    status: 'idle', note: '', mode: null, products: [], token: null, tokenLinkShown: false, owned: new Set(), wallet: null, busy: null,
+    status: 'idle', note: '', mode: null, products: [], token: null, tokenLinkShown: false, owned: new Set(), nftsHeld: false, wallet: null, busy: null,
     account: { available: false, name: stored(SESSION_KEY) ? stored(NAME_KEY) ?? '' : null, pending: null, note: '' },
     rewards: null,
     restore: { busy: false, note: null },
@@ -302,7 +313,7 @@ export class GramShop {
       const priced = products.find((p) => p.jetton);
       const canPay = typeof (tamamo as { getTransaction?: unknown }).getTransaction === 'function';
       const token = this.config.token && priced?.jetton && canPay ? { symbol: priced.jetton.symbol, url: this.config.token.url } : null;
-      this.set({ status: 'ready', mode: tamamo.mode, products, token,
+      this.set({ status: 'ready', mode: tamamo.mode, products, token, nftsHeld: !!this.config.nfts,
         account: { ...this.view.account, available: !tg && !!this.config.telegramLogin } });
       this.sync();
       this.loadRewards();
@@ -358,6 +369,20 @@ export class GramShop {
       if (s !== 'error' && s !== 'cancelled' && s !== 'failed') reached = s;
       this.set({ busy: { item, currency, stage: s, text, done } });
     };
+    // An item minted as an NFT goes to the wallet that pays, so that wallet is connected first and
+    // named in the buy (the server fixes it on the payment). Only GRAM mints.
+    const mints = currency === 'GRAM' && !!this.view.products.find((p) => p.externalProductId === item)?.mintAsNft;
+    let buyer: string | null = null;
+    if (mints) {
+      const ton = this.ton;
+      if (!ton) return stage('error', "Couldn't open your wallet. Check your connection and try again.", true);
+      if (!ton.account) {
+        stage('connecting_wallet', 'Connect the wallet to pay with: the NFT is minted to it.');
+        await this.waitForWallet(ton, Date.now() + 5 * 60_000);
+      }
+      if (!ton.account) return stage('error', 'No wallet connected. Nothing was charged.', true);
+      buyer = ton.account.address;
+    }
     stage('creating_payment', stageLabel('creating_payment'));
     // one id per attempt: if the request is retried, the server returns the same payment
     // (getRandomValues, not randomUUID, which is missing on plain-http LAN dev servers)
@@ -369,20 +394,30 @@ export class GramShop {
             method: 'POST',
             credentials: 'same-origin',
             headers: { ...identity(), 'Content-Type': 'application/json', 'Idempotency-Key': attempt },
-            body: JSON.stringify(currency === 'JETTON' ? { productId: item, currency } : { productId: item }),
+            body: JSON.stringify(currency === 'JETTON' ? { productId: item, currency } : buyer ? { productId: item, wallet: buyer } : { productId: item }),
           });
           const body = await res.json().catch(() => ({}));
           if (!res.ok) throw new TamamoError(body.error ?? 'INTERNAL_ERROR', body.message ?? `HTTP ${res.status}`, res.status);
           paymentId = body.id;
           return body as { id: string; clientSecret: string };
         },
-        onStage: (s) => stage(s, stageLabel(s)),
+        onStage: (s) => {
+          // The mint only works from the wallet it was signed for: if another one was connected in
+          // the meantime, stop here, before the request reaches it (the next tap makes a new payment).
+          if (s === 'awaiting_wallet_confirmation' && buyer && this.ton?.account?.address !== buyer) {
+            throw new TamamoError('NFT_WALLET_CHANGED', 'The wallet changed after the NFT was set up for another one.');
+          }
+          stage(s, stageLabel(s));
+        },
       });
-      // Paid. The item itself comes from the server, which hears from Tamamo within seconds.
-      stage('delivering', 'Payment confirmed ✓ Bringing it aboard…');
-      for (let i = 0; i < 12; i++) {
+      // Paid. The item itself comes from the server, which hears from Tamamo within seconds. A minted
+      // item arrives under its NFT's id, once the NFT shows in the wallet, marked with this payment.
+      stage('delivering', mints ? 'Payment confirmed ✓ Minting your NFT…' : 'Payment confirmed ✓ Bringing it aboard…');
+      for (let i = 0; i < (mints ? 20 : 12); i++) {
         const grants = await this.sync();
-        if (grants.some((g) => g.paymentId === result.paymentId)) return stage('delivered', 'Delivered! Enjoy ✨', true);
+        if (grants.some((g) => g.paymentId === result.paymentId || g.mintedBy === result.paymentId)) {
+          return stage('delivered', mints ? 'Delivered! The NFT is in your wallet ✨' : 'Delivered! Enjoy ✨', true);
+        }
         await sleep(1500);
       }
       stage('pending', 'Payment confirmed ✓ Your item will arrive in a moment — no need to buy again.', true);
@@ -404,6 +439,9 @@ export class GramShop {
         // its token price follows GRAM at the pool price, and there is no usable pool price this moment
         : code === 'PRICE_UNAVAILABLE' && currency === 'JETTON' ? `There's no ${symbol} price right now. Try again in a moment, or pay with GRAM — nothing was charged.`
         : code === 'ALREADY_OWNED' ? 'You already own this one.'
+        : code === 'WALLET_REQUIRED' ? 'This one is minted as an NFT to your wallet: connect a wallet, then tap the price again. Nothing was charged.'
+        : code === 'NFT_WALLET_CHANGED' ? 'Your wallet changed. Tap the price again to pay from this one. Nothing was charged.'
+        : code === 'NFT_DISABLED' ? "NFTs can't be minted right now. Try again later. Nothing was charged."
         : code === 'SHOP_NOT_CONFIGURED' || code === 'TELEGRAM_PURCHASES_DISABLED' ? 'The shop is closed right now. Nothing was charged.'
         : code === 'AUTHENTICATION_REQUIRED' ? 'We could not confirm your Telegram account. Reopen the game and try again.'
         // no answer from the wallet (@tamamo/sdk 1.2.0 gives up and disconnects it), or it errored
@@ -716,11 +754,11 @@ export class GramShop {
       if (!res.ok) return finish(restoreMessage(challenge.error), false);
       await Promise.race([ton.connectionRestored, sleep(4000)]).catch(() => undefined);
       if (ton.connected) await ton.disconnect().catch(() => undefined);
-      step('Connect the wallet you paid with on Tamamogram.');
+      step('Connect the wallet you paid with on Tamamogram, or the one holding your NFTs.');
       ton.setConnectRequestParameters({ state: 'ready', value: { tonProof: challenge.payload } });
       let wallet: ConnectedWallet | null;
       try {
-        wallet = await this.connectForProof(ton, Date.parse(challenge.expiresAt) || Date.now() + 10 * 60_000);
+        wallet = await this.waitForWallet(ton, Date.parse(challenge.expiresAt) || Date.now() + 10 * 60_000);
       } finally {
         ton.setConnectRequestParameters(null); // purchases connect without a proof, as before
       }
@@ -736,13 +774,20 @@ export class GramShop {
       });
       const body = await out.json().catch(() => ({}));
       if (!out.ok) return finish(restoreMessage(body.error), false);
-      const { items, restored, found } = body as { items: GramGrant[]; restored: { item: string }[]; found: number };
+      const { items, restored, found, claimedBefore = [], nftUnavailable = false } = body as {
+        items: GramGrant[]; restored: { item: string }[]; found: number; claimedBefore?: { item: string }[]; nftUnavailable?: boolean;
+      };
       this.view.owned = new Set(items.map((g) => g.item));
       this.onGrants(items);
       const name = (item: string) => this.view.products.find((p) => p.externalProductId === item)?.name ?? item;
-      finish(restored.length ? `Restored: ${restored.map((r) => name(r.item)).join(', ')}. Enjoy ✨`
-        : found ? 'Everything this wallet bought on Tamamogram has already been delivered.'
-        : "This wallet hasn't bought anything for this game on Tamamogram.", restored.length > 0 || found > 0);
+      // items held as NFTs stay while this wallet holds them; contents of an NFT come out once, ever
+      const held = items.some((g) => g.heldAsNft) ? ' Items held as NFTs stay while this wallet holds them.' : '';
+      const opened = claimedBefore.length ? ` Already opened by an earlier owner: ${claimedBefore.map((c) => name(c.item)).join(', ')}.` : '';
+      const chain = nftUnavailable ? " We couldn't check this wallet's NFTs just now: try again in a moment." : '';
+      finish((restored.length ? `Restored: ${restored.map((r) => name(r.item)).join(', ')}. Enjoy ✨${held}`
+        : found ? `Everything this wallet holds or bought on Tamamogram has already been delivered.${held}`
+        : "This wallet hasn't bought or doesn't hold anything for this game on Tamamogram.") + opened + chain,
+        restored.length > 0 || (found > 0 && !nftUnavailable));
     } catch (err) {
       console.warn('Restore from Tamamogram failed', err);
       finish("Couldn't reach the game server. Check your connection and try again.", false);
@@ -751,9 +796,9 @@ export class GramShop {
 
   /**
    * Opens the wallet picker and waits for a connection: the wallet, or null when the player closes
-   * the picker, the wallet refuses, or the challenge runs out.
+   * the picker, the wallet refuses, or `until` passes (a proof's challenge running out).
    */
-  private connectForProof(ton: TonConnectUI, until: number): Promise<ConnectedWallet | null> {
+  private waitForWallet(ton: TonConnectUI, until: number): Promise<ConnectedWallet | null> {
     return new Promise((resolve) => {
       let settled = false;
       const offs: (() => void)[] = [];

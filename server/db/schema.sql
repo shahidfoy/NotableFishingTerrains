@@ -24,7 +24,7 @@ create table if not exists {{schema}}.purchases (
   payment_id     text primary key,
   player_id      text not null,
   item           text not null,                 -- the Tamamo externalProductId
-  source         text not null check (source in ('webhook', 'entitlement')),
+  source         text not null check (source in ('webhook', 'entitlement')),  -- widened below
   event_id       text,                          -- the webhook event that delivered it
   entitlement_id text,                          -- or the Tamamo entitlement it was restored from
   amount         numeric(40, 0),                -- price paid in nanograms (1 GRAM = 1e9), when known
@@ -108,18 +108,51 @@ create table if not exists {{schema}}.player_links (
 create index if not exists player_links_player on {{schema}}.player_links (player_id);
 
 -- Items paid for with earned $TONFISH (Tamamo Rewards) are purchases too, source 'reward', keyed
--- 'reward:<reference>'. Widen the check once; skipped when it already allows 'reward'.
+-- 'reward:<reference>'. So are the contents of an NFT of the game's Tamamogram collection (coins,
+-- materials), source 'nft', keyed 'nft:<raw NFT address>': handed out once per NFT, ever, to whoever
+-- first restores it, so an NFT sold on cannot hand them out again. Widen the check once; skipped
+-- when it already allows 'nft' (an older database allows 'reward' only, or neither).
 do $$
 begin
   if not exists (
     select 1 from pg_constraint c join pg_namespace n on n.oid = c.connamespace
     where n.nspname = '{{schema}}' and c.conname = 'purchases_source_check'
-      and pg_get_constraintdef(c.oid) like '%reward%') then
+      and pg_get_constraintdef(c.oid) like '%''nft''%') then
     alter table {{schema}}.purchases drop constraint if exists purchases_source_check;
     alter table {{schema}}.purchases add constraint purchases_source_check
-      check (source in ('webhook', 'entitlement', 'reward'));
+      check (source in ('webhook', 'entitlement', 'reward', 'nft'));
   end if;
 end $$;
+
+-- Lasting items (a hat, a rod finish) held as NFTs of the game's Tamamogram collection
+-- (TAMAMOGRAM_NFT_COLLECTION, src/tamamogram-nfts.js): the player has the item while the wallet
+-- they proved holds the NFT, not for good, so these are not purchases. One row per NFT: one NFT
+-- backs one player at a time, and a player who proves the wallet holding it now takes the row over.
+-- The row goes when that wallet no longer holds the NFT (sold, listed, sent on); a purchase of the
+-- same item is untouched by that. Rows are only ever read by player, and re-checked on the chain.
+create table if not exists {{schema}}.nft_holdings (
+  nft_address text primary key,                  -- raw '0:<hex>'
+  player_id   text not null,
+  item        text not null,                     -- the game's item id, as in purchases
+  wallet      text not null,                     -- raw address of the proved wallet that held it
+  held_since  timestamptz not null default now()
+);
+create index if not exists nft_holdings_player on {{schema}}.nft_holdings (player_id);
+
+-- A payment made in the game for a product that mints as an NFT: Tamamo mints it to the wallet that
+-- paid, so it is not a purchase (the NFT is the item, see nft_holdings), but the player who bought it
+-- should not have to prove that wallet again. Once the NFT shows in the buyer's wallet, it is linked
+-- here to its payment, once: the buyer then holds it like a restored NFT (lasting items) or gets its
+-- contents (an 'nft:' purchase). Both keys are unique so a payment links one NFT and an NFT one
+-- payment; a link is never undone, so a later move of the NFT goes by nft_holdings alone.
+create table if not exists {{schema}}.nft_mints (
+  payment_id  text primary key,                  -- the Tamamo payment that minted it
+  nft_address text not null unique,              -- raw '0:<hex>'
+  player_id   text not null,
+  item        text not null,
+  linked_at   timestamptz not null default now()
+);
+create index if not exists nft_mints_player on {{schema}}.nft_mints (player_id);
 
 -- Daily check-ins for Tamamo Rewards: one per player per UTC day, with the streak it continued.
 -- The Tamamo credit's reference is 'checkin:<player>:<day>', so a retry never pays twice.

@@ -61,5 +61,10 @@ export const GRAM_ITEMS: Record<string, GramItem> = {
   builder_crate: supply("Builder's Crate", { mats: { wood: 200, fiber: 100, scrap: 100, rope: 50 } }),
 };
 
-/** One purchase as the shop server reports it. `paymentId` is unique per purchase. */
-export interface GramGrant { paymentId: string; item: string; grantedAt?: string }
+/**
+ * One purchase as the shop server reports it. `paymentId` is unique per purchase. `heldAsNft`: a
+ * lasting item the player has while a wallet they proved holds its NFT on Tamamogram (paymentId
+ * "nft:<address>"); once the server stops listing it, the game takes it back (Store.deliverGram).
+ * `mintedBy`: the in-game payment that minted that NFT, so the shop knows the purchase has arrived.
+ */
+export interface GramGrant { paymentId: string; item: string; grantedAt?: string; heldAsNft?: boolean; mintedBy?: string }

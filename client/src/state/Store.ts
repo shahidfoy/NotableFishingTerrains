@@ -68,6 +68,11 @@ export interface SaveData {
   rodSkins: string[]; // finishes owned
   /** GRAM purchases already delivered into this save, by Tamamo payment id (see deliverGram). */
   gram: string[];
+  /**
+   * Items held through a Tamamogram NFT, by grant id ("nft:<address>"): which hats and rod finishes
+   * that grant added, so they can be taken back when the wallet no longer holds the NFT.
+   */
+  gramNft: Record<string, { item: string; hats: string[]; rodSkins: string[] }>;
   /** Achievements earned (data/achievements.ts), in the order they were earned. */
   ach: string[];
   cooler: CatchEntry[];
@@ -115,6 +120,7 @@ export const defaultSave = (): SaveData => ({
   rodSkin: 'classic',
   rodSkins: ['classic'],
   gram: [],
+  gramNft: {},
   ach: [],
   cooler: [],
   tiles: START_TILES,
@@ -163,6 +169,7 @@ export class Store {
     data.rodSkin ??= 'classic';
     data.rodSkins ??= ['classic'];
     data.gram ??= [];
+    data.gramNft ??= {};
     data.sea ??= newSea();
     data.ship ??= newShip();
     for (const st of SHIP_STYLES) if (st.unlock?.some((id) => data.journal[id]) && !data.ship.owned.includes(st.id)) data.ship.owned.push(st.id);
@@ -1043,10 +1050,13 @@ export class Store {
    */
   deliverGram(grants: GramGrant[]): string[] {
     const got: string[] = [];
+    const changed = this.releaseGramNfts(grants);
     for (const g of grants) {
       const item = GRAM_ITEMS[g.item];
       // an id this client does not know yet (an older build): leave it undelivered for a newer one
       if (!item || this.data.gram.includes(g.paymentId)) continue;
+      const hatsBefore = new Set(this.data.hats);
+      const skinsBefore = new Set(this.data.rodSkins);
       for (const [m, n] of Object.entries(item.mats ?? {})) this.data.mats[m as Mat] += n ?? 0;
       for (const [c, n] of Object.entries(item.seeds ?? {})) this.data.seeds[c] = (this.data.seeds[c] ?? 0) + n;
       if (item.hat && HAT_BY_ID[item.hat]) {
@@ -1060,10 +1070,41 @@ export class Store {
         this.data.rodSkin = item.rodSkin;
       }
       this.data.gram.push(g.paymentId);
+      if (g.heldAsNft) {
+        this.data.gramNft[g.paymentId] = {
+          item: g.item,
+          hats: this.data.hats.filter((h) => !hatsBefore.has(h)),
+          rodSkins: this.data.rodSkins.filter((s) => !skinsBefore.has(s)),
+        };
+      }
       got.push(item.label);
     }
-    if (got.length) this.emit();
+    if (got.length || changed) this.emit();
     return got;
+  }
+
+  /**
+   * Takes back what an NFT-held grant added (hats, rod finishes) once the server no longer lists it:
+   * the NFT was sold or moved out of the wallet. Only what that grant itself added goes, and nothing
+   * while another grant in the list is the same item (it was also bought outright). Its payment id is
+   * forgotten, so holding the NFT again delivers it again. `grants` is the whole inventory.
+   */
+  private releaseGramNfts(grants: GramGrant[]): boolean {
+    const listed = new Set(grants.map((g) => g.paymentId));
+    const items = new Set(grants.map((g) => g.item));
+    let changed = false;
+    for (const [paymentId, held] of Object.entries(this.data.gramNft)) {
+      if (listed.has(paymentId)) continue;
+      delete this.data.gramNft[paymentId];
+      this.data.gram = this.data.gram.filter((p) => p !== paymentId);
+      changed = true;
+      if (items.has(held.item)) continue;
+      this.data.hats = this.data.hats.filter((h) => !held.hats.includes(h));
+      this.data.rodSkins = this.data.rodSkins.filter((s) => !held.rodSkins.includes(s));
+      if (!this.data.hats.includes(this.data.hatId)) this.data.hatId = this.data.hats[0] ?? 'bamboo';
+      if (!this.data.rodSkins.includes(this.data.rodSkin)) this.data.rodSkin = this.data.rodSkins[0] ?? 'classic';
+    }
+    return changed;
   }
 
   /** Does this save hold a GRAM item for good (a hat or rod finish)? Crates are never "owned". */

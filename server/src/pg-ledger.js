@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import pg from 'pg';
-import { cannotGrant, purchaseFromEntitlement, purchaseFromEvent, purchaseFromReward } from './ledger.js';
+import { cannotGrant, purchaseFromEntitlement, purchaseFromEvent, purchaseFromNft, purchaseFromReward } from './ledger.js';
 
 const SCHEMA_SQL = readFileSync(new URL('../db/schema.sql', import.meta.url), 'utf8');
 export const DEFAULT_SCHEMA = 'fishing_terrains';
@@ -30,7 +30,7 @@ export class PgLedger {
   }
 
   /** Apply a VERIFIED Tamamo webhook event. Never call this with an unchecked body. */
-  async applyEvent(event) {
+  async applyEvent(event, { heldAsNft = false } = {}) {
     return this.transaction(async (db) => {
       // Claim the event id first. A concurrent delivery of the same event waits on this row's lock
       // and then finds it taken.
@@ -39,9 +39,11 @@ export class PgLedger {
          values ($1, $2, $3, 'pending') on conflict (event_id) do nothing returning event_id`,
         [event.id, event.event, event.paymentId ?? null]);
       if (claimed.rowCount === 0) return 'duplicate_event';
-      const outcome = event.event === 'payment.confirmed'
-        ? await this.grant(db, purchaseFromEvent(event))
-        : 'ignored'; // payment.failed, payment.expired, webhook.test: nothing to deliver
+      // payment.failed, payment.expired, webhook.test: nothing to deliver. A payment that minted an
+      // NFT of the game's collection: the NFT is the item, delivered while a proved wallet holds it.
+      const outcome = event.event !== 'payment.confirmed' ? 'ignored'
+        : heldAsNft ? 'held_as_nft'
+        : await this.grant(db, purchaseFromEvent(event));
       await db.query(`update ${this.schema}.tamamo_events set outcome = $2 where event_id = $1`, [event.id, outcome]);
       return outcome;
     });
@@ -108,6 +110,74 @@ export class PgLedger {
       `insert into ${this.schema}.reward_checkins (player_id, day, streak, amount) values ($1, $2, $3, $4)
        on conflict (player_id, day) do nothing`, [playerId, day, streak, amount]);
     return rowCount > 0;
+  }
+
+  async claimNft(claim) {
+    await this.ready;
+    return this.grant(this.pool, purchaseFromNft(claim));
+  }
+
+  async holdNft({ nft, playerId, item, wallet }) {
+    await this.ready;
+    // One statement, so two restores of one NFT at once still leave one row. xmax = 0 tells an
+    // insert from an update; `previous` is the player the row had before it.
+    const { rows } = await this.pool.query(
+      `with previous as (select player_id from ${this.schema}.nft_holdings where nft_address = $1)
+       insert into ${this.schema}.nft_holdings as h (nft_address, player_id, item, wallet)
+       values ($1, $2, $3, $4)
+       on conflict (nft_address) do update
+         set player_id = excluded.player_id, item = excluded.item, wallet = excluded.wallet,
+             held_since = case when h.player_id = excluded.player_id then h.held_since else now() end
+       returning (xmax = 0) as inserted, (select player_id from previous) as previous`,
+      [nft, playerId, item, wallet]);
+    if (rows[0].inserted) return 'held';
+    return rows[0].previous === playerId ? 'kept' : 'moved';
+  }
+
+  async nftHoldings(playerId) {
+    await this.ready;
+    const { rows } = await this.pool.query(
+      `select nft_address, item, wallet, held_since from ${this.schema}.nft_holdings
+       where player_id = $1 order by held_since, nft_address`, [playerId]);
+    return rows.map((r) => ({ nft: r.nft_address, item: r.item, wallet: r.wallet, heldSince: r.held_since.toISOString() }));
+  }
+
+  async releaseNft({ nft, playerId }) {
+    await this.ready;
+    const { rowCount } = await this.pool.query(
+      `delete from ${this.schema}.nft_holdings where nft_address = $1 and player_id = $2`, [nft, playerId]);
+    return rowCount > 0;
+  }
+
+  async linkMint({ paymentId, nft, playerId, item }) {
+    await this.ready;
+    // Both keys are unique: one payment mints one NFT, and one NFT is linked to one payment.
+    const { rowCount } = await this.pool.query(
+      `insert into ${this.schema}.nft_mints (payment_id, nft_address, player_id, item) values ($1, $2, $3, $4)
+       on conflict do nothing`, [paymentId, nft, playerId, item]);
+    return rowCount > 0;
+  }
+
+  async mintOf(paymentId) {
+    return this.mintWhere('payment_id', paymentId);
+  }
+
+  async mintOfNft(nft) {
+    return this.mintWhere('nft_address', nft);
+  }
+
+  async mintsFor(playerId) {
+    await this.ready;
+    const { rows } = await this.pool.query(
+      `select payment_id, nft_address, item from ${this.schema}.nft_mints where player_id = $1 order by linked_at, payment_id`, [playerId]);
+    return rows.map((r) => ({ paymentId: r.payment_id, nft: r.nft_address, item: r.item }));
+  }
+
+  async mintWhere(column, value) {
+    await this.ready;
+    const { rows } = await this.pool.query(
+      `select payment_id, nft_address, player_id, item from ${this.schema}.nft_mints where ${column} = $1`, [value]);
+    return rows[0] ? { paymentId: rows[0].payment_id, nft: rows[0].nft_address, playerId: rows[0].player_id, item: rows[0].item } : null;
   }
 
   close() {

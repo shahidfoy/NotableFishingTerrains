@@ -885,7 +885,8 @@ export class Hud {
       const id = p.externalProductId;
       const kind = GRAM_ITEMS[id];
       const owned = !kind?.repeat && (v.owned.has(id) || this.store.ownsGram(id));
-      const tokenPrice = token && p.jetton ? p.jetton : null;
+      // an item minted as an NFT is paid in GRAM only (Tamamo refuses the token for it)
+      const tokenPrice = token && p.jetton && !p.mintAsNft ? p.jetton : null;
       const earned = rewards?.eligible && rewards.balance && rewards.token && p.jetton
         && p.jetton.symbol === rewards.token.symbol ? p.jetton : null;
       const affordable = !!earned && units(earned.priceDisplay, rewards!.token!.decimals) <= BigInt(rewards!.balance!.units);
@@ -906,7 +907,10 @@ export class Hud {
       const pic = p.imageUrl ? `<img class="gram-pic" src="${esc(p.imageUrl)}" alt="" loading="lazy" width="48" height="48" />`
         : hat ? `<span class="gram-pic swatch-pic" style="background:${hat.color}"><i class="ic">${icon.hat}</i></span>`
         : `<i class="ic big">${kind?.hat || kind?.hats ? icon.hat : kind?.rodSkin ? icon.rod : packIcon(kind)}</i>`;
-      return `<div class="row gram-item${owned ? ' owned' : ''}">${pic}<div class="grow"><b>${esc(p.name)}</b><small>${esc(p.description ?? '')}</small></div>${prices}</div>`;
+      // minted as an NFT to the wallet that pays: kept while that wallet holds it, when the server reads it
+      const nft = p.mintAsNft && !kind?.earnedOnly
+        ? `<small class="gram-nft">NFT · minted to the wallet you pay with${v.nftsHeld && (kind?.hat || kind?.hats || kind?.rodSkin) ? ", yours while it's there" : ''}</small>` : '';
+      return `<div class="row gram-item${owned ? ' owned' : ''}">${pic}<div class="grow"><b>${esc(p.name)}</b><small>${esc(p.description ?? '')}</small>${nft}</div>${prices}</div>`;
     };
     // a pack of one material shows that material; seeds only, the seed; anything mixed, a bag
     function packIcon(kind: GramItem | undefined) {
@@ -924,9 +928,9 @@ export class Hud {
     const sym = esc(supplies[0]?.jetton?.symbol ?? '');
     const supplyNote = `<p class="note">Paid from the ${sym} you earn by playing: no wallet, no network fee. What you spend goes back into the game's reward pool for other players to earn.${rewards?.eligible && rewards.topups.length ? ` Short? Add some from your wallet above.` : ''}${rewards?.eligible ? '' : ` ${rewards?.signIn || v.account.available ? 'Sign in with Telegram' : 'Play in Telegram'} to start earning.`}</p>`;
     const shelves = section('Hats', hats) + section('Gear', other) + section(`Supplies for earned ${sym}`, supplies, supplyNote);
-    // bought on the game's Tamamogram page: connect the wallet that paid, and it comes aboard
+    // bought on the game's Tamamogram page, or held as its NFTs: connect that wallet, and it comes aboard
     const r = v.restore;
-    const restore = `<div class="row gram-restore"><div class="grow"><b>Bought on Tamamogram?</b><small>Restore with your wallet: connect the one you paid with and your items come aboard.</small>`
+    const restore = `<div class="row gram-restore"><div class="grow"><b>Bought on Tamamogram?</b><small>Restore with your wallet: connect the one you paid with, or the one holding the game's NFTs, and your items come aboard.</small>`
       + (r.note ? `<small class="${r.note.good ? 'good' : 'bad'}">${esc(r.note.text)}</small>` : '')
       + `</div><button class="btn" data-act="gramRestore" ${r.busy || locked ? 'disabled' : ''}>${r.busy ? 'Restoring…' : 'Restore'}</button></div>`;
     return intro + account + this.rewardsHtml(v.rewards, v.account.available) + wallet + (shelves || '<p class="note">Nothing on the shelves right now.</p>') + restore

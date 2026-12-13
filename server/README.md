@@ -51,7 +51,13 @@ Three things carry the weight:
 Purchases made on the game's page on tamamogram.com arrive the same way when the dashboard's "Player
 id for Tamamogram purchases" is `tg_{telegramId}`; otherwise the player restores them with the wallet
 that paid (`POST /api/shop/tamamogram/challenge`, then `/restore`; see "Bought on Tamamogram" in
-`docs/GRAM_SHOP.md`).
+`docs/GRAM_SHOP.md`). With `TAMAMOGRAM_NFT_COLLECTION` set, the same restore also gives the items
+that wallet holds as NFTs of the game's collection: a hat or rod finish while the wallet holds the
+NFT (re-checked on the chain at most once a minute), materials once per NFT, ever ("Held as NFTs" in
+`docs/GRAM_SHOP.md`). An item the creator mints as an NFT can be bought in the game too: the shop
+sends the connected wallet with `POST /api/shop/buy {productId, wallet}`, the server fixes it as the
+payment's buyer (Tamamo signs the mint for that wallet), and once the NFT shows in that wallet the
+buyer has it like a restored one ("Buying an NFT item in the game" in `docs/GRAM_SHOP.md`).
 
 On the game side, `Store.deliverGram` (`client/src/state/Store.ts`) applies each payment to the save
 once, keyed by payment id, and `client/src/data/gram.ts` says what each item gives.
@@ -101,7 +107,9 @@ from [`db/schema.sql`](db/schema.sql) (idempotent, so restarts and extra instanc
 | Table | One row per | Why |
 |---|---|---|
 | `tamamo_events` | Tamamo webhook event id | A redelivered event is recognised and ignored |
-| `purchases` | Tamamo payment id | `player_id`, `item`, `amount` (nanograms), `mode`, `source`, `granted_at`: one payment can never deliver twice |
+| `purchases` | Tamamo payment id | `player_id`, `item`, `amount` (nanograms), `mode`, `source`, `granted_at`: one payment can never deliver twice. An NFT's contents are a row too, `source = 'nft'`, keyed `nft:<address>`: once per NFT, ever |
+| `nft_holdings` | NFT of the game's Tamamogram collection | A lasting item a player has while the wallet in `wallet` holds that NFT; removed when it no longer does |
+| `nft_mints` | payment made for a player that minted an NFT | Which NFT that payment minted, linked once it showed in the paying wallet: one NFT per payment and one payment per NFT |
 
 A Telegram player's purchases are rows with `player_id = 'tg_<telegram user id>'`, so they follow the
 account to every device; a quick look at what someone owns is
@@ -174,6 +182,9 @@ Setup is in [docs/DEPLOY.md](../docs/DEPLOY.md#3-turn-on-the-telegram-bot).
 | `TONCONNECT_ICON_URL` | no | The icon wallets show; defaults to Tamamo's. |
 | `TAMAMO_API_URL` | no | Defaults to `https://tamamogram.com`. |
 | `TAMAMOGRAM_PROOF_DOMAINS` | no | Hostnames the game is served from, comma-separated (`fish.example,www.fish.example`). A wallet proof for **Restore from Tamamogram** must name one. Default: `PUBLIC_URL`'s host; with neither set, restoring answers 503. |
+| `TAMAMOGRAM_NFT_COLLECTION` | no | The game's NFT collection on Tamamogram (`EQ...` or `0:...`). Set, a wallet restore also gives the items that wallet holds as its NFTs, and an item bought in the game as an NFT is had while the paying wallet holds it. Empty (default): no NFTs are read, and an NFT purchase is delivered as an ordinary one. |
+| `TONCENTER_URL` | no | toncenter for reading those NFTs (v3 API). Default: `https://testnet.toncenter.com` with a `tm_test_` key, `https://toncenter.com` with a `tm_live_` key. |
+| `TONCENTER_API_KEY` | no | toncenter API key, sent as `X-API-Key`. Without one toncenter allows about 1 request a second. |
 | `DATABASE_URL` | **yes** | Postgres connection string. Set it in production. |
 | `DATABASE_CA_CERT` | no | The managed database's CA certificate (PEM), to verify its TLS. |
 | `DATABASE_POOL_MAX` | no | Connections the server may hold. Default 5. Lower it on a small shared cluster. |
