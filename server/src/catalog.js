@@ -21,6 +21,12 @@
  * why they are not sold through the wallet: at a few hundred tokens, the ~0.05 GRAM a jetton transfer
  * needs for gas would cost far more than the pack. Tamamo still requires a GRAM price on every
  * product; theirs is nominal, and the shop server refuses to open a wallet payment for them.
+ *
+ * `lasting` marks what the player keeps once delivered: a hat, a rod finish, the hat trunk's hats
+ * (client/src/data/gram.ts `hat`, `hats`, `rodSkin`). Everything else is contents, used up once
+ * delivered: materials and seeds (the dragon scale, the supply packs, the Starter Kit). It matters
+ * for items held as Tamamogram NFTs (src/tamamogram-nfts.js): a lasting item is the player's while
+ * their wallet holds the NFT, contents are handed out once per NFT, ever.
  */
 export const CATALOG = {
   // A welcome deal for earned $TONFISH, once per player: about half what its contents cost as packs.
@@ -37,12 +43,14 @@ export const CATALOG = {
     description: 'A red-lacquered straw hat with a white fox charm. Only sold in the GRAM shop.',
     priceGram: '3',
     once: true,
+    lasting: true,
   },
   tidecaller_rod: {
     name: 'Tidecaller Rod',
     description: 'A pearl-teal rod finish with a gold reel and a glowing tip. Looks only: it fishes like your current rod.',
     priceGram: '5',
     once: true,
+    lasting: true,
   },
   // ---- hats: the shop's main line. Each is a model in client/src/player/Hats.ts.
   tonfish_beanie: {
@@ -50,30 +58,35 @@ export const CATALOG = {
     description: 'A TON-blue knitted beanie with a plush tonfish on top. Made for $TONFISH holders.',
     priceGram: '2',
     once: true,
+    lasting: true,
   },
   angler_hood: {
     name: 'Anglerfish Hood',
     description: 'A deep-sea hood with needle teeth and a lure that glows at night.',
     priceGram: '4',
     once: true,
+    lasting: true,
   },
   coral_crown: {
     name: 'Coral Crown',
     description: 'Pink and orange reef coral grown into a crown, with a pearl set in front.',
     priceGram: '4',
     once: true,
+    lasting: true,
   },
   samurai_kabuto: {
     name: 'Samurai Kabuto',
     description: 'A lacquered helmet with a golden crescent crest, for the most disciplined anglers.',
     priceGram: '6',
     once: true,
+    lasting: true,
   },
   hat_trunk: {
     name: 'Hat Trunk',
     description: 'Every hat in the coin hat shop at once (all but the Golden Crown), without the grind.',
     priceGram: '8',
     once: true,
+    lasting: true,
   },
   dragon_scale: {
     name: 'Dragon Scale',
@@ -100,3 +113,6 @@ function supply(name, description, priceTokens) {
 }
 
 export const isItem = (id) => typeof id === 'string' && Object.hasOwn(CATALOG, id);
+
+/** Kept by the player once delivered (a hat, a rod finish), rather than contents used up (materials, seeds). */
+export const isLasting = (id) => isItem(id) && CATALOG[id].lasting === true;

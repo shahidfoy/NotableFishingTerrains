@@ -15,8 +15,15 @@ import { isItem } from './catalog.js';
  *   3. Both are written together (one transaction, or one atomic file write).
  *
  * Interface:
- *   applyEvent(event)         -> 'granted' | 'duplicate_event' | 'duplicate_payment' | 'ignored' | 'no_player' | 'unknown_product'
- *   restore(entitlement)      -> true when it recorded a purchase the webhook had not
+ *   applyEvent(event, { heldAsNft = false })
+ *                             -> 'granted' | 'duplicate_event' | 'duplicate_payment' | 'ignored' | 'no_player' | 'unknown_product'
+ *                                | 'held_as_nft': a payment that minted an NFT of the game's collection
+ *                                is recorded as an event but not as a purchase: the NFT is the item
+ *   restore(entitlement, playerId = entitlement.playerId)
+ *                             -> true when it recorded a purchase the webhook had not. `playerId` is
+ *                                who receives it: a wallet restore gives it to the player who proved the
+ *                                wallet. Keyed on paymentId all the same, so a payment already recorded
+ *                                for anyone is never recorded again.
  *   grantsFor(playerId)       -> [{ paymentId, item, grantedAt }] oldest first
  *   owns(playerId, item)      -> boolean
  *   latestPayment(playerId, item)       -> { paymentId, idempotencyKey, expiresAt } | null
@@ -27,6 +34,23 @@ import { isItem } from './catalog.js';
  *                                keyed 'reward:<reference>' so a retried spend delivers once
  *   lastCheckin(playerId)     -> { day: 'YYYY-MM-DD', streak } | null
  *   recordCheckin({ playerId, day, streak, amount })  -> false when that day was already recorded
+ *
+ * and for items held as NFTs of the game's Tamamogram collection (src/tamamogram-nfts.js):
+ *   claimNft({ nft, playerId, item })   -> 'granted' | 'duplicate_payment' | ...: the contents of an NFT
+ *                                (materials), as a purchase keyed 'nft:<address>', so once per NFT, ever
+ *   holdNft({ nft, playerId, item, wallet })
+ *                             -> 'held' (new) | 'kept' (already this player's) | 'moved' (was another
+ *                                player's): a lasting item this player has while `wallet` holds the NFT
+ *   nftHoldings(playerId)     -> [{ nft, item, wallet, heldSince }] oldest first
+ *   releaseNft({ nft, playerId }) -> true when this player held it and no longer does
+ *
+ * and for payments made in the game that minted such an NFT (the buyer's wallet paid, so the NFT is
+ * theirs as soon as it shows in that wallet):
+ *   linkMint({ paymentId, nft, playerId, item })
+ *                             -> true when recorded; false when that payment or that NFT is linked already
+ *   mintOf(paymentId)         -> { paymentId, nft, playerId, item } | null
+ *   mintOfNft(nft)            -> { paymentId, nft, playerId, item } | null
+ *   mintsFor(playerId)        -> [{ paymentId, nft, item }]
  */
 
 /** Why a confirmed payment cannot be recorded as a purchase, or null when it can. */
@@ -57,10 +81,20 @@ export const purchaseFromReward = ({ playerId, item, reference, amount, mode }) 
   mode: mode ?? null,
 });
 
-/** The purchase an un-revoked Tamamo entitlement describes. */
-export const purchaseFromEntitlement = (entitlement) => ({
+/** The contents of an NFT of the game's collection, handed out once per NFT address. */
+export const purchaseFromNft = ({ nft, playerId, item }) => ({
+  paymentId: `nft:${nft}`,
+  playerId,
+  item,
+  source: 'nft',
+  amount: null,
+  mode: null,
+});
+
+/** The purchase an un-revoked Tamamo entitlement describes, delivered to `playerId`. */
+export const purchaseFromEntitlement = (entitlement, playerId = entitlement.playerId) => ({
   paymentId: entitlement.paymentId,
-  playerId: entitlement.playerId,
+  playerId,
   item: entitlement.externalProductId,
   source: 'entitlement',
   entitlementId: entitlement.id,
@@ -82,22 +116,24 @@ export class FileLedger {
     }
     this.state.open ??= {};
     this.state.checkins ??= {};
+    this.state.nftHoldings ??= {};
+    this.state.nftMints ??= {};
   }
 
   /** Apply a VERIFIED Tamamo webhook event. Never call this with an unchecked body. */
-  async applyEvent(event) {
+  async applyEvent(event, { heldAsNft = false } = {}) {
     if (this.state.events[event.id]) return 'duplicate_event';
     let outcome = 'ignored'; // payment.failed, payment.expired, webhook.test: nothing to deliver
-    if (event.event === 'payment.confirmed') outcome = this.grant(purchaseFromEvent(event));
+    if (event.event === 'payment.confirmed') outcome = heldAsNft ? 'held_as_nft' : this.grant(purchaseFromEvent(event));
     this.state.events[event.id] = { event: event.event, outcome, at: new Date().toISOString() };
     this.save();
     return outcome;
   }
 
   /** Record a purchase found in Tamamo's entitlements that the webhook has not delivered (yet). */
-  async restore(entitlement) {
+  async restore(entitlement, playerId = entitlement.playerId) {
     if (entitlement.revokedAt) return false;
-    if (this.grant(purchaseFromEntitlement(entitlement)) !== 'granted') return false;
+    if (this.grant(purchaseFromEntitlement(entitlement, playerId)) !== 'granted') return false;
     this.save();
     return true;
   }
@@ -140,6 +176,58 @@ export class FileLedger {
     mine[day] = { streak, amount, at: new Date().toISOString() };
     this.save();
     return true;
+  }
+
+  async claimNft(claim) {
+    const outcome = this.grant(purchaseFromNft(claim));
+    if (outcome === 'granted') this.save();
+    return outcome;
+  }
+
+  async holdNft({ nft, playerId, item, wallet }) {
+    const current = this.state.nftHoldings[nft];
+    const outcome = !current ? 'held' : current.playerId === playerId ? 'kept' : 'moved';
+    const heldSince = outcome === 'kept' ? current.heldSince : new Date().toISOString();
+    this.state.nftHoldings[nft] = { playerId, item, wallet, heldSince };
+    this.save();
+    return outcome;
+  }
+
+  async nftHoldings(playerId) {
+    return Object.entries(this.state.nftHoldings)
+      .filter(([, h]) => h.playerId === playerId)
+      .map(([nft, h]) => ({ nft, item: h.item, wallet: h.wallet, heldSince: h.heldSince }))
+      .sort((a, b) => a.heldSince.localeCompare(b.heldSince) || a.nft.localeCompare(b.nft));
+  }
+
+  async releaseNft({ nft, playerId }) {
+    if (this.state.nftHoldings[nft]?.playerId !== playerId) return false;
+    delete this.state.nftHoldings[nft];
+    this.save();
+    return true;
+  }
+
+  async linkMint({ paymentId, nft, playerId, item }) {
+    if (this.state.nftMints[paymentId] || Object.values(this.state.nftMints).some((m) => m.nft === nft)) return false;
+    this.state.nftMints[paymentId] = { nft, playerId, item, linkedAt: new Date().toISOString() };
+    this.save();
+    return true;
+  }
+
+  async mintOf(paymentId) {
+    const m = this.state.nftMints[paymentId];
+    return m ? { paymentId, nft: m.nft, playerId: m.playerId, item: m.item } : null;
+  }
+
+  async mintOfNft(nft) {
+    const found = Object.entries(this.state.nftMints).find(([, m]) => m.nft === nft);
+    return found ? { paymentId: found[0], nft, playerId: found[1].playerId, item: found[1].item } : null;
+  }
+
+  async mintsFor(playerId) {
+    return Object.entries(this.state.nftMints)
+      .filter(([, m]) => m.playerId === playerId)
+      .map(([paymentId, m]) => ({ paymentId, nft: m.nft, item: m.item }));
   }
 
   async close() {}

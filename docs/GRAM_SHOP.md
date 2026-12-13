@@ -45,6 +45,8 @@ Read them in this order.
 | `server/db/schema.sql` | The purchase ledger: one row per Tamamo event id, one per payment id. |
 | `server/src/pg-ledger.js` | Idempotent recording in Postgres: claim the event id, insert the purchase, in one transaction; unique keys absorb duplicates and races. (`src/ledger.js` is the same contract over a JSON file, for local runs.) |
 | `server/src/telegram.js` | Verifying a Telegram Mini App's signed `initData`, so a Telegram player is their account. |
+| `server/src/wallet-proofs.js`, `app.js` `/api/shop/tamamogram/*` | Restoring purchases made on tamamogram.com: a TON Connect `ton_proof` checked by Tamamo, then that wallet's entitlements, each delivered once. |
+| `server/src/tamamogram-nfts.js`, `test/tamamogram-nfts.test.js` | Items held as NFTs of the game's Tamamogram collection, read through toncenter v3: lasting items while held, contents once per NFT. `app.js` `mintTo()` and `deliverMint()`: buying such an item in the game. |
 | `server/src/app.js` `inventory()` | Restoring from `tamamo.entitlements.list({ playerId })`, so a lost or late webhook never loses a purchase. |
 | `server/test/shop.test.js`, `ledger.test.js` | Every rule above as a test, against a fake Tamamo API and (with `TEST_DATABASE_URL`) real Postgres. |
 | `client/src/shop/GramShop.ts` | The client: lazy-loads `@tamamo/sdk` and `@tonconnect/ui`, `tamamo.getProducts()` for names and prices, `tamamo.purchase({ createPayment, onStage })`, then polls the server until the payment shows up. |
@@ -243,6 +245,118 @@ the one identity the server can check. Abuse limits live in Tamamo (per-player a
 caps, a smallest withdrawal, the withdrawal delay) and every credit must be covered by what the pool
 wallet holds. To turn it on: deploy Tamamo with `TAMAMO_REWARDS_ENABLED=true`, set the pool up in
 Payments > Rewards and fund it, then `REWARDS=true` here.
+
+**Bought on Tamamogram.** Players can also buy the game's items on its project page on
+tamamogram.com, outside the game. Such a purchase is an ordinary Tamamo payment (same webhook, same
+entitlement), so the only question is which player it belongs to. It reaches the game in one of two
+ways:
+
+1. **Automatically, by Telegram account.** In the Tamamo payments dashboard, set the project's
+   "Player id for Tamamogram purchases" to `tg_{telegramId}`. A buyer signed in to tamamogram.com with
+   Telegram then pays as `tg_<their id>`, the very id the Mini App and Sign in with Telegram use, and
+   `inventory()` delivers it from `entitlements.list({ playerId })` like any other purchase. No code.
+2. **Restore with the wallet that paid.** For a buyer whose Telegram account differs from the one
+   they play with, who plays as an anonymous browser player, or who bought before the dashboard
+   setting existed, the shop has **Bought on Tamamogram? Restore**. The server asks Tamamo for a
+   single-use challenge (`POST /api/shop/tamamogram/challenge`); the game reconnects TON Connect with
+   a `ton_proof` over it; `POST /api/shop/tamamogram/restore` has Tamamo check the proof
+   (`/api/v1/wallet-proofs/verify`, which also checks the proof was made for this game's domain) and
+   reads `GET /api/v1/entitlements?wallet=` for the address Tamamo proved, never one the browser
+   claims. Each Tamamogram purchase then goes to the player who restored it, through
+   `ledger.restore(entitlement, playerId)`. The ledger keys on the payment id, so a purchase already
+   delivered to anyone, by webhook, backstop or an earlier restore, is never delivered again; a
+   purchase made *in the game* with that wallet stays with the player who made it. The domains a
+   proof may name are `TAMAMOGRAM_PROOF_DOMAINS` (comma-separated), else `PUBLIC_URL`'s host (the url
+   wallets sign for, from the TON Connect manifest); with neither the server refuses to restore
+   rather than accept a proof made for any site. Restoring follows the same switches as buying,
+   `TELEGRAM_PURCHASES` included, and is rate-limited per player. These Tamamo endpoints are newer
+   than `@tamamo/sdk`, so `server/src/wallet-proofs.js` calls them directly with the secret key.
+
+**Held as NFTs.** In the Tamamo payments dashboard the creator can have an item mint as an NFT of
+the game's own collection when it is bought, on Tamamogram or in the game; the NFT can then be
+resold on Tamamogram. For
+the game, holding the NFT is owning the item. Set `TAMAMOGRAM_NFT_COLLECTION` to the collection's
+address (from the dashboard) to turn this on; empty, the game reads no NFTs. When a player restores
+with a proved wallet (above), `server/src/tamamogram-nfts.js` also lists what that wallet holds in
+the collection through toncenter v3 (`GET /api/v3/nft/items?owner_address=&collection_address=`,
+`TONCENTER_URL`, by default the public toncenter for the secret key's network, and
+`TONCENTER_API_KEY`). Tamamo names each NFT's content `<productId>.json`, so the file name gives the
+item: the game's id, or Tamamo's `prod_` id looked up in the product list; failing that, the metadata
+JSON (only from Tamamo's own host) is matched on its attributes, then its name. An NFT that matches
+no item is logged and ignored. What happens next depends on the item (`lasting` in
+`server/src/catalog.js`):
+
+- **Lasting items** (the hats, the Tidecaller Rod, the Hat Trunk: what the player keeps) are the
+  player's *while the wallet holds the NFT*. They are not purchases: each NFT is one row of
+  `nft_holdings` (one player at a time; whoever proves the wallet holding it now takes it over), and
+  `GET /api/shop/inventory` lists it with `heldAsNft: true` and the id `nft:<address>`. Every
+  inventory read checks the wallets behind such rows again, at most once a minute each; an NFT gone
+  from its wallet (sold, listed for sale, sent on) is looked up on its own before the row goes, so a
+  patchy indexer answer takes nothing, and when the chain cannot be read nothing changes. The game
+  then takes back exactly the hats and finishes that grant added (`Store.deliverGram`), unless the
+  inventory still lists the same item another way, such as a purchase in the game. Listing an NFT
+  for sale moves it into the sale contract, so the item is away while it is listed; after cancelling,
+  restore again.
+- **Contents** (the dragon scale, the supply packs and the Starter Kit: materials and seeds, used up
+  once delivered) are handed out **once per NFT, ever**: a purchase keyed `nft:<address>`, so the
+  first player to restore that NFT gets them and its later owners get nothing (the restore answer
+  lists such NFTs under `claimedBefore`). We chose this over "once per owner" because otherwise
+  passing one NFT between wallets would mint materials without limit; a buyer on the marketplace is
+  buying the collectible, not a second crate.
+
+A payment that minted an NFT also confirms like any payment. When Tamamo marks it (`nft` on the
+webhook event or the entitlement: `{ collection, buyer }`) and `TAMAMOGRAM_NFT_COLLECTION` is set,
+the game records the event but never delivers the payment as a purchase (`held_as_nft`): the NFT is
+the item, and a purchase would stay with the buyer after they sell it. What the buyer gets instead is
+the NFT itself, below. Without the setting the payment is delivered as a normal purchase, so the
+buyer still gets what they paid for (and keeps it if they sell the NFT). If a restore cannot read the
+chain, purchases are still delivered and the answer says `nftUnavailable: true`. Turning the setting
+off hides NFT-held items in the game until it is on again (the rows stay).
+
+**Buying an NFT item in the game.** Once the creator marks a product "Mint as NFT" (and the
+project's collection is active), Tamamo changes how its payments are paid: the GRAM goes to the
+collection in one message that carries a mint voucher Tamamo signs for *the wallet that pays*, and
+the collection mints the NFT to that wallet and forwards the developer's share and Tamamo's fee with
+the payment's comment, so the payment confirms exactly as before. The voucher needs the wallet, so
+such a payment has no `transactionRequest` until the wallet is fixed on it with
+`POST /api/v1/payments/{id}/transaction {wallet}`. The game does that on the server:
+
+1. The shop sees `mintAsNft` on the product (Tamamo's product list) and shows "NFT · minted to the
+   wallet you pay with". The player taps the GRAM price; the shop connects a wallet first if none is.
+2. `POST /api/shop/buy {productId, wallet}` creates the payment as always, and when Tamamo answers
+   with `nft` on it, `mintTo()` fixes `wallet` as its buyer (`tamamo.payments.transaction`) before
+   handing back `{ id, clientSecret, mintsNft: true }`. Without a wallet it answers `409
+   WALLET_REQUIRED`; if Tamamo will not mint (`NFT_DISABLED`), the payment is cancelled and the player
+   told. A retry with the same wallet pays the same payment; with another wallet, the old payment
+   (whose voucher only that first wallet can use) is cancelled and a new one made.
+3. `tamamo.purchase()` then finds the payment's `transactionRequest` (the price plus 0.1 GRAM for the
+   mint, whose unused part comes back) and the player approves it like any purchase. Should the
+   connected wallet change in between, the shop stops before the request reaches it.
+4. Confirmation arrives as before (webhook, entitlement). `deliverMint()` then looks in the buyer's
+   wallet for the NFT (toncenter, the indexer a few seconds behind; the inventory asks again on
+   every read), links it to the payment once (`nft_mints`: one NFT per payment, one payment per NFT;
+   of several NFTs of the item, the newest not linked to another payment) and gives it to the player
+   exactly as a restore would: a lasting item held while that wallet holds the NFT, contents once
+   for that NFT. The inventory marks it `mintedBy: <payment id>`, which is how the shop sees the
+   purchase it watched confirm arrive under the NFT's id. The webhook starts the same lookup in the
+   background, so it answers well within Tamamo's timeout.
+
+So a player never proves a wallet for what they bought in the game: paying from it was the proof.
+After that the NFT is like any other: sold or sent on, the item leaves at the next check; whoever
+holds it next restores that wallet. A purchase on Tamamogram made under the player's own id (the
+`tg_{telegramId}` format) is linked the same way.
+
+What does not mint, by Tamamo's rules: paying with $TONFISH from the wallet (Tamamo refuses the token
+for a minted item, so the shop shows only the GRAM price there) and paying with earned $TONFISH
+(Tamamo Rewards spends; the player gets the ordinary item, theirs for good). This game has no
+Telegram Stars checkout; in the Mini App it sells with the wallet like the web, so Telegram players
+mint the same way when `TELEGRAM_PURCHASES` is on.
+
+**For the player:** tap the GRAM price of an item marked NFT, connect the wallet to pay with (the
+NFT goes there), approve one transaction, and the item arrives a few seconds after the payment
+confirms. It stays while that wallet holds the NFT; to sell it, list it on tamamogram.com/nfts (the
+item leaves while it is listed). Bought one on Tamamogram, or from another player? **Restore** with
+the wallet holding it.
 
 **Off unless configured.** Without `VITE_GRAM_SHOP_API` at build time the game is exactly the static
 site it was: the SDK and TON Connect sit in lazy chunks that are never fetched.

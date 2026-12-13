@@ -17,7 +17,7 @@ revoke all on schema public from notablefishing;   -- it can't touch what's in p
 (Or create the user in the DO dashboard: Databases > Users & Databases; then run the schema lines.)
 The server also runs `create schema if not exists` and creates its tables on start, so the
 user needs `create` on the database if you skip the `authorization` line above. Tables end up in
-`fishing_terrains` (`tamamo_events` and `purchases` for the shop; `bot_users`, `achievements` and
+`fishing_terrains` (`tamamo_events`, `purchases`, `nft_holdings` and `nft_mints` for the shop; `bot_users`, `achievements` and
 `bot_broadcasts` for the Telegram bot); nothing is written to `public`.
 
 ## 2. Set up the service

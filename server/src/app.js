@@ -1,12 +1,14 @@
 import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { TamamoServer, TamamoError, constructWebhookEvent } from '@tamamo/sdk/server';
-import { CATALOG, isItem } from './catalog.js';
+import { CATALOG, isItem, isLasting } from './catalog.js';
 import { FileLedger } from './ledger.js';
 import { PgLedger, pgOptions } from './pg-ledger.js';
 import { telegramUser, telegramUserId } from './telegram.js';
 import { NONCE, hashNonce, newLogin, sessionTelegramId, signSession } from './auth.js';
 import { RewardsClient, dailyAmount, parseSchedule, toUnits, utcDay } from './rewards.js';
+import { WalletProofsClient, isProof, proofDomains } from './wallet-proofs.js';
+import { NFT_RECHECK_MS, NftReader, TonCenterClient, rawAddress, toncenterBaseUrl } from './tamamogram-nfts.js';
 import { isAchievement } from './bot/achievements.js';
 import { loadAnnouncements } from './bot/announcements.js';
 import { TelegramApi } from './bot/api.js';
@@ -22,8 +24,16 @@ import { FileBotStore, PgBotStore } from './bot/store.js';
  *   POST /api/shop/buy                       create a Tamamo payment for this player (secret key), or
  *                                            hand back the one a retried purchase is still paying;
  *                                            in GRAM, or in the game's token ($TONFISH) with
- *                                            {currency: "JETTON"} when TOKEN_PAYMENTS=true
+ *                                            {currency: "JETTON"} when TOKEN_PAYMENTS=true. With
+ *                                            {wallet}: for an item Tamamo mints as an NFT, the wallet
+ *                                            that pays and receives it
  *   POST /api/shop/report                    the game says why a purchase failed in the player's browser
+ *   POST /api/shop/tamamogram/challenge      a ton_proof payload, to restore what a wallet bought on
+ *                                            the game's Tamamogram page
+ *   POST /api/shop/tamamogram/restore        {address, proof}: once Tamamo has checked the proof, give
+ *                                            this player whatever that wallet bought and no one has had,
+ *                                            and, with TAMAMOGRAM_NFT_COLLECTION, the items it holds as
+ *                                            NFTs of the game's collection (src/tamamogram-nfts.js)
  *   POST /api/tamamo/webhook                 verify the signature, record the purchase exactly once
  *
  * and the Telegram bot (src/bot/), when TELEGRAM_BOT_TOKEN and TELEGRAM_WEBHOOK_SECRET are set:
@@ -57,6 +67,22 @@ const PLAYER_ID = /^p_[A-Za-z0-9_-]{22}$/;
 const PAYMENT_GRACE_MS = 2 * 60 * 1000;
 /** Too little time left to open a wallet and approve: start a new payment instead of reusing it. */
 const REUSE_MIN_LEFT_MS = 45 * 1000;
+/**
+ * While a minted NFT is looked for in the wallet that paid, how old that wallet's last read may be:
+ * the game polls its inventory every couple of seconds after a purchase confirms.
+ */
+const MINT_LOOKUP_MS = 5 * 1000;
+
+/** NFT indexes as toncenter gives them (decimal strings, uint256): a before b < 0. */
+function compareIndex(a, b) {
+  try {
+    const x = BigInt(a ?? -1);
+    const y = BigInt(b ?? -1);
+    return x < y ? -1 : x > y ? 1 : 0;
+  } catch {
+    return 0;
+  }
+}
 
 export function createApp(env = process.env, options = {}) {
   const config = {
@@ -91,6 +117,16 @@ export function createApp(env = process.env, options = {}) {
     // straight into the rewards pool. Each top-up is one wallet transaction with its network fee, so
     // keep the amounts well above the price of one supply pack. Shown only when Tamamo allows top-ups.
     topupAmounts: env.REWARD_TOPUPS === 'off' ? null : parseSchedule(env.REWARD_TOPUPS || '1000,5000,25000'),
+    // "Restore from Tamamogram": the hostnames a wallet's ton_proof may be made for. Without
+    // TAMAMOGRAM_PROOF_DOMAINS, PUBLIC_URL's host (the url wallets sign for, from the TON Connect
+    // manifest); without either, restoring is refused rather than taking a proof made for any site.
+    proofDomains: proofDomains(env),
+    // Items held as NFTs of the game's own Tamamogram collection: its address, or empty to leave
+    // NFTs alone. Read through toncenter v3 (TONCENTER_URL, default the public one for the key's
+    // network; TONCENTER_API_KEY lifts its rate limit).
+    nftCollection: String(env.TAMAMOGRAM_NFT_COLLECTION ?? '').trim(),
+    toncenterUrl: toncenterBaseUrl(env),
+    toncenterApiKey: env.TONCENTER_API_KEY ?? '',
   };
   const secure = config.publicUrl.startsWith('https://');
   // Postgres when DATABASE_URL is set (production); otherwise a JSON file, for local development.
@@ -100,6 +136,10 @@ export function createApp(env = process.env, options = {}) {
     ? new TamamoServer({ secretKey: config.secretKey, apiBaseUrl: config.apiBaseUrl, fetch: options.fetch })
     : null;
   const log = options.log ?? console;
+  const walletProofs = tamamo
+    ? new WalletProofsClient({ apiBaseUrl: config.apiBaseUrl, secretKey: config.secretKey, fetch: options.fetch })
+    : null;
+  const nfts = createNftReader(config, tamamo, options, log);
   const rewards = config.rewards && config.secretKey && config.rewardSchedule
     ? new RewardsClient({ apiBaseUrl: config.apiBaseUrl, secretKey: config.secretKey, fetch: options.fetch })
     : null;
@@ -159,6 +199,13 @@ export function createApp(env = process.env, options = {}) {
       try {
         for (const id of ids) {
           for (const entitlement of await tamamo.entitlements.list({ playerId: id })) {
+            // the NFT is the item: this player's own purchase is linked to it once it is in the
+            // wallet that paid (deliverMint); anyone else gets it by restoring that wallet
+            if (heldAsNft(entitlement)) {
+              await deliverMint(entitlement, id).catch((error) =>
+                log.warn(`Could not look for the NFT ${entitlement.paymentId} minted: ${error.code ?? ''} ${error.message}`));
+              continue;
+            }
             if (await ledger.restore(entitlement)) {
               log.info(`Delivered ${entitlement.paymentId} (${entitlement.externalProductId}) from Tamamo's entitlements; the webhook has not arrived yet`);
               await warnIfPaidTwice(id, entitlement.externalProductId);
@@ -169,7 +216,160 @@ export function createApp(env = process.env, options = {}) {
         log.warn(`Could not read entitlements, answering from the ledger: ${error.message}`);
       }
     }
-    return (await Promise.all(ids.map((id) => ledger.grantsFor(id)))).flat();
+    if (nfts) await recheckNfts(ids);
+    const purchases = (await Promise.all(ids.map((id) => ledger.grantsFor(id)))).flat();
+    if (!nfts) return purchases;
+    // A lasting item held as an NFT is listed while it is held, flagged so the game can take it back
+    // once it is not. Its paymentId is the NFT's, so holding it again later delivers it again.
+    const held = (await Promise.all(ids.map((id) => ledger.nftHoldings(id)))).flat();
+    // mintedBy: the payment, made in the game, that minted this NFT - how the game knows that a
+    // purchase it just watched confirm has arrived, although it arrives under the NFT's id
+    const minted = new Map((await Promise.all(ids.map((id) => ledger.mintsFor(id)))).flat().map((m) => [`nft:${m.nft}`, m.paymentId]));
+    const withMint = (grant) => (minted.has(grant.paymentId) ? { ...grant, mintedBy: minted.get(grant.paymentId) } : grant);
+    return [
+      ...purchases.map(withMint),
+      ...held.map((h) => withMint({ paymentId: `nft:${h.nft}`, item: h.item, grantedAt: h.heldSince, heldAsNft: true })),
+    ];
+  }
+
+  /**
+   * A payment made for this player that minted an NFT of the game's collection (an in-game purchase,
+   * or one on Tamamogram under the player's own id). Only the buyer's wallet can send the mint, so the
+   * NFT is theirs from the start: once it shows in that wallet it is linked to the payment, once, and
+   * the player has it as if they had restored the wallet - a lasting item while the wallet holds it
+   * (taken back by recheckNfts like any other), contents once per NFT. Returns the link, or null
+   * while the NFT is not in the wallet yet (the indexer is a few seconds behind; inventory asks
+   * again). Of several NFTs of the item in the wallet, the newest not linked to another payment is
+   * this one's. An NFT sold on before it was ever linked goes to whoever restores the new wallet.
+   */
+  async function deliverMint(paid, playerId = paid.playerId) {
+    if (!nfts || !playerId || paid.revokedAt || !isItem(paid.externalProductId)) return null;
+    const linked = await ledger.mintOf(paid.paymentId);
+    if (linked) return linked;
+    const buyer = rawAddress(paid.nft?.buyer) ?? rawAddress(paid.wallet);
+    if (!buyer) return null;
+    // one wallet at a time: two payments from it must not pick the same NFT
+    const release = await buyLock(`mint|${buyer}`);
+    try {
+      const raced = await ledger.mintOf(paid.paymentId);
+      if (raced) return raced;
+      const item = paid.externalProductId;
+      const candidates = (await nfts.held(buyer, { maxAgeMs: MINT_LOOKUP_MS }))
+        .filter((n) => n.item === item)
+        .sort((a, b) => compareIndex(b.index, a.index));
+      for (const nft of candidates) {
+        if (await ledger.mintOfNft(nft.address)) continue; // another payment's
+        if (isLasting(item)) await ledger.holdNft({ nft: nft.address, playerId, item, wallet: buyer });
+        else await ledger.claimNft({ nft: nft.address, playerId, item });
+        // after the delivery, so a failure in between leaves the payment to be linked next time
+        // (holdNft and claimNft give nothing twice)
+        if (!await ledger.linkMint({ paymentId: paid.paymentId, nft: nft.address, playerId, item })) continue;
+        log.info(`Payment ${paid.paymentId} minted NFT ${nft.address} (${item}) to ${buyer}: ${playerId} has it`
+          + (isLasting(item) ? ' while that wallet holds it' : ''));
+        return { paymentId: paid.paymentId, nft: nft.address, playerId, item };
+      }
+      return null;
+    } finally {
+      release();
+    }
+  }
+
+  /**
+   * A payment that minted an NFT of the game's collection (Tamamo marks it `nft`): the NFT, not the
+   * payment, is what the player owns, so the payment is not delivered as a purchase that would stay
+   * with them after they sell the NFT. Only with TAMAMOGRAM_NFT_COLLECTION set: without it the game
+   * cannot see the NFT, and the payment is delivered like any other so the buyer still gets the item.
+   */
+  function heldAsNft(paid) {
+    if (!nfts || !paid?.nft || typeof paid.nft !== 'object') return false;
+    const collection = rawAddress(paid.nft.collection);
+    return !collection || collection === nfts.collection;
+  }
+
+  /**
+   * Takes back lasting items a player held as NFTs that the wallet no longer holds (sold, listed for
+   * sale, sent on). Each wallet is read at most once a minute (NFT_RECHECK_MS). Before an item goes,
+   * the NFT itself is looked up, so an indexer that answers a wallet's list incompletely does not take
+   * anything: the NFT must be shown with another owner, or be unknown. When the chain cannot be read,
+   * everything stays as it is.
+   */
+  async function recheckNfts(ids) {
+    for (const id of ids) {
+      let holdings;
+      try {
+        holdings = await ledger.nftHoldings(id);
+      } catch (error) {
+        log.warn(`Could not read ${id}'s NFT-held items: ${error.message}`);
+        continue;
+      }
+      for (const wallet of new Set(holdings.map((h) => h.wallet))) {
+        try {
+          const still = new Set((await nfts.held(wallet, { maxAgeMs: NFT_RECHECK_MS })).map((n) => n.address));
+          for (const h of holdings.filter((x) => x.wallet === wallet && !still.has(x.nft))) await releaseIfGone(id, h);
+        } catch (error) {
+          log.warn(`Could not re-check the NFTs of ${wallet} (${id}): ${error.message}; keeping what they hold`);
+        }
+      }
+    }
+  }
+
+  async function releaseIfGone(playerId, holding) {
+    const owner = await nfts.ownerOf(holding.nft);
+    if (owner === holding.wallet) return;
+    if (await ledger.releaseNft({ nft: holding.nft, playerId })) {
+      log.info(`NFT ${holding.nft} (${holding.item}) left ${holding.wallet}${owner ? ` for ${owner}` : ''}: ${playerId} no longer has it through the NFT`);
+    }
+  }
+
+  /**
+   * The items `wallet` (proved by this player just now) holds as NFTs of the game's collection, read
+   * fresh. A lasting item becomes this player's while the wallet holds it, taken over from anyone who
+   * had it through the same NFT before. Contents (materials) are handed out once per NFT, ever: the
+   * first player to restore it gets them, and an NFT sold on arrives empty, so reselling cannot mint
+   * materials. NFTs this player held through this wallet that it no longer holds are taken back.
+   */
+  async function restoreNfts(playerId, wallet) {
+    const out = { found: 0, restored: [], claimedBefore: [] };
+    const walletRaw = rawAddress(wallet);
+    if (!walletRaw) {
+      log.warn(`Tamamo proved ${wallet}, which is not a TON address this server can read NFTs for`);
+      return { ...out, unavailable: true };
+    }
+    // the same lock as deliverMint: a purchase being linked to an NFT in this wallet finishes first
+    const release = await buyLock(`mint|${walletRaw}`);
+    try {
+      return await readHeldNfts(playerId, walletRaw, wallet, out);
+    } finally {
+      release();
+    }
+  }
+
+  async function readHeldNfts(playerId, walletRaw, wallet, out) {
+    const held = await nfts.held(walletRaw);
+    for (const nft of held) {
+      if (!nft.item) continue;
+      out.found++;
+      const paymentId = `nft:${nft.address}`;
+      if (isLasting(nft.item)) {
+        const outcome = await ledger.holdNft({ nft: nft.address, playerId, item: nft.item, wallet: walletRaw });
+        if (outcome === 'kept') continue;
+        log.info(`NFT ${nft.address} (${nft.item}) in ${wallet}: ${playerId} has it while the wallet holds it${outcome === 'moved' ? ' (taken over from its previous holder)' : ''}`);
+        out.restored.push({ paymentId, item: nft.item, nft: nft.friendly ?? nft.address });
+      } else {
+        const outcome = await ledger.claimNft({ nft: nft.address, playerId, item: nft.item });
+        if (outcome === 'granted') {
+          log.info(`NFT ${nft.address} (${nft.item}) in ${wallet}: its contents went to ${playerId}, once for this NFT`);
+          out.restored.push({ paymentId, item: nft.item, nft: nft.friendly ?? nft.address });
+        } else if (!(await ledger.grantsFor(playerId)).some((g) => g.paymentId === paymentId)) {
+          out.claimedBefore.push({ item: nft.item, nft: nft.friendly ?? nft.address });
+        }
+      }
+    }
+    const still = new Set(held.map((n) => n.address));
+    for (const h of (await ledger.nftHoldings(playerId)).filter((x) => x.wallet === walletRaw && !still.has(x.nft))) {
+      await releaseIfGone(playerId, h).catch((error) => log.warn(`Could not look up NFT ${h.nft}: ${error.message}`));
+    }
+    return out;
   }
 
   /**
@@ -187,8 +387,12 @@ export function createApp(env = process.env, options = {}) {
     }
   }
 
+  /** Bought, or held right now as an NFT of the game's collection. */
   async function ownsAny(playerId, item) {
-    for (const id of await playerIds(playerId)) if (await ledger.owns(id, item)) return true;
+    for (const id of await playerIds(playerId)) {
+      if (await ledger.owns(id, item)) return true;
+      if (nfts && (await ledger.nftHoldings(id)).some((h) => h.item === item)) return true;
+    }
     return false;
   }
 
@@ -203,6 +407,42 @@ export function createApp(env = process.env, options = {}) {
     if (paid.length > 1) {
       log.error(`REFUND NEEDED: ${playerId} paid ${paid.length} times for ${item}, which they can own once: `
         + `${paid.map((g) => g.paymentId).join(', ')}. Keep the first, refund the rest from the game wallet.`);
+    }
+  }
+
+  /**
+   * "Restore from Tamamogram": after Tamamo has checked that this player controls `wallet`, deliver
+   * what it paid for. A purchase made on the game's Tamamogram page goes to this player. One made in
+   * the game (source "api") already belongs to the player who bought it, so it is delivered to them,
+   * not to whoever holds the wallet now. Either way the ledger keys on the payment id: a payment
+   * recorded for anyone, by the webhook, the entitlement backstop or an earlier restore, is never
+   * delivered again.
+   */
+  async function restoreWallet(playerId, wallet, walletRaw) {
+    const restored = [];
+    let found = 0;
+    for (const entitlement of await walletProofs.entitlements(wallet)) {
+      if (entitlement.revokedAt || !isItem(entitlement.externalProductId)) continue;
+      if (heldAsNft(entitlement)) continue; // the NFT is the item: counted below, where it is read
+      found++;
+      const owner = entitlement.source !== 'tamamogram' && entitlement.playerId ? entitlement.playerId : playerId;
+      if (!await ledger.restore(entitlement, owner)) continue;
+      log.info(`Restored ${entitlement.paymentId} (${entitlement.externalProductId}) from wallet ${wallet} to ${owner}`
+        + (owner === playerId ? '' : ` (bought in the game by them; ${playerId} restored it)`));
+      if (owner === playerId) restored.push({ paymentId: entitlement.paymentId, item: entitlement.externalProductId });
+      await warnIfPaidTwice(owner, entitlement.externalProductId);
+    }
+    if (!nfts) return { found, restored, claimedBefore: [], nftUnavailable: false };
+    // Entitlements first: a chain that cannot be read does not hold up what was paid for.
+    try {
+      const fromNfts = await restoreNfts(playerId, walletRaw ?? wallet);
+      return {
+        found: found + fromNfts.found, restored: [...restored, ...fromNfts.restored],
+        claimedBefore: fromNfts.claimedBefore, nftUnavailable: Boolean(fromNfts.unavailable),
+      };
+    } catch (error) {
+      log.warn(`Could not read the NFTs ${wallet} holds: ${error.code ?? ''} ${error.message}`);
+      return { found, restored, claimedBefore: [], nftUnavailable: true };
     }
   }
 
@@ -222,6 +462,37 @@ export function createApp(env = process.env, options = {}) {
       release();
       if (buyLocks.get(key) === chained) buyLocks.delete(key);
     };
+  }
+
+  /**
+   * A payment Tamamo mints as an NFT (`nft` on the payment) has no transfer to sign until the wallet
+   * that pays, and will own the NFT, is fixed on it: the mint voucher is signed for that wallet, and
+   * the collection mints only for a message from it. Fixes `wallet` as the buyer (asking again with
+   * the same wallet is harmless; Tamamo refuses another one), after which the payment carries its
+   * transactionRequest like any GRAM payment and the client pays it as usual. Null when that is done
+   * or there is nothing to do; otherwise the answer to send, with the payment cancelled so nothing
+   * is left open that no wallet could pay.
+   */
+  async function mintTo(payment, wallet) {
+    if (!payment.nft) return null;
+    // already fixed for this wallet (a retry): its request may be in that wallet now, so leave it be
+    if (payment.nft.buyer && rawAddress(payment.nft.buyer) === rawAddress(wallet)) return null;
+    let refusal;
+    if (!wallet) {
+      refusal = { status: 409, body: { error: 'WALLET_REQUIRED', message: 'This item is minted as an NFT to the wallet that pays: connect a wallet first' } };
+    } else {
+      try {
+        await tamamo.payments.transaction(payment.id, wallet);
+        return null;
+      } catch (error) {
+        const code = error instanceof TamamoError ? error.code : 'INTERNAL_ERROR';
+        log.warn(`Could not fix ${wallet} as the buyer of ${payment.id}: ${code} ${error.message}`);
+        // NFT_DISABLED: this Tamamo has turned minting off since the payment was created
+        refusal = { status: code === 'NFT_DISABLED' ? 409 : 502, body: { error: code, message: error.message } };
+      }
+    }
+    await tamamo.payments.cancel(payment.id).catch((error) => log.warn(`Could not cancel ${payment.id}: ${error.message}`));
+    return refusal;
   }
 
   // ---- rewards ---------------------------------------------------------------------------------
@@ -361,6 +632,21 @@ export function createApp(env = process.env, options = {}) {
     return true;
   }
 
+  /**
+   * At most 20 restore calls per player per 10 minutes (a restore is two: challenge, then restore).
+   * Each one is a Tamamo call, and a verify reads the chain.
+   */
+  const restores = new Map();
+  function restoreAllowed(playerId) {
+    const now = Date.now();
+    const recent = (restores.get(playerId) ?? []).filter((t) => now - t < 10 * 60_000);
+    if (recent.length >= 20) return false;
+    recent.push(now);
+    restores.set(playerId, recent);
+    if (restores.size > 10_000) restores.delete(restores.keys().next().value);
+    return true;
+  }
+
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://local');
     try {
@@ -375,12 +661,18 @@ export function createApp(env = process.env, options = {}) {
           return send(res, 400, { error: 'invalid signature' });
         }
         // If the ledger throws (database down), the 500 below makes Tamamo retry the delivery later.
-        const outcome = await ledger.applyEvent(event);
+        const outcome = await ledger.applyEvent(event, { heldAsNft: heldAsNft(event) });
         // duplicate_payment: this payment is already recorded (usually from Tamamo's entitlements, a
         // moment before its webhook). One payment, one charge - not a second purchase.
         log.info(`Webhook ${event.id} ${event.event} ${event.paymentId ?? ''} -> ${outcome}`
-          + (outcome === 'duplicate_payment' ? ' (already delivered; not a second charge)' : ''));
+          + (outcome === 'duplicate_payment' ? ' (already delivered; not a second charge)' : '')
+          + (outcome === 'held_as_nft' ? ' (minted an NFT: the player has the item while a wallet they prove holds it)' : ''));
         if (outcome === 'granted') await warnIfPaidTwice(event.playerId, event.externalProductId);
+        // In the background: the NFT may take a few seconds to show in the wallet, and the webhook
+        // must answer well within Tamamo's timeout. The inventory call looks again if this misses.
+        if (outcome === 'held_as_nft') {
+          deliverMint(event).catch((error) => log.warn(`Could not look for the NFT ${event.paymentId} minted: ${error.code ?? ''} ${error.message}`));
+        }
         if (outcome === 'unknown_product' || outcome === 'no_player') {
           // Paid, but not deliverable by this build. Still answer 200 (a retry cannot fix it), and
           // shout: someone created a product the game does not know, or a payment without a player.
@@ -464,6 +756,9 @@ export function createApp(env = process.env, options = {}) {
           token: config.tokenPayments ? { url: config.tokenUrl } : null,
           // sign-in with Telegram for browser players: needs the bot running to receive the /start
           telegramLogin: Boolean(bot),
+          // items minted as NFTs are had while the wallet holds them (TAMAMOGRAM_NFT_COLLECTION);
+          // without it they are delivered like any purchase
+          nfts: Boolean(nfts),
         });
       }
 
@@ -615,6 +910,13 @@ export function createApp(env = process.env, options = {}) {
         if (currency === 'JETTON' && !config.tokenPayments) {
           return send(res, 409, { error: 'CURRENCY_UNAVAILABLE', message: 'This shop does not take its token yet' });
         }
+        // The connected wallet, for a product Tamamo mints as an NFT: the mint is signed for the wallet
+        // that pays and will own it, so Tamamo builds that payment's transfer only once it knows it.
+        // Not part of the payment Tamamo creates, so a retry with another wallet keeps the same key.
+        const wallet = body.wallet === undefined || body.wallet === null || body.wallet === '' ? null : String(body.wallet);
+        if (wallet !== null && !rawAddress(wallet)) {
+          return send(res, 400, { error: 'INVALID_REQUEST', message: 'wallet is not a TON address' });
+        }
         // A GRAM payment is created exactly as before the token existed, so its idempotency key still
         // matches the same request (Tamamo refuses a key replayed with a different body).
         const request = currency === 'JETTON' ? { productId, playerId, currency } : { productId, playerId };
@@ -638,21 +940,28 @@ export function createApp(env = process.env, options = {}) {
               throw error;
             });
             const sameCurrency = (current.currency ?? 'GRAM') === currency;
-            if (current.status === 'awaiting_wallet' && sameCurrency && Date.parse(current.expiresAt) - Date.now() > REUSE_MIN_LEFT_MS) {
+            // a minting payment whose mint is already signed for one wallet can be paid from that one only
+            const buyer = current.nft?.buyer ? rawAddress(current.nft.buyer) : null;
+            const sameBuyer = !buyer || buyer === rawAddress(wallet);
+            if (current.status === 'awaiting_wallet' && sameCurrency && sameBuyer && Date.parse(current.expiresAt) - Date.now() > REUSE_MIN_LEFT_MS) {
               // same key, same request: Tamamo returns the same payment with its client secret
               const same = await tamamo.payments.create(request, { idempotencyKey: latest.idempotencyKey });
+              const refused = await mintTo(same, wallet);
+              if (refused) return send(res, refused.status, refused.body);
               log.info(`Buy ${productId} for ${playerId}: reusing ${same.id}, still waiting for the wallet`);
-              return send(res, 200, { id: same.id, clientSecret: same.clientSecret });
+              return send(res, 200, { id: same.id, clientSecret: same.clientSecret, ...(same.nft ? { mintsNft: true } : {}) });
             }
-            if (current.status === 'awaiting_wallet' && !sameCurrency) {
-              // The player switched between GRAM and the token. Two open payments for one item would
-              // let a wallet still holding the first request charge them twice, so the old one is
-              // cancelled first; if it cannot be (it was just signed), it is in progress, not replaced.
+            if (current.status === 'awaiting_wallet' && (!sameCurrency || !sameBuyer)) {
+              // The player switched between GRAM and the token, or to another wallet for an item minted
+              // to the one that pays. Two open payments for one item would let a wallet still holding
+              // the first request charge them twice, so the old one is cancelled first; if it cannot be
+              // (it was just signed), it is in progress, not replaced.
               const cancelled = await tamamo.payments.cancel(latest.paymentId).then(() => true, () => false);
               if (!cancelled) {
                 return send(res, 409, { error: 'PAYMENT_IN_PROGRESS', message: 'Your last payment for this item is being confirmed' });
               }
-              log.info(`Buy ${productId} for ${playerId}: cancelled ${latest.paymentId} to pay in ${currency} instead`);
+              log.info(`Buy ${productId} for ${playerId}: cancelled ${latest.paymentId} to pay `
+                + (sameCurrency ? 'from another wallet' : `in ${currency}`) + ' instead');
             }
             if (current.status === 'submitted' || current.status === 'confirming') {
               // signed and on its way: asking the wallet again could only charge them twice
@@ -672,9 +981,13 @@ export function createApp(env = process.env, options = {}) {
           const payment = await tamamo.payments.create(request, { idempotencyKey });
           await ledger.rememberPayment({ playerId, item: productId, paymentId: payment.id, idempotencyKey, expiresAt: payment.expiresAt })
             .catch((error) => log.warn(`Could not remember ${payment.id} for retries: ${error.message}`));
-          log.info(`Buy ${productId} for ${playerId}: created ${payment.id}${currency === 'GRAM' ? '' : ` in ${currency}`}`);
-          // The client gets exactly what it needs to pay this one payment, and nothing else.
-          return send(res, 200, { id: payment.id, clientSecret: payment.clientSecret });
+          const refused = await mintTo(payment, wallet);
+          if (refused) return send(res, refused.status, refused.body);
+          log.info(`Buy ${productId} for ${playerId}: created ${payment.id}${currency === 'GRAM' ? '' : ` in ${currency}`}`
+            + (payment.nft ? `, minted as an NFT to ${wallet}` : ''));
+          // The client gets exactly what it needs to pay this one payment, and nothing else. mintsNft:
+          // the item arrives as an NFT in the wallet that pays (the client then pays from that one).
+          return send(res, 200, { id: payment.id, clientSecret: payment.clientSecret, ...(payment.nft ? { mintsNft: true } : {}) });
         } catch (error) {
           const code = error instanceof TamamoError ? error.code : 'INTERNAL_ERROR';
           log.warn(`Could not create a payment for ${productId}: ${code} ${error.message}`);
@@ -688,6 +1001,80 @@ export function createApp(env = process.env, options = {}) {
         } finally {
           release();
         }
+      }
+
+      // ---- Restore from Tamamogram: what a wallet the player proves bought on the game's page -------
+      if (req.method === 'POST' && url.pathname.startsWith('/api/shop/tamamogram/')) {
+        // the same conditions as buying: a configured shop, and inside Telegram only when it sells there
+        if (!walletProofs) return send(res, 503, { error: 'SHOP_NOT_CONFIGURED', message: 'TAMAMO_SECRET_KEY is not set on the server' });
+        if (!String(req.headers['content-type']).startsWith('application/json')) {
+          return send(res, 415, { error: 'INVALID_REQUEST', message: 'Send JSON' });
+        }
+        const playerId = player(req, res);
+        if (!playerId) return send(res, 401, { error: 'AUTHENTICATION_REQUIRED', message: 'Telegram sign-in could not be verified' });
+        if (req.headers['x-telegram-init-data'] && !config.telegramPurchases) {
+          return send(res, 403, { error: 'TELEGRAM_PURCHASES_DISABLED', message: 'GRAM purchases are not enabled inside Telegram' });
+        }
+        // A proof is only worth checking against the domains the game is served from. Without them
+        // any site could ask a wallet for a proof and replay it here.
+        if (!config.proofDomains) {
+          log.warn('Restore from Tamamogram refused: set TAMAMOGRAM_PROOF_DOMAINS (or PUBLIC_URL) to the game\'s hostname');
+          return send(res, 503, { error: 'RESTORE_NOT_CONFIGURED', message: 'Restoring from Tamamogram is not set up on this server' });
+        }
+        if (!restoreAllowed(playerId)) return send(res, 429, { error: 'RATE_LIMITED', message: 'Too many tries. Wait a few minutes.' });
+
+        if (url.pathname === '/api/shop/tamamogram/challenge') {
+          try {
+            const challenge = await walletProofs.challenge();
+            return send(res, 200, { payload: challenge.payload, expiresAt: challenge.expiresAt });
+          } catch (error) {
+            log.warn(`Could not get a wallet-proof challenge: ${error.code} ${error.message}`);
+            return send(res, 502, { error: error.code ?? 'INTERNAL_ERROR', message: error.message });
+          }
+        }
+
+        if (url.pathname === '/api/shop/tamamogram/restore') {
+          let body;
+          try {
+            body = JSON.parse((await readBody(req, 4096)) || '{}');
+          } catch {
+            return send(res, 400, { error: 'INVALID_REQUEST', message: 'Body is not JSON' });
+          }
+          const address = typeof body.address === 'string' ? body.address.trim().slice(0, 100) : '';
+          if (!address || !isProof(body.proof)) {
+            return send(res, 400, { error: 'INVALID_REQUEST', message: 'address and proof (TON Connect ton_proof) are required' });
+          }
+          let wallet;
+          let walletRaw;
+          try {
+            // Tamamo checks the signature, the challenge (single use), the domain and the time, and
+            // answers with the address it proved; only that address is ever looked up.
+            const proved = await walletProofs.verify({ address, proof: body.proof, domains: config.proofDomains });
+            wallet = proved.address;
+            walletRaw = rawAddress(proved.addressRaw) ?? rawAddress(proved.address);
+          } catch (error) {
+            const code = error.code ?? 'INTERNAL_ERROR';
+            if (code !== 'WALLET_PROOF_INVALID') log.warn(`Wallet proof could not be checked: ${code} ${error.message}`);
+            const status = code === 'WALLET_PROOF_INVALID' ? 400 : code === 'CHAIN_UNAVAILABLE' ? 503 : 502;
+            return send(res, status, { error: code, message: error.message });
+          }
+          if (!wallet) return send(res, 502, { error: 'INTERNAL_ERROR', message: 'Tamamo did not return the proven address' });
+          let outcome;
+          try {
+            outcome = await restoreWallet(playerId, wallet, walletRaw);
+          } catch (error) {
+            log.warn(`Could not read what ${wallet} bought: ${error.code ?? ''} ${error.message}`);
+            return send(res, 502, { error: error.code ?? 'INTERNAL_ERROR', message: 'Could not read what this wallet bought. Try again.' });
+          }
+          log.info(`Restore from Tamamogram: ${playerId} proved ${wallet}, ${outcome.found} purchase(s) found, ${outcome.restored.length} new`);
+          // the same shape as /api/shop/inventory, plus what this restore added. claimedBefore: NFTs
+          // whose contents an earlier holder already had; nftUnavailable: the chain could not be read.
+          return send(res, 200, {
+            playerId, restored: outcome.restored, found: outcome.found, items: await inventory(playerId),
+            claimedBefore: outcome.claimedBefore, nftUnavailable: outcome.nftUnavailable,
+          });
+        }
+        return send(res, 404, { error: 'NOT_FOUND' });
       }
 
       // ---- A purchase failed in the player's browser: put it in the log ----------------------------
@@ -720,6 +1107,37 @@ export function createApp(env = process.env, options = {}) {
   });
   server.bot = bot; // src/index.js registers the webhook and runs the post-deploy broadcast
   return server;
+}
+
+/**
+ * Reads the items players hold as NFTs of the game's collection, or null when
+ * TAMAMOGRAM_NFT_COLLECTION is empty (or not an address: then it says so and stays off). Needs the
+ * secret key too: an NFT is only ever looked up for a wallet Tamamo has proved.
+ */
+function createNftReader(config, tamamo, options, log) {
+  if (!config.nftCollection) return null;
+  if (!tamamo) {
+    log.warn('TAMAMOGRAM_NFT_COLLECTION is set but TAMAMO_SECRET_KEY is not: NFT-held items stay off.');
+    return null;
+  }
+  if (!rawAddress(config.nftCollection)) {
+    log.warn(`TAMAMOGRAM_NFT_COLLECTION "${config.nftCollection}" is not a TON address: NFT-held items stay off.`);
+    return null;
+  }
+  let metadataHost = '';
+  try {
+    metadataHost = new URL(config.apiBaseUrl).host;
+  } catch {
+    metadataHost = '';
+  }
+  return new NftReader({
+    toncenter: new TonCenterClient({ baseUrl: config.toncenterUrl, apiKey: config.toncenterApiKey, fetch: options.fetch }),
+    collection: config.nftCollection,
+    products: () => tamamo.products.list({ includeArchived: true }),
+    metadataHost,
+    fetch: options.fetch,
+    log,
+  });
 }
 
 /** The bot, or null without a webhook secret or an https URL. */
