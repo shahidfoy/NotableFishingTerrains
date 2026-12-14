@@ -110,68 +110,43 @@ await wait(1500);
 await shot('3-hall-wide');
 console.log('hall', JSON.stringify(await page.evaluate(() => ({ tanks: window.game.hall.tanks.length, items: window.game.hall.items.map((i) => i.def.id), shared: window.game.hall.tanks.filter((t) => t.shared).map((t) => [t.key, t.size, t.members.map((m) => m.id)]) }))));
 
-const look = (key, dist, items) => page.evaluate(([key, dist, items]) => {
-  const g = window.game;
-  g.hud.closeSheet();
-  const t = items ? g.hall.items.find((k) => k.key === key) : g.hall.tanks.find((k) => k.key === key);
-  g.player.position.set(t.x + 0.6, 0, Math.min(g.hall.depth - 1, t.z + t.hz + 1.3));
-  g.rig.frame(new g.player.position.constructor(t.x, 0.6, t.z), dist, true);
-}, [key, dist, items]);
+const view = (fn, arg) => page.evaluate(fn, arg);
 
-// 4-5. the shared tanks up close
-await look(info.shared[0], 6);
+// 12-13. zoomed out: the island round the hall, then the sea and islands further out
+await view(() => { const g = window.game; g.hud.closeSheet(); g.player.position.set(0, 0, g.hall.depth / 2); g.rig.frame(g.player.position.clone(), 22, true); });
 await wait(2500);
-await shot('4-shared-small');
-await look(info.shared[1], 7.5);
+await shot('12-outside-island');
+await view(() => { const g = window.game; g.rig.frame(g.player.position.clone(), 48, true); });
 await wait(2500);
-await shot('5-shared-grand');
+await shot('13-outside-sea');
 
-// 6. the shared tank's card, 7. sharing from a single tank's card
-await page.evaluate((id) => window.game.hud.openSheet('tank', { id }), info.shared[0]);
-await wait(1500);
-await shot('6-shared-card');
-await page.evaluate(() => {
-  const g = window.game, t = g.hall.tanks.find((k) => !k.shared && k.size === 'small');
-  g.hud.openSheet('combine', { id: t.key });
-});
-await wait(1500);
-await shot('7-share-sheet');
-
-// 8. the landmarks, as they stand by the door
-const itemsAt = await page.evaluate(() => {
-  const g = window.game, its = g.hall.items;
-  const x = its.reduce((a, i) => a + i.x, 0) / its.length, z = its.reduce((a, i) => a + i.z, 0) / its.length;
-  g.hud.closeSheet();
-  g.player.position.set(x, 0, Math.min(g.hall.depth - 1, z + 3));
-  g.rig.frame(new g.player.position.constructor(x, 0.6, z), 9, true);
-  return its.length;
-});
-console.log('items', itemsAt);
+// 14. by a side wall, looking out of the windows
+await view(() => { const g = window.game; g.player.position.set(-g.hall.halfWidth + 1, 0, g.hall.depth / 2); g.rig.frame(g.player.position.clone(), 7.5, true); });
 await wait(2500);
-await shot('8-landmarks');
+await shot('14-window-side');
 
-// 9. Arrange, the Add items sheet
-await page.click('[data-act="arrangeTanks"]');
-await wait(1500);
-await page.click('[data-act="open"][data-arg="hallitems"]');
-await wait(1500);
-await shot('9-add-items');
-await page.evaluate(() => { const el = document.querySelector('.sheet .body'); if (el) el.scrollTop = 99999; });
-await wait(800);
-await shot('9b-add-items-more');
+// 15. turned round to the door: the path and the pier
+await view(() => { const g = window.game; g.player.position.set(0, 0, g.hall.depth - 2); g.rig.yaw += Math.PI; g.rig.goalYaw += Math.PI; g.rig.frame(g.player.position.clone(), 9, true); });
+await wait(2500);
+await shot('15-door-pier');
+await view(() => { const g = window.game; g.player.position.set(0, 0, 2); g.rig.yaw -= Math.PI / 2; g.rig.goalYaw -= Math.PI / 2; g.rig.frame(g.player.position.clone(), 9, true); });
+await wait(2500);
+await shot('15b-back-deck');
+await view(() => { const g = window.game; g.rig.yaw -= Math.PI / 2; g.rig.goalYaw -= Math.PI / 2; g.player.position.set(0, 0, g.hall.depth - 2); g.rig.frame(g.player.position.clone(), 6.5, true); });
 
-// 10. an item picked up while arranging (Put away shows)
-await page.evaluate(() => {
-  const g = window.game;
-  g.hud.closeSheet();
-  const it = g.hall.items.find((i) => i.def.id === 'fountain') ?? g.hall.items[0];
-  g.pickPiece(it.key);
-});
-await wait(1500);
-await shot('10-item-picked');
+// 16-17. the same at night (the sky and sea follow the island's clock)
+await view(() => { history.replaceState(null, '', location.pathname + '?slot=shots&hour=21.5'); });
+await wait(2500);
+await view(() => { const g = window.game; g.player.position.set(0, 0, g.hall.depth / 2); g.rig.frame(g.player.position.clone(), 22, true); });
+await wait(2500);
+await shot('16-night-island');
+await view(() => { const g = window.game; g.player.position.set(-g.hall.halfWidth + 1, 0, g.hall.depth / 2); g.rig.frame(g.player.position.clone(), 7.5, true); });
+await wait(2500);
+await shot('17-night-window');
+await view(() => { history.replaceState(null, '', location.pathname + '?slot=shots&hour=13'); });
+await wait(2500);
 
 // 11. desktop size view of the hall
-await page.click('[data-act="arrangeTanks"]');
 await page.setViewportSize({ width: 1280, height: 800 });
 await page.evaluate(() => { const g = window.game; g.player.position.set(0, 0, g.hall.spawn.z - 2); g.rig.frame(g.player.position.clone(), 15, true); });
 await wait(2000);
