@@ -241,6 +241,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .hallbar { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; max-width: calc(100% - 16px); pointer-events: none; }
 .hallbar > * { pointer-events: auto; }
 .hallbar b { font-weight: 800; }
+.hud.arranging .hallbar .feedonly { display: none; }
+.hud.arranging [data-act="arrangeTanks"] { background: #f2c14e; color: #2a1d05; }
 .hud.inside .modes .landonly, .hud.inside .modes .sailmode, .hud.inside .seabar { display: none; }
 .tankcard { max-width: 240px; margin: 0 auto 8px; }
 .jcard.tankcard .fishart { max-width: 180px; }

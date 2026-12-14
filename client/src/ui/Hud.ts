@@ -217,8 +217,9 @@ export class Hud {
         </div>
         <div class="hallbar hidden">
           <button class="seabtn" data-act="leaveAquarium"><i class="ic">${icon.home}</i><span>Leave</span></button>
-          <button class="seabtn" data-act="open" data-arg="feed"><i class="ic">${icon.crop('#f08a2c')}</i><span>Fish food <b data-food>0</b></span></button>
-          <button class="seabtn auto" data-act="feedAll"><i class="ic">${icon.fish('#e0705a')}</i><span>Feed hungry <b data-hungry>0</b></span></button>
+          <button class="seabtn" data-act="arrangeTanks"><i class="ic">${icon.hammer}</i><span data-arrangelbl>Arrange</span></button>
+          <button class="seabtn feedonly" data-act="open" data-arg="feed"><i class="ic">${icon.crop('#f08a2c')}</i><span>Fish food <b data-food>0</b></span></button>
+          <button class="seabtn auto feedonly" data-act="feedAll"><i class="ic">${icon.fish('#e0705a')}</i><span>Feed hungry <b data-hungry>0</b></span></button>
         </div>
         <nav class="modes">
           <button class="landonly" data-mode="play"><i class="ic">${icon.rod}</i><span>Play</span></button>
@@ -419,8 +420,16 @@ export class Hud {
   /** Walking round inside the Aquarium: its own bar (leave, fish food, feed) instead of the land modes. */
   setInside(on: boolean) {
     this.el.classList.toggle('inside', on);
+    if (!on) this.setArranging(false);
     this.q('.hallbar').classList.toggle('hidden', !on);
     this.refresh();
+  }
+
+  /** Arranging tanks in the hall: the Arrange button reads Done, and the feeding buttons step aside. */
+  setArranging(on: boolean) {
+    this.el.classList.toggle('arranging', on);
+    this.q('[data-arrangelbl]').textContent = on ? 'Done' : 'Arrange';
+    if (on) this.closeSheet();
   }
 
   setMode(m: Mode) {

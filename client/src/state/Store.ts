@@ -91,6 +91,8 @@ export interface SaveData {
   decor: string[];
   /** Each tank's decorations, by species id. */
   tankLook: Record<string, TankLook>;
+  /** Where the player put each tank in the Aquarium hall: [column, row] of its back-left floor cell. */
+  tankPos: Record<string, [number, number]>;
   /** The open ocean: this save's island seed, islands charted, and beach spots already picked clean. */
   sea: SeaState;
   ship: ShipState;
@@ -142,6 +144,7 @@ export const defaultSave = (): SaveData => ({
   tanks: {},
   decor: [],
   tankLook: {},
+  tankPos: {},
   sea: newSea(),
   ship: newShip(),
   finds: {},
@@ -192,6 +195,7 @@ export class Store {
     data.food ??= 0;
     data.decor ??= [];
     data.tankLook ??= {};
+    data.tankPos ??= {};
     if (!data.tanks) {
       // saves from before aquarium care: every fish already caught moves in fed, so nobody's
       // aquarium luck drops the moment they update
@@ -1190,6 +1194,20 @@ export class Store {
     if (id === null || id === DECOR_DEFAULT[slot]) delete look[slot];
     else look[slot] = id;
     if (!Object.keys(look).length) delete this.data.tankLook[speciesId];
+    this.emit();
+    return OK;
+  }
+
+  /** Save where every tank in the hall stands (after the player moves one). */
+  setTankPositions(pos: Record<string, [number, number]>): Result {
+    const next: Record<string, [number, number]> = {};
+    for (const [id, p] of Object.entries(pos)) {
+      if (!this.data.journal[id] || !Array.isArray(p) || p.length !== 2) continue;
+      const [c, r] = p;
+      if (!Number.isInteger(c) || !Number.isInteger(r) || c < 0 || r < 0) continue;
+      next[id] = [c, r];
+    }
+    this.data.tankPos = next;
     this.emit();
     return OK;
   }
