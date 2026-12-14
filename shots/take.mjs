@@ -112,26 +112,26 @@ console.log('hall', JSON.stringify(await page.evaluate(() => ({ tanks: window.ga
 
 const view = (fn, arg) => page.evaluate(fn, arg);
 
-// 12-13. zoomed out: the island round the hall, then the sea and islands further out
+// 12-13. zoomed out: the sea under the base round the hall
 await view(() => { const g = window.game; g.hud.closeSheet(); g.player.position.set(0, 0, g.hall.depth / 2); g.rig.frame(g.player.position.clone(), 8, true); });
 await wait(2500);
-await shot('12-outside-island');
+await shot('12-under-base');
 await view(() => { const g = window.game; g.rig.frame(g.player.position.clone(), 15, true); });
 await wait(2500);
-await shot('13-outside-sea');
+await shot('13-under-base-wide');
 
 // 14. by a side wall, looking out of the windows
 await view(() => { const g = window.game; g.player.position.set(-g.hall.halfWidth + 1, 0, g.hall.depth / 2); g.rig.frame(g.player.position.clone(), 7.5, true); });
 await wait(2500);
 await shot('14-window-side');
 
-// 15. turned round to the door: the path and the pier
+// 15. turned round to the door: the stairs up to the base
 await view(() => { const g = window.game; g.player.position.set(0, 0, g.hall.depth - 2); g.rig.yaw += Math.PI; g.rig.goalYaw += Math.PI; g.rig.frame(g.player.position.clone(), 9, true); });
 await wait(2500);
-await shot('15-door-pier');
+await shot('15-door-stairs');
 await view(() => { const g = window.game; g.player.position.set(0, 0, 2); g.rig.yaw -= Math.PI / 2; g.rig.goalYaw -= Math.PI / 2; g.rig.frame(g.player.position.clone(), 9, true); });
 await wait(2500);
-await shot('15b-back-deck');
+await shot('15b-back-reef');
 await view(() => { const g = window.game; g.rig.yaw -= Math.PI / 2; g.rig.goalYaw -= Math.PI / 2; g.player.position.set(0, 0, g.hall.depth - 2); g.rig.frame(g.player.position.clone(), 6.5, true); });
 
 // 16-17. the same at night (the sky and sea follow the island's clock)
@@ -139,7 +139,7 @@ await view(() => { history.replaceState(null, '', location.pathname + '?slot=sho
 await wait(2500);
 await view(() => { const g = window.game; g.player.position.set(0, 0, g.hall.depth / 2); g.rig.frame(g.player.position.clone(), 8, true); });
 await wait(2500);
-await shot('16-night-island');
+await shot('16-night-under-base');
 await view(() => { const g = window.game; g.player.position.set(-g.hall.halfWidth + 1, 0, g.hall.depth / 2); g.rig.frame(g.player.position.clone(), 7.5, true); });
 await wait(2500);
 await shot('17-night-window');
