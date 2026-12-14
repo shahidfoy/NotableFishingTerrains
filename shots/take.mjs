@@ -117,9 +117,10 @@ await shot('5-arrange-picked');
 // 6. tap a clear spot in the front rows to move it there
 const spot = await page.evaluate((id) => {
   const g = window.game, h = g.hall, sp = h.tanks.find((k) => k.species.id === id).species;
-  for (let z = h.depth - 2; z > 0; z -= 0.4) for (let x = -h.halfWidth + 1.5; x < h.halfWidth - 1.5; x += 0.4) {
-    const p = h.spotAt(sp, x, z);
-    if (h.canPlace(sp, p.c, p.r)) return { x, z, p };
+  // the centre of each spot the tank could take, nearest the door first (showcase: 2x2 cells)
+  const P = 3.4, W = h.cols * P, M = 1.4;
+  for (let r = 40; r >= 0; r--) for (let c = 0; c + 2 <= h.cols; c++) if (h.canPlace(sp, c, r)) {
+    return { c, r, x: -W / 2 + (c + 1) * P, z: M + (r + 1) * P };
   }
   return null;
 }, pick.id);
