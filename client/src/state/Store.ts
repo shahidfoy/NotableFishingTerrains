@@ -12,6 +12,7 @@ import {
   feederReserve, feederSeconds, foodOf, nurseryRare, nurseryReach, scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost, wetSeconds,
 } from '../data/content';
 import { ACHIEVEMENTS, Achievement } from '../data/achievements';
+import { DECOR_BY_ID, DECOR_DEFAULT, DecorSlot, TankLook } from '../data/decor';
 import { GRAM_ITEMS, GramGrant } from '../data/gram';
 import { HATS, HAT_BY_ID } from '../data/hats';
 import { ROD_SKIN_BY_ID } from '../data/rodSkins';
@@ -73,7 +74,7 @@ export interface SaveData {
    * Items held through a Tamamogram NFT, by grant id ("nft:<address>"): which hats and rod finishes
    * that grant added, so they can be taken back when the wallet no longer holds the NFT.
    */
-  gramNft: Record<string, { item: string; hats: string[]; rodSkins: string[] }>;
+  gramNft: Record<string, { item: string; hats: string[]; rodSkins: string[]; decor?: string[] }>;
   /** Achievements earned (data/achievements.ts), in the order they were earned. */
   ach: string[];
   cooler: CatchEntry[];
@@ -86,6 +87,10 @@ export interface SaveData {
   food: number;
   /** Aquarium tanks by species id: seconds of feeding left (0 = hungry). */
   tanks: Record<string, number>;
+  /** Tank decorations owned (data/decor.ts; the free defaults are not listed). */
+  decor: string[];
+  /** Each tank's decorations, by species id. */
+  tankLook: Record<string, TankLook>;
   /** The open ocean: this save's island seed, islands charted, and beach spots already picked clean. */
   sea: SeaState;
   ship: ShipState;
@@ -135,6 +140,8 @@ export const defaultSave = (): SaveData => ({
   harvests: {},
   food: 0,
   tanks: {},
+  decor: [],
+  tankLook: {},
   sea: newSea(),
   ship: newShip(),
   finds: {},
@@ -183,6 +190,8 @@ export class Store {
     data.finds ??= {};
     data.foundLog ??= {};
     data.food ??= 0;
+    data.decor ??= [];
+    data.tankLook ??= {};
     if (!data.tanks) {
       // saves from before aquarium care: every fish already caught moves in fed, so nobody's
       // aquarium luck drops the moment they update
@@ -1152,6 +1161,39 @@ export class Store {
     return OK;
   }
 
+  // ---------- aquarium tank decorations ----------
+  /** Free defaults and everything bought (for coins or in the GRAM shop). */
+  ownsDecor(id: string) {
+    return Object.values(DECOR_DEFAULT).includes(id) || this.data.decor.includes(id);
+  }
+  /** The decoration a tank shows in a slot (null: no centrepiece). */
+  decorOf(speciesId: string, slot: DecorSlot): string | null {
+    const id = this.data.tankLook[speciesId]?.[slot];
+    return id && this.ownsDecor(id) ? id : DECOR_DEFAULT[slot];
+  }
+  /** Buy a decoration with coins: it can then go in any tank. */
+  buyDecor(id: string): Result {
+    const d = DECOR_BY_ID[id];
+    if (!d?.cost) return fail(d?.gram ? 'Sold in the GRAM shop.' : 'That is not for sale.');
+    if (this.ownsDecor(id)) return fail('You already own it.');
+    if (!this.pay(d.cost)) return fail(this.missing(d.cost));
+    this.data.decor.push(id);
+    this.emit();
+    return { ok: true, msg: `${d.name} bought` };
+  }
+  /** Put a decoration you own in a tank (id null: take the centrepiece out). */
+  setDecor(speciesId: string, slot: DecorSlot, id: string | null): Result {
+    if (!this.data.journal[speciesId]) return fail('That tank is still empty.');
+    if (id !== null && (DECOR_BY_ID[id]?.slot !== slot || !this.ownsDecor(id))) return fail('You don’t own that yet.');
+    if (id === null && slot !== 'prop') return fail('Pick one.');
+    const look = (this.data.tankLook[speciesId] ??= {});
+    if (id === null || id === DECOR_DEFAULT[slot]) delete look[slot];
+    else look[slot] = id;
+    if (!Object.keys(look).length) delete this.data.tankLook[speciesId];
+    this.emit();
+    return OK;
+  }
+
   buyHat(id: string): Result {
     const h = HAT_BY_ID[id];
     if (!h?.cost) return fail('That hat is not for sale.');
@@ -1188,6 +1230,7 @@ export class Store {
       if (!item || this.data.gram.includes(g.paymentId)) continue;
       const hatsBefore = new Set(this.data.hats);
       const skinsBefore = new Set(this.data.rodSkins);
+      const decorBefore = new Set(this.data.decor);
       for (const [m, n] of Object.entries(item.mats ?? {})) this.data.mats[m as Mat] += n ?? 0;
       for (const [c, n] of Object.entries(item.seeds ?? {})) this.data.seeds[c] = (this.data.seeds[c] ?? 0) + n;
       if (item.hat && HAT_BY_ID[item.hat]) {
@@ -1200,12 +1243,14 @@ export class Store {
         if (!this.data.rodSkins.includes(item.rodSkin)) this.data.rodSkins.push(item.rodSkin);
         this.data.rodSkin = item.rodSkin;
       }
+      for (const d of item.decor ?? []) if (DECOR_BY_ID[d] && !this.data.decor.includes(d)) this.data.decor.push(d);
       this.data.gram.push(g.paymentId);
       if (g.heldAsNft) {
         this.data.gramNft[g.paymentId] = {
           item: g.item,
           hats: this.data.hats.filter((h) => !hatsBefore.has(h)),
           rodSkins: this.data.rodSkins.filter((s) => !skinsBefore.has(s)),
+          decor: this.data.decor.filter((d) => !decorBefore.has(d)),
         };
       }
       got.push(item.label);
@@ -1232,6 +1277,8 @@ export class Store {
       if (items.has(held.item)) continue;
       this.data.hats = this.data.hats.filter((h) => !held.hats.includes(h));
       this.data.rodSkins = this.data.rodSkins.filter((s) => !held.rodSkins.includes(s));
+      // tanks still dressed in a released decoration fall back to the default (decorOf checks ownership)
+      this.data.decor = this.data.decor.filter((d) => !(held.decor ?? []).includes(d));
       if (!this.data.hats.includes(this.data.hatId)) this.data.hatId = this.data.hats[0] ?? 'bamboo';
       if (!this.data.rodSkins.includes(this.data.rodSkin)) this.data.rodSkin = this.data.rodSkins[0] ?? 'classic';
     }
@@ -1245,6 +1292,7 @@ export class Store {
     if (item.hat) return this.data.hats.includes(item.hat);
     if (item.hats) return item.hats.every((h) => this.data.hats.includes(h));
     if (item.rodSkin) return this.data.rodSkins.includes(item.rodSkin);
+    if (item.decor) return item.decor.every((d) => this.data.decor.includes(d));
     return false;
   }
 

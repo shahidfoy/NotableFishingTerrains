@@ -19,13 +19,14 @@ import type { CatchInfo, FightView } from '../fishing/Fishing';
 import { AccountView, GramShop, RewardsView, ShopProduct, ShopStage } from '../shop/GramShop';
 import { Store } from '../state/Store';
 import { fedFor } from '../city/AquariumHall';
+import { DECOR, DECOR_SLOT_NAME, DecorSlot, TANK_SIZE, TANK_SIZE_NAME } from '../data/decor';
 import { backButton } from '../telegram';
 import { speciesArt } from './fishArt';
 import { icon } from './icons';
 import { Joystick } from './Joystick';
 
 export type Mode = 'play' | 'build' | 'sail';
-export type SheetKind = 'shop' | 'bag' | 'journal' | 'tile' | 'expand' | 'struct' | 'bed' | 'craft' | 'smelter' | 'tackle' | 'smoke' | 'help' | 'hats' | 'boathouse' | 'crew' | 'tank' | 'feed';
+export type SheetKind = 'shop' | 'bag' | 'journal' | 'tile' | 'expand' | 'struct' | 'bed' | 'craft' | 'smelter' | 'tackle' | 'smoke' | 'help' | 'hats' | 'boathouse' | 'crew' | 'tank' | 'feed' | 'decor';
 
 /** What the sea controls show while sailing. */
 export interface SeaView {
@@ -786,6 +787,7 @@ export class Hud {
       crew: () => ['Crew', this.crewHtml()],
       tank: () => this.tankHtml(),
       feed: () => ['Fish food', this.feedHtml()],
+      decor: () => this.decorHtml(),
     };
     if (!this.open) return;
     const [title, body] = views[this.open]();
@@ -1065,9 +1067,37 @@ export class Hud {
     const btn = !feedable ? '<span class="max">Not hungry yet</span>'
       : food >= 1 ? `<button class="btn buy" data-act="feed" data-arg="${s.id}">Feed · 1 food</button>`
         : '<button class="btn" data-act="open" data-arg="feed">Get fish food</button>';
+    const st = this.store;
+    const looks = (['sand', 'prop', 'light'] as DecorSlot[]).map((k) => st.decorOf(s.id, k)).filter((x): x is string => !!x).map((x) => DECOR.find((d) => d.id === x)!.name);
     return [s.name, `<div class="jcard tankcard" style="--rar:${RARITY_COLOR[s.rarity]}"><div class="fishart">${art(s)}</div><b>${s.name}</b><small>${s.rarity} ${KIND_NAME[s.kind].toLowerCase()}</small><small>caught ×${e.n} · best ${e.best}cm</small></div>
       <div class="row"><i class="ic big">${icon.fish(left > 0 ? '#3f9d6a' : '#e0455f')}</i><div class="grow"><b>${fedFor(left)}</b><small>One portion of fish food keeps a tank fed for ${FEED_SECONDS / 3600} hours. Only fed tanks add to the Aquarium's luck. You have ${fmt(food)} food.</small>
-        <div class="bar prog"><i style="width:${pct}%"></i></div></div>${btn}</div>`];
+        <div class="bar prog"><i style="width:${pct}%"></i></div></div>${btn}</div>
+      <div class="row"><span class="swatch" style="background:${st.decorOf(s.id, 'light') === 'day' ? '#5fc0cf' : DECOR.find((d) => d.id === st.decorOf(s.id, 'light'))!.color}"></span><div class="grow"><b>${TANK_SIZE_NAME[TANK_SIZE[s.rarity]]}</b><small>${looks.join(' · ')}</small></div><button class="btn" data-act="openDecor" data-arg="${s.id}">Decorate</button></div>`];
+  }
+
+  /** Dressing up one tank: sand, a centrepiece and the light, bought once and used in any tank. */
+  private decorHtml(): [string, string] {
+    const s = this.ctx.id ? SPECIES_BY_ID[this.ctx.id] : undefined;
+    if (!s || !this.store.data.journal[s.id]) return ['', ''];
+    const st = this.store;
+    const slots: DecorSlot[] = ['sand', 'prop', 'light'];
+    const body = slots.map((slot) => {
+      const inUse = st.decorOf(s.id, slot);
+      const row = (id: string | null, name: string, info: string, color: string, btn: string) =>
+        `<div class="row"><span class="swatch" style="background:${color}"></span><div class="grow"><b>${name}</b><small>${info}</small></div>${btn}</div>`;
+      const none = slot === 'prop' ? row(null, 'Nothing', 'Just sand, a rock and some weed', 'transparent',
+        inUse === null ? '<span class="max">In use</span>' : `<button class="btn" data-act="useDecor" data-arg="${s.id}:prop:">Use</button>`) : '';
+      const rows = DECOR.filter((d) => d.slot === slot).map((d) => {
+        const owned = st.ownsDecor(d.id);
+        const btn = inUse === d.id ? '<span class="max">In use</span>'
+          : owned ? `<button class="btn" data-act="useDecor" data-arg="${s.id}:${slot}:${d.id}">Use</button>`
+          : d.cost ? `<button class="btn buy" data-act="buyDecor" data-arg="${s.id}:${d.id}" ${st.canAfford(d.cost) ? '' : 'disabled'}>${this.chips(d.cost)}</button>`
+          : '<button class="btn buy" data-act="gramShop">GRAM shop</button>';
+        return row(d.id, d.name, d.gram && !owned ? `${d.info} · GRAM set` : d.info, d.color, btn);
+      });
+      return `<h2 class="gram-h">${DECOR_SLOT_NAME[slot]}</h2>` + none + rows.join('');
+    }).join('');
+    return [`${s.name}'s tank`, body + '<p class="note">Buy a decoration once and use it in as many tanks as you like. The Abyss and Royal Reef sets are sold in the GRAM shop.</p>'];
   }
 
   /** Grinding crops into fish food, feeding every tank, and what the Fish Feeder is doing. */
