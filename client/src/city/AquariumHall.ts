@@ -10,7 +10,9 @@
 //
 // The hall is its own little scene, built each time you walk in. Walls are cut away on the side
 // the camera looks from, like a dollhouse, so the diorama camera never stares at a wall. Big
-// windows look out on the island and the sea round it (AquariumOutside.ts).
+// windows look out on the sea under your base, where the hall sits: the Aquarium building up on
+// the base is only the way in, with stairs down to here, so the hall can grow as big as the
+// collection needs (AquariumOutside.ts).
 
 import * as THREE from 'three';
 import { FishKind, KIND_ORDER, RARITY_COLOR, Rarity, SPECIES, SPECIES_BY_ID, Species } from '../data/content';
@@ -717,7 +719,7 @@ export class AquariumHall {
     }
   }
 
-  /** Sky, sea and light outside the windows, to match the island's time of day. */
+  /** The light in the water outside the windows, to match the island's time of day. */
   setOutside(look: OutsideLook) {
     this.outside.setLook(look);
   }

@@ -1446,7 +1446,7 @@ export class Game {
     const n = this.store.discovered;
     const hungry = this.store.hungry.length;
     if (!this.hall.tanks.length) this.hud.toast('No fish yet. Each species you catch gets its own tank here.', 'info');
-    else this.hud.toast(hungry ? `${hungry} tank${hungry > 1 ? 's are' : ' is'} hungry · tap a tank to look closer` : `Your Aquarium · ${n} of ${SPECIES.length} species · tap a tank to look closer`, hungry ? 'info' : 'good');
+    else this.hud.toast(hungry ? `${hungry} tank${hungry > 1 ? 's are' : ' is'} hungry · tap a tank to look closer` : `Your Aquarium, under the base · ${n} of ${SPECIES.length} species · tap a tank to look closer`, hungry ? 'info' : 'good');
     haptic.impact('light');
   }
 
