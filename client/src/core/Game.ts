@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { AquariumHall } from '../city/AquariumHall';
+import { DECOR_BY_ID, DecorSlot } from '../data/decor';
 import { Base } from '../city/Base';
 import { Birds, Boats } from '../city/Boats';
 import { DebrisField, Drift } from '../city/Debris';
@@ -723,6 +724,25 @@ export class Game {
       case 'gramRestore': this.gram?.restoreFromTamamogram(); return;
       case 'playAs': return this.playAs(arg ?? '');
       case 'enterAquarium': return this.enterAquarium();
+      case 'openDecor': return this.hud.openSheet('decor', { id: arg });
+      case 'buyDecor': {
+        // "species:decor": buying puts it straight into the tank it was bought from
+        const [sp, dec] = (arg ?? '').split(':');
+        r = s.buyDecor(dec);
+        if (r.ok) {
+          s.setDecor(sp, DECOR_BY_ID[dec].slot, dec);
+          if (this.inside) this.hall.restyle(sp, s.data);
+          this.hud.toast(`${r.msg} · in the tank`, 'good');
+        }
+        break;
+      }
+      case 'useDecor': {
+        // "species:slot:decor" (an empty decor takes the centrepiece out)
+        const [sp, slot, dec] = (arg ?? '').split(':');
+        r = s.setDecor(sp, slot as DecorSlot, dec || null);
+        if (r.ok && this.inside) this.hall.restyle(sp, s.data);
+        break;
+      }
       case 'leaveAquarium': return this.leaveAquarium();
       case 'feed':
         r = s.feed(arg!);

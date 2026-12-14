@@ -4,11 +4,16 @@
 // Tanks run in journal order (fish, shellfish, cephalopods, ... ocean legends), and a coloured rug
 // under each section shows where one kind ends and the next begins.
 //
+// Rarer fish get more room: wide tanks for rare and epic species, two-by-two showcase tanks for
+// legendary and mythic ones. Every caught fish's tank can be dressed up (data/decor.ts): its sand,
+// a centrepiece and the colour of its light.
+//
 // The hall is its own little scene, built each time you walk in. Walls are cut away on the side
 // the camera looks from, like a dollhouse, so the diorama camera never stares at a wall.
 
 import * as THREE from 'three';
 import { FishKind, KIND_ORDER, RARITY_COLOR, SPECIES, Species } from '../data/content';
+import { DECOR_BY_ID, DecorSlot, TANK_SIZE, TankSize } from '../data/decor';
 import { DRAGON_LOOKS } from '../data/dragons';
 import { creatureMotion } from '../fishing/Creatures';
 import { catchScale, fishGeometry, gaitOf, isCreatureLook, lookGeometry, lookKey, Gait } from '../fishing/Looks';
@@ -19,9 +24,14 @@ import { C, fishShape, pottedPlant } from './props';
 
 const COLS = 8;
 const PITCH = 3.4; // tank centre to tank centre
-const TANK = 1.9; // footprint of a tank and its plinth
+const TANK = 1.9; // footprint of a small tank and its plinth (bigger tanks span more cells)
 const PLINTH = 0.55;
-const GLASS_H = 1.5;
+/** Cells a tank spans (across, deep), its glass height, and how much bigger its fish may grow. */
+const SIZE: Record<TankSize, { cw: number; ch: number; glass: number; grow: number }> = {
+  small: { cw: 1, ch: 1, glass: 1.5, grow: 1 },
+  wide: { cw: 2, ch: 1, glass: 1.8, grow: 1.3 },
+  showcase: { cw: 2, ch: 2, glass: 2.3, grow: 1.85 },
+};
 const MARGIN = 1.4; // aisle between the outer tanks and the walls
 const ENTRY = 4.2; // open floor by the door
 const WALL_H = 3.4;
@@ -39,6 +49,11 @@ export interface Tank {
   caught: boolean;
   x: number;
   z: number;
+  size: TankSize;
+  /** Half the tank's footprint across and deep, and its glass height. */
+  hx: number;
+  hz: number;
+  glassH: number;
   group: THREE.Group;
   fish?: THREE.Mesh;
   mat?: THREE.MeshStandardMaterial;
@@ -69,6 +84,8 @@ export class AquariumHall {
   private gw = 0;
   private gh = 0;
   private t = 0;
+  /** Where each tank stands, by its place in the journal order (kept for restyling one tank). */
+  private slots: { x: number; z: number }[] = [];
 
   constructor() {
     this.scene.background = new THREE.Color('#0d2329');
@@ -80,7 +97,7 @@ export class AquariumHall {
 
   get halfWidth() { return this.w; }
   get depth() { return this.d; }
-  /** Tanks in journal order: one row of COLS after another. */
+  /** Tanks in journal order, packed COLS cells to a row (bigger tanks take more cells). */
   static order() {
     return KIND_ORDER.flatMap((k) => SPECIES.filter((s) => s.kind === k));
   }
@@ -89,7 +106,7 @@ export class AquariumHall {
   build(data: SaveData) {
     this.dispose();
     const list = AquariumHall.order();
-    const rows = Math.ceil(list.length / COLS);
+    const rows = this.layout(list);
     this.w = (COLS * PITCH) / 2 + MARGIN;
     this.d = MARGIN + rows * PITCH + ENTRY;
     this.spawn.set(0, 0, this.d - 1.3);
@@ -102,9 +119,11 @@ export class AquariumHall {
     for (let z = 0; z < this.d; z += 1.2) k.box(this.w * 2, 0.012, 0.025, '#24343b', { y: 0.006, z });
     const rugs = new Map<FishKind, { x0: number; x1: number; z0: number; z1: number }[]>();
     list.forEach((s, n) => {
-      const { x, z } = this.slot(n);
+      const { x, z } = this.slots[n];
+      const sz = SIZE[TANK_SIZE[s.rarity]];
+      const hw = (sz.cw * PITCH) / 2, hd = (sz.ch * PITCH) / 2;
       const r = rugs.get(s.kind) ?? [];
-      r.push({ x0: x - PITCH / 2 + 0.1, x1: x + PITCH / 2 - 0.1, z0: z - PITCH / 2 + 0.1, z1: z + PITCH / 2 - 0.1 });
+      r.push({ x0: x - hw + 0.1, x1: x + hw - 0.1, z0: z - hd + 0.1, z1: z + hd - 0.1 });
       rugs.set(s.kind, r);
     });
     for (const [kind, cells] of rugs) for (const c of cells) k.box(c.x1 - c.x0, 0.02, c.z1 - c.z0, KIND_RUG[kind], { x: (c.x0 + c.x1) / 2, y: 0.02, z: (c.z0 + c.z1) / 2 });
@@ -151,72 +170,117 @@ export class AquariumHall {
     }, new THREE.Vector3(0, 0, 1));
 
     // the tanks
-    list.forEach((s, n) => {
-      const { x, z } = this.slot(n);
-      this.tanks.push(this.makeTank(s, x, z, data, rng));
-    });
+    list.forEach((s, n) => this.tanks.push(this.makeTank(s, n, data)));
     this.grid();
   }
 
-  /** Centre of the n-th tank. */
-  private slot(n: number) {
-    const c = n % COLS, r = Math.floor(n / COLS);
-    return { x: -((COLS - 1) * PITCH) / 2 + c * PITCH, z: MARGIN + PITCH / 2 + r * PITCH };
+  /**
+   * Pack the tanks into rows of COLS cells, in journal order: each goes in the first gap it fits,
+   * so small tanks fill in beside the big ones. Sets each tank's centre; returns the rows used.
+   */
+  private layout(list: Species[]) {
+    const used: boolean[][] = [];
+    const free = (r: number, c: number) => !used[r]?.[c];
+    this.slots = list.map((s) => {
+      const { cw, ch } = SIZE[TANK_SIZE[s.rarity]];
+      for (let r = 0; ; r++) for (let c = 0; c + cw <= COLS; c++) {
+        let ok = true;
+        for (let a = 0; a < ch && ok; a++) for (let b = 0; b < cw && ok; b++) ok = free(r + a, c + b);
+        if (!ok) continue;
+        for (let a = 0; a < ch; a++) for (let b = 0; b < cw; b++) (used[r + a] ??= [])[c + b] = true;
+        return { x: -(COLS * PITCH) / 2 + (c + cw / 2) * PITCH, z: MARGIN + (r + ch / 2) * PITCH };
+      }
+    });
+    return used.length;
   }
 
-  private makeTank(s: Species, x: number, z: number, data: SaveData, rng: () => number): Tank {
+  /** Rebuild one tank in place, after its decorations change (or it gets its first fish). */
+  restyle(speciesId: string, data: SaveData) {
+    const n = this.tanks.findIndex((t) => t.species.id === speciesId);
+    if (n < 0) return;
+    const old = this.tanks[n];
+    this.root.remove(old.group);
+    disposeTree(old.group);
+    this.tanks[n] = this.makeTank(old.species, n, data);
+  }
+
+  private makeTank(s: Species, n: number, data: SaveData): Tank {
+    const { x, z } = this.slots[n];
+    const rng = mulberry32(7 + n * 131);
     const entry = data.journal[s.id];
     const caught = !!entry;
+    const size = TANK_SIZE[s.rarity];
+    const dims = SIZE[size];
+    const TW = dims.cw * PITCH - (PITCH - TANK), TD = dims.ch * PITCH - (PITCH - TANK);
+    const GH = dims.glass;
+    const look = data.tankLook?.[s.id] ?? {};
+    const pick = (slot: DecorSlot, fallback: string | null) => {
+      const id = look[slot];
+      return id && (data.decor ?? []).includes(id) ? DECOR_BY_ID[id] : fallback ? DECOR_BY_ID[fallback] : undefined;
+    };
+    const sand = caught ? pick('sand', 'sand')! : undefined;
+    const light = caught ? pick('light', 'day')! : undefined;
+    const prop = caught ? pick('prop', null) : undefined;
     const g = new THREE.Group();
     g.position.set(x, 0, z);
     g.userData.species = s.id;
     const k = new Kit();
     const rar = RARITY_COLOR[s.rarity];
     // plinth with a brass plaque on every side, in the rarity's colour
-    k.box(TANK, PLINTH, TANK, '#4a3426', { y: PLINTH / 2 });
-    k.box(TANK + 0.08, 0.06, TANK + 0.08, '#2e2018', { y: PLINTH });
+    k.box(TW, PLINTH, TD, '#4a3426', { y: PLINTH / 2 });
+    k.box(TW + 0.08, 0.06, TD + 0.08, '#2e2018', { y: PLINTH });
     for (let i = 0; i < 4; i++) k.with({ ry: (i * Math.PI) / 2 }, () => {
-      k.box(0.7, 0.18, 0.03, '#c9a24a', { y: PLINTH * 0.55, z: TANK / 2 + 0.01 });
-      k.box(0.56, 0.06, 0.02, caught ? rar : '#6a6052', { y: PLINTH * 0.55, z: TANK / 2 + 0.03 });
+      const face = i % 2 ? TW : TD;
+      k.box(0.7, 0.18, 0.03, '#c9a24a', { y: PLINTH * 0.55, z: face / 2 + 0.01 });
+      k.box(0.56, 0.06, 0.02, caught ? rar : '#6a6052', { y: PLINTH * 0.55, z: face / 2 + 0.03 });
     });
-    const inner = TANK - 0.16;
+    const iw = TW - 0.16, id = TD - 0.16;
     const y0 = PLINTH + 0.03;
     // sand, a rock and some weed (empty tanks get pale, dry sand and no weed)
-    k.box(inner, 0.12, inner, caught ? '#d9c79a' : '#b9b2a2', { y: y0 + 0.06 });
-    k.sphere(0.22, caught ? '#7a8a8c' : '#8f8a80', { x: -0.4 + rng() * 0.2, y: y0 + 0.14, z: -0.35, sx: 1.4, sy: 0.8 }, 8, 6);
-    if (caught) for (let i = 0; i < 3; i++) k.cyl(0.02, 0.035, 0.35 + rng() * 0.45, i % 2 ? '#4f9a6f' : '#6fb38a', { x: 0.45 - i * 0.12, y: y0 + 0.3, z: -0.5 + rng() * 0.2, rz: (rng() - 0.5) * 0.4 }, 5);
+    k.box(iw, 0.12, id, sand ? sand.color : '#b9b2a2', { y: y0 + 0.06 }, sand?.id === 'abysssand');
+    if (sand?.id === 'abysssand') for (let i = 0; i < 6; i++) k.sphere(0.03, '#7fe8ff', { x: (rng() - 0.5) * iw * 0.9, y: y0 + 0.13, z: (rng() - 0.5) * id * 0.9 }, 5, 4, true);
+    if (sand?.id === 'pearlsand') for (let i = 0; i < 5; i++) k.sphere(0.045, '#fffaf0', { x: (rng() - 0.5) * iw * 0.9, y: y0 + 0.14, z: (rng() - 0.5) * id * 0.9 }, 8, 6);
+    k.sphere(0.22, caught ? '#7a8a8c' : '#8f8a80', { x: -iw / 2 + 0.45 + rng() * 0.2, y: y0 + 0.14, z: -id / 2 + 0.45, sx: 1.4, sy: 0.8 }, 8, 6);
+    if (caught) for (let i = 0; i < 3; i++) k.cyl(0.02, 0.035, (0.35 + rng() * 0.45) * (GH / 1.5), i % 2 ? '#4f9a6f' : '#6fb38a', { x: iw / 2 - 0.3 - i * 0.12, y: y0 + 0.3 * (GH / 1.5), z: -id / 2 + 0.3 + rng() * 0.2, rz: (rng() - 0.5) * 0.4 }, 5);
+    // the centrepiece, at the back of the tank, sized to the tank
+    if (prop) k.with({ x: -iw * 0.22, y: y0 + 0.12, z: -id / 2 + 0.42 * Math.min(1.6, TD / TANK), s: Math.min(TW, TD) / TANK }, () => centrepiece(k, prop.id, rng));
     // frame: corner posts and rims (the glass itself is a separate see-through box)
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) k.box(0.06, GLASS_H, 0.06, '#9fb9bd', { x: (sx * TANK) / 2 - sx * 0.03, y: y0 + GLASS_H / 2, z: (sz * TANK) / 2 - sz * 0.03 });
-    k.box(TANK, 0.08, TANK, C.metalDark, { y: y0 + GLASS_H + 0.04 });
-    // a strip light on the lid: lit for caught tanks
-    k.box(TANK * 0.7, 0.05, 0.12, caught ? '#fff2c8' : '#5a6467', { y: y0 + GLASS_H + 0.1 }, caught);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) k.box(0.06, GH, 0.06, '#9fb9bd', { x: (sx * TW) / 2 - sx * 0.03, y: y0 + GH / 2, z: (sz * TD) / 2 - sz * 0.03 });
+    k.box(TW, 0.08, TD, C.metalDark, { y: y0 + GH + 0.04 });
+    // a strip light on the lid, in the tank's light colour: lit for caught tanks
+    k.box(TW * 0.7, 0.05, 0.12, light ? light.color : '#5a6467', { y: y0 + GH + 0.1 }, caught);
     g.add(k.build({ castShadow: false, receiveShadow: false }));
 
     // water (caught) or bare glass (empty)
+    const lit = light && light.id !== 'day';
+    const water = lit ? light.water! : s.glow ? '#1f4f6a' : '#5fc0cf';
     const glass = new THREE.Mesh(
-      new THREE.BoxGeometry(inner, GLASS_H - 0.14, inner),
+      new THREE.BoxGeometry(iw, GH - 0.14, id),
       new THREE.MeshStandardMaterial({
-        color: caught ? (s.glow ? '#1f4f6a' : '#5fc0cf') : '#d7eef2',
+        color: caught ? water : '#d7eef2',
         transparent: true,
         opacity: caught ? 0.32 : 0.12,
         roughness: 0.1,
         depthWrite: false,
-        emissive: caught ? (s.glow ? '#0f2f45' : '#1d5f6a') : '#000000',
-        emissiveIntensity: 0.5,
+        emissive: caught ? (lit ? shade(water, 0.45) : s.glow ? '#0f2f45' : '#1d5f6a') : '#000000',
+        emissiveIntensity: light?.glow ?? 0.5,
       }),
     );
-    glass.position.y = y0 + 0.12 + (GLASS_H - 0.14) / 2;
+    glass.position.y = y0 + 0.12 + (GH - 0.14) / 2;
     glass.renderOrder = 2;
     g.add(glass);
 
-    const tank: Tank = { species: s, caught, x, z, group: g, scale: 1, a: rng() * Math.PI * 2, rx: 0.4, rz: 0.4, dir: rng() < 0.5 ? 1 : -1, y: y0 + 0.75, hunger: 0, color: new THREE.Color(s.color) };
-    if (caught) this.addFish(tank, entry.best, y0);
+    const tank: Tank = {
+      species: s, caught, x, z, size, hx: TW / 2, hz: TD / 2, glassH: GH, group: g, scale: 1,
+      a: rng() * Math.PI * 2, rx: 0.4, rz: 0.4, dir: rng() < 0.5 ? 1 : -1, y: y0 + GH / 2, hunger: 0, color: new THREE.Color(s.color),
+    };
+    if (caught) this.addFish(tank, entry.best, y0, dims.grow);
     this.root.add(g);
     return tank;
   }
 
   /** The tank's resident: the species' own model (or fish outline), sized from your best catch. */
-  private addFish(t: Tank, best: number, y0: number) {
+  private addFish(t: Tank, best: number, y0: number, grow: number) {
     const s = t.species;
     const dragon = !!DRAGON_LOOKS[s.id];
     const key = lookKey(s);
@@ -234,14 +298,14 @@ export class AquariumHall {
     const mesh = new THREE.Mesh(geo, mat);
     mesh.userData.sharedGeo = !!shared;
     // true to size but squeezed to fit: a whale is still the biggest thing in the room
-    const sc = clamp(0.38 + 0.22 * catchScale(best), 0.5, 1.15);
+    // (bigger tanks let their fish grow bigger)
+    const sc = clamp(0.38 + 0.22 * catchScale(best), 0.5, 1.15) * grow;
     mesh.scale.setScalar(sc);
     mesh.renderOrder = 1;
     t.group.add(mesh);
-    const room = (TANK - 0.16) / 2 - sc * 0.45;
-    t.rx = Math.max(0.12, room);
-    t.rz = Math.max(0.12, room * 0.8);
-    const inner = GLASS_H - 0.3;
+    t.rx = Math.max(0.12, t.hx - 0.08 - sc * 0.45);
+    t.rz = Math.max(0.12, (t.hz - 0.08 - sc * 0.45) * 0.8);
+    const inner = t.glassH - 0.3;
     t.y = gait.zone === 'bottom' ? y0 + 0.16 + (gait.lift ?? 0.1) * 0.6 + sc * 0.08
       : gait.zone === 'shallow' ? y0 + inner * 0.78
         : gait.zone === 'deep' ? y0 + inner * 0.42 : y0 + inner * 0.58;
@@ -267,8 +331,7 @@ export class AquariumHall {
 
   walkable = (x: number, z: number) => {
     if (x < -this.w + BODY || x > this.w - BODY || z < BODY || z > this.d - 0.25) return false;
-    const r = TANK / 2 + BODY;
-    for (const t of this.tanks) if (Math.abs(x - t.x) < r && Math.abs(z - t.z) < r) return false;
+    for (const t of this.tanks) if (Math.abs(x - t.x) < t.hx + BODY && Math.abs(z - t.z) < t.hz + BODY) return false;
     return true;
   };
 
@@ -347,8 +410,8 @@ export class AquariumHall {
 
   /** The closest spot beside a tank to stand and look in from. */
   approach(t: Tank, from: THREE.Vector3) {
-    const off = TANK / 2 + BODY + 0.25;
-    const spots = [[0, off], [0, -off], [off, 0], [-off, 0]]
+    const ox = t.hx + BODY + 0.25, oz = t.hz + BODY + 0.25;
+    const spots = [[0, oz], [0, -oz], [ox, 0], [-ox, 0]]
       .map(([dx, dz]) => new THREE.Vector3(t.x + dx, 0, t.z + dz))
       .filter((p) => this.walkable(p.x, p.z))
       .sort((p, q) => p.distanceToSquared(from) - q.distanceToSquared(from));
@@ -375,7 +438,7 @@ export class AquariumHall {
       .map((t) => {
         const hungry = t.caught && (tanks[t.species.id] ?? 0) <= 0;
         return {
-          world: { x: t.x, y: PLINTH + GLASS_H + 0.45, z: t.z },
+          world: { x: t.x, y: PLINTH + t.glassH + 0.45, z: t.z },
           text: t.caught ? `${t.species.name}${hungry ? ' · hungry' : ''}` : '???',
           color: t.caught ? (hungry ? '#e0455f' : RARITY_COLOR[t.species.rarity]) : '#9aa39f',
         };
@@ -415,13 +478,7 @@ export class AquariumHall {
   }
 
   dispose() {
-    this.root.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (!m.isMesh) return;
-      // the species models belong to Looks.ts and are shared: drop only what the hall made itself
-      if (!m.userData.sharedGeo) m.geometry.dispose();
-      (Array.isArray(m.material) ? m.material : [m.material]).forEach((mm) => mm.dispose());
-    });
+    disposeTree(this.root);
     this.root.clear();
     this.tanks = [];
     this.walls = [];
@@ -433,4 +490,85 @@ export function fedFor(secs: number) {
   if (secs <= 0) return 'Hungry';
   const m = Math.ceil(secs / 60);
   return m >= 60 ? `Fed for ${Math.floor(m / 60)}h ${m % 60}m` : `Fed for ${m}m`;
+}
+
+function disposeTree(root: THREE.Object3D) {
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    // the species models belong to Looks.ts and are shared: drop only what the hall made itself
+    if (!m.userData.sharedGeo) m.geometry.dispose();
+    (Array.isArray(m.material) ? m.material : [m.material]).forEach((mm) => mm.dispose());
+  });
+}
+
+/** A tank's centrepiece (data/decor.ts), built round its own base at the origin, about 0.7 m across. */
+function centrepiece(k: Kit, id: string, rng: () => number) {
+  switch (id) {
+    case 'castle': {
+      const stone = '#c9b48a', dark = '#8f7a55';
+      k.box(0.46, 0.3, 0.3, stone, { y: 0.15 });
+      k.box(0.14, 0.14, 0.04, '#3a3026', { y: 0.07, z: 0.15 });
+      for (const sx of [-1, 1]) {
+        k.cyl(0.09, 0.1, 0.5, stone, { x: sx * 0.24, y: 0.25 });
+        k.cone(0.12, 0.18, '#b0503e', { x: sx * 0.24, y: 0.59 }, 8);
+      }
+      k.cyl(0.1, 0.11, 0.62, stone, { y: 0.31, z: -0.06 });
+      k.cone(0.13, 0.22, '#b0503e', { y: 0.73, z: -0.06 }, 8);
+      for (let i = 0; i < 4; i++) k.box(0.06, 0.06, 0.05, dark, { x: -0.15 + i * 0.1, y: 0.33, z: 0.13 });
+      break;
+    }
+    case 'coral': {
+      const cols = ['#f0705a', '#f2b43c', '#e86fa8', '#9b6fe0'];
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2, r = 0.1 + rng() * 0.18, h = 0.2 + rng() * 0.3;
+        const c = cols[i % cols.length], x = Math.cos(a) * r, z = Math.sin(a) * r * 0.7;
+        k.cyl(0.025, 0.04, h, c, { x, y: h / 2, z, rz: (rng() - 0.5) * 0.5, rx: (rng() - 0.5) * 0.4 }, 6);
+        k.sphere(0.06, c, { x, y: h, z }, 7, 5);
+      }
+      k.sphere(0.13, '#e86fa8', { y: 0.06, sy: 0.5 }, 10, 6);
+      break;
+    }
+    case 'chest': {
+      k.box(0.42, 0.22, 0.28, '#8a5a2e', { y: 0.11 });
+      for (const sx of [-1, 0, 1]) k.box(0.03, 0.23, 0.29, '#c9a24a', { x: sx * 0.18, y: 0.115 });
+      k.box(0.42, 0.06, 0.28, '#7a4e26', { y: 0.29, z: -0.1, rx: -0.9 });
+      for (let i = 0; i < 9; i++) k.cyl(0.035, 0.035, 0.015, '#f2c14e', { x: (rng() - 0.5) * 0.5, y: 0.01 + (i % 3) * 0.015, z: 0.18 + rng() * 0.12 }, 8, true);
+      k.sphere(0.12, '#f2c14e', { y: 0.2, sy: 0.4 }, 8, 5, true);
+      break;
+    }
+    case 'wreck': {
+      const wood = '#7a5a3e';
+      k.with({ rz: 0.25, ry: 0.4 }, () => {
+        k.box(0.7, 0.18, 0.24, wood, { y: 0.12 });
+        k.box(0.5, 0.06, 0.26, '#5e4430', { y: 0.24 });
+        k.cone(0.13, 0.22, wood, { x: 0.43, y: 0.12, rz: -Math.PI / 2 }, 4);
+        k.cyl(0.02, 0.02, 0.6, '#5e4430', { y: 0.5 });
+        k.box(0.3, 0.22, 0.01, '#d8cfb0', { y: 0.55, x: 0.04 });
+      });
+      k.sphere(0.05, '#9fd6e0', { x: -0.2, y: 0.35, z: 0.1 }, 6, 4);
+      break;
+    }
+    case 'vent': {
+      k.cyl(0.1, 0.2, 0.45, '#2f2a3a', { y: 0.22 }, 9);
+      k.cyl(0.07, 0.11, 0.25, '#3a3348', { y: 0.55 }, 9);
+      k.sphere(0.08, '#5be0c8', { y: 0.7 }, 8, 6, true);
+      for (let i = 0; i < 4; i++) k.sphere(0.03 + rng() * 0.02, '#5be0c8', { x: (rng() - 0.5) * 0.12, y: 0.8 + i * 0.12, z: (rng() - 0.5) * 0.1 }, 6, 4, true);
+      for (const sx of [-1, 1]) k.cyl(0.05, 0.09, 0.22, '#2f2a3a', { x: sx * 0.2, y: 0.11, z: 0.06 }, 7);
+      break;
+    }
+    case 'palace': {
+      const pearl = '#f2e6ff';
+      k.cyl(0.3, 0.32, 0.12, '#e6d8f0', { y: 0.06 }, 14);
+      k.cyl(0.18, 0.2, 0.32, pearl, { y: 0.28 }, 14);
+      k.sphere(0.19, pearl, { y: 0.44, sy: 0.9 }, 14, 8);
+      for (const [x, z] of [[-0.24, 0.05], [0.24, 0.05], [0, -0.22]]) {
+        k.cyl(0.06, 0.07, 0.3, pearl, { x, y: 0.2, z }, 10);
+        k.sphere(0.08, '#f8d8ec', { x, y: 0.38, z }, 10, 6);
+      }
+      k.sphere(0.07, '#ffffff', { y: 0.68 }, 12, 8, true);
+      for (let i = 0; i < 3; i++) k.box(0.06, 0.1, 0.02, '#c9a24a', { x: -0.06 + i * 0.06, y: 0.2, z: 0.2 });
+      break;
+    }
+  }
 }
