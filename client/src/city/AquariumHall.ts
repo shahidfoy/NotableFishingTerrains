@@ -250,7 +250,10 @@ export class AquariumHall {
   /** The spot a tank would take if dropped centred on this floor point. */
   spotAt(s: Species, x: number, z: number) {
     const { cw, ch } = AquariumHall.span(s);
-    return { c: Math.round((x + (COLS * PITCH) / 2) / PITCH - cw / 2), r: Math.round((z - MARGIN) / PITCH - ch / 2) };
+    const c = Math.round((x + (COLS * PITCH) / 2) / PITCH - cw / 2);
+    const r = Math.round((z - MARGIN) / PITCH - ch / 2);
+    // a tap near a wall still counts, the tank just stays inside the hall
+    return { c: Math.max(0, Math.min(COLS - cw, c)), r: Math.max(0, Math.min(this.rows - ch, r)) };
   }
 
   /** Could this species' tank stand at (c, r), ignoring where it stands now? */
