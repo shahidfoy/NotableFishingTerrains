@@ -79,44 +79,67 @@ await page.evaluate(() => {
   g.rig.frame(c, 9, true);
 });
 await wait(2000);
-await shot('1-base');
 
 // 2. inside the hall
 await page.evaluate(() => window.game.enterAquarium());
 await wait(3500);
 await shot('2-inside');
 
-// 3. a wider look across the hall
+// 3. a wider look across the hall: only caught species have tanks now
 await page.evaluate(() => { const g = window.game; g.rig.frame(g.player.position.clone(), 11, true); });
 await wait(1500);
 await shot('3-hall-wide');
+console.log('tanks in hall', await page.evaluate(() => window.game.hall.tanks.length));
 
-// 4. a showcase tank up close, 5. its tank card, 6. the Decorate sheet
-const big = info.big[0], big2 = info.big[1];
-for (const [n, id] of [['4-showcase', big], ['5-showcase-2', big2]]) {
-  if (!id) continue;
-  await page.evaluate((id) => {
-    const g = window.game;
-    g.hud.closeSheet();
-    const t = g.hall.tanks.find((k) => k.species.id === id);
-    g.player.position.set(t.x, 0, t.z + t.hz + 1.2);
-    g.rig.frame(new g.player.position.constructor(t.x, 0.6, t.z), 6, true);
-  }, id);
-  await wait(2500);
-  await shot(n);
-}
-await page.evaluate((id) => window.game.hud.openSheet('tank', { id }), big);
+// 4. Arrange: the floor grid shows
+await page.click('[data-act="arrangeTanks"]');
+await wait(2500);
+await shot('4-arrange');
+
+// 5. tap a showcase tank to pick it up
+const tapAt = (x, y, z) => page.evaluate(([x, y, z]) => {
+  const g = window.game;
+  const v = new g.player.position.constructor(x, y, z).project(g.rig.camera);
+  const px = ((v.x + 1) / 2) * g.rig.w, py = ((1 - v.y) / 2) * g.rig.h;
+  g.onHallTap(px, py);
+  return [Math.round(px), Math.round(py)];
+}, [x, y, z]);
+const pick = await page.evaluate((id) => {
+  const g = window.game, h = g.hall;
+  // the showcase tank nearest the door, so it is on screen
+  const t = h.tanks.filter((k) => k.size === 'showcase').sort((a, b) => b.z - a.z)[0];
+  return { id: t.species.id, x: t.x, y: 1, z: t.z, before: h.positions()[t.species.id] };
+});
+console.log('pick', JSON.stringify(pick), await tapAt(pick.x, pick.y, pick.z));
 await wait(1500);
-await shot('6-tank-card');
-await page.evaluate((id) => window.game.hud.openSheet('decor', { id }), big);
+await shot('5-arrange-picked');
+
+// 6. tap a clear spot in the front rows to move it there
+const spot = await page.evaluate((id) => {
+  const g = window.game, h = g.hall, sp = h.tanks.find((k) => k.species.id === id).species;
+  for (let z = h.depth - 2; z > 0; z -= 0.4) for (let x = -h.halfWidth + 1.5; x < h.halfWidth - 1.5; x += 0.4) {
+    const p = h.spotAt(sp, x, z);
+    if (h.canPlace(sp, p.c, p.r)) return { x, z, p };
+  }
+  return null;
+}, pick.id);
+console.log('spot', JSON.stringify(spot), spot && await tapAt(spot.x, 0, spot.z));
+await wait(2000);
+console.log('after', JSON.stringify(await page.evaluate((id) => [window.game.store.data.tankPos[id], window.game.hall.positions()[id]], pick.id)));
+await shot('6-arrange-moved');
+
+// 7. Done, and the hall as arranged
+await page.click('[data-act="arrangeTanks"]');
 await wait(1500);
-await shot('7-decorate');
-await page.evaluate(() => { const el = document.querySelector('.sheet .body'); if (el) el.scrollTop = 99999; });
-await wait(800);
-await shot('7b-decorate-light');
+await page.evaluate((id) => {
+  const g = window.game, t = g.hall.tanks.find((k) => k.species.id === id);
+  g.player.position.set(t.x, 0, Math.min(g.hall.depth - 1.5, t.z + t.hz + 1.4));
+  g.rig.frame(new g.player.position.constructor(t.x, 0.6, t.z), 7, true);
+}, pick.id);
+await wait(2500);
+await shot('7-arranged');
 
 // 8. desktop size view of the hall
-await page.evaluate(() => window.game.hud.closeSheet());
 await page.setViewportSize({ width: 1280, height: 800 });
 await page.evaluate(() => { const g = window.game; g.player.position.set(0, 0, g.hall.spawn.z - 2); g.rig.frame(g.player.position.clone(), 15, true); });
 await wait(2000);
