@@ -18,7 +18,7 @@ jobs:
         working-directory: client
       - run: (npx vite --port 5173 --strictPort > vite.log 2>&1 &) && sleep 6
         working-directory: client
-      - run: node ../shots/take.mjs
+      - run: cp ../shots/take.mjs ./take-shots.mjs && node take-shots.mjs
         working-directory: client
       - if: always()
         run: tail -50 client/vite.log || true
@@ -26,4 +26,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: aquarium-shots
-          path: shots/out
+          path: client/out
