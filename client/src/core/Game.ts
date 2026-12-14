@@ -1,12 +1,13 @@
 // Composition root: renderer, world, systems, UI, persistence and the frame loop.
 
 import * as THREE from 'three';
+import { AquariumHall } from '../city/AquariumHall';
 import { Base } from '../city/Base';
 import { Birds, Boats } from '../city/Boats';
 import { DebrisField, Drift } from '../city/Debris';
 import { Residents } from '../city/Residents';
 import { RARITY_COLOR } from '../data/content';
-import { CROP_BY_ID, GearKind, Mat, SEA_BOUND, STRUCTS, StructType, TREE_LOOT, seaZone } from '../data/content';
+import { CROP_BY_ID, GearKind, Mat, SEA_BOUND, SPECIES_BY_ID, STRUCTS, StructType, TREE_LOOT, seaZone } from '../data/content';
 import { DECK_Y, DOCK_Y, TILE, tileAt } from '../data/grid';
 import { FishSchool } from '../fishing/FishSchool';
 import { DragonSea } from '../fishing/Serpent';
@@ -98,6 +99,10 @@ export class Game {
   /** Felling an island tree: strokes landed so far and seconds since the first swing. */
   private chop: { tree: IslandTree; hits: number; swung: number; t: number } | null = null;
   private wallT = 0;
+  // ---- inside the Aquarium
+  private hall = new AquariumHall();
+  /** Walking round the Aquarium: where to put the player back on the base when they leave. */
+  private inside: { x: number; z: number; facing: number } | null = null;
 
   constructor(private app: HTMLElement) {}
 
@@ -127,6 +132,7 @@ export class Game {
       const s = this.store.structById(e.id);
       if (!s) return;
       const c = this.base.centerOf(s);
+      if (e.kind === 'harvested') return this.inside || this.hud.floatAt({ x: c.x, y: c.y + 1.2, z: c.z }, e.text, 'loot');
       if (e.kind === 'metal') this.hud.floatAt({ x: c.x, y: c.y + 2, z: c.z }, '+1 metal', 'loot');
       else if (e.kind === 'smoked') this.hud.floatAt({ x: c.x, y: c.y + 2.4, z: c.z }, e.text, 'loot');
       else for (let i = 0; i < 14; i++) this.particles.emit({ x: c.x + (Math.random() - 0.5), y: c.y + 1.3, z: c.z + (Math.random() - 0.5), vx: (Math.random() - 0.5) * 2, vy: 1.5, vz: (Math.random() - 0.5) * 2, grav: 9, life: 0.6, size: 0.1, color: '#7cc8ef', alpha: 0.9 });
@@ -139,7 +145,7 @@ export class Game {
       this.hud.refresh();
       this.base.sync();
       this.boats.sync();
-      if (this.mode !== 'sail') this.unstuckPlayer();
+      if (this.mode !== 'sail' && !this.inside) this.unstuckPlayer();
       // a new hull, module or coat of paint: rebuild the ship (keeping whoever is on deck aboard)
       const onShip = this.onShip;
       const at = this.player.position.clone();
@@ -390,6 +396,10 @@ export class Game {
   }
 
   private setMode(m: Mode, snap = false) {
+    if (this.inside) {
+      if (m === 'play') return;
+      this.leaveAquarium();
+    }
     if (m === this.mode && !snap) return;
     if (this.mode === 'sail' && m !== 'sail') {
       this.hud.toast('You are out at sea — use Autopilot or Dock to head home.');
@@ -426,6 +436,7 @@ export class Game {
 
   // ------------------------------------------------------------------ taps
   private onTap(x: number, y: number) {
+    if (this.inside) return this.onHallTap(x, y);
     if (this.mode === 'build') return this.onBuildTap(x, y);
     if (this.mode === 'sail') return this.onSeaTap(x, y);
     if (!['idle', 'waiting', 'nibble'].includes(this.fishing.phase)) return;
@@ -536,7 +547,11 @@ export class Game {
       case 'smoke':
         return this.hud.openSheet('smoke', { id: s.id });
       case 'aquarium':
-        return this.hud.openSheet('journal');
+        return this.enterAquarium();
+      case 'feeder':
+        return this.hud.openSheet('feed');
+      case 'harvester':
+        return this.hud.toast(`The harvester picks ripe beds within ${s.level} tile${s.level > 1 ? 's' : ''} and replants them from your seeds.`);
       case 'shrine':
         return this.hud.toast('The shrine stirs the deep. Dragons want a Lv 7+ rod and lure, in deep water far offshore.');
       case 'boathouse':
@@ -707,6 +722,28 @@ export class Game {
       case 'gramSwitchWallet': this.gram?.switchWallet(); return;
       case 'gramRestore': this.gram?.restoreFromTamamogram(); return;
       case 'playAs': return this.playAs(arg ?? '');
+      case 'enterAquarium': return this.enterAquarium();
+      case 'leaveAquarium': return this.leaveAquarium();
+      case 'feed':
+        r = s.feed(arg!);
+        if (r.ok) {
+          this.hud.toast(`Fed the ${arg ? SPECIES_BY_ID[arg]?.name ?? 'fish' : 'fish'}!`, 'good');
+          this.feedFx(arg!);
+        }
+        break;
+      case 'feedAll':
+        r = s.feedAll();
+        if (r.ok) {
+          this.hud.toast(r.msg ?? 'Fed!', 'good');
+          for (const t of this.hall.tanks) if (t.caught) this.feedFx(t.species.id);
+        }
+        break;
+      case 'grind': {
+        const [crop, n] = (arg ?? '').split(':');
+        r = s.makeFood(crop, n === 'all' ? 'all' : Number(n) || 1);
+        if (r.ok) this.hud.toast(r.msg ?? 'Ground!', 'good');
+        break;
+      }
       case 'plant':
         r = s.plant(id, arg!);
         if (r.ok) {
@@ -735,7 +772,7 @@ export class Game {
   private persist(manual = false) {
     this.store.data.seen = Date.now();
     // out at sea, the save keeps you on the base: a reload always starts you at home
-    const at = this.mode === 'sail' ? this.homeSpot : this.player.position;
+    const at = this.mode === 'sail' ? this.homeSpot : this.inside ?? this.player.position;
     this.store.data.player = { x: at.x, z: at.z };
     this.dirty = false;
     this.saveTimer = 0;
@@ -1315,6 +1352,98 @@ export class Game {
     }
   }
 
+  // ------------------------------------------------------------------ the Aquarium, inside
+  /** Walk in through the Aquarium's door: the hall is built fresh from the journal each visit. */
+  private enterAquarium() {
+    if (this.inside || this.mode !== 'play') return;
+    this.stopFishing();
+    this.player.stop();
+    this.hud.closeSheet();
+    this.hud.action(null);
+    this.hud.hint('');
+    const p = this.player.position;
+    this.inside = { x: p.x, z: p.z, facing: this.player.facing };
+    this.hall.build(this.store.data);
+    this.hall.scene.add(this.player.group);
+    p.copy(this.hall.spawn);
+    this.player.face(Math.PI, true); // facing in, away from the door
+    // a step forward so the doormat doesn't send you straight back out
+    this.player.walk([this.hall.spawn.clone().setZ(this.hall.spawn.z - 1.6)]);
+    this.rig.pitch = THREE.MathUtils.degToRad(42);
+    this.rig.frame(p.clone(), 6.5, true);
+    this.hud.setInside(true);
+    const n = this.store.discovered;
+    const hungry = this.store.hungry.length;
+    this.hud.toast(hungry ? `${hungry} tank${hungry > 1 ? 's are' : ' is'} hungry · tap a tank to look closer` : `Your Aquarium · ${n} of ${this.hall.tanks.length} species · tap a tank to look closer`, hungry ? 'info' : 'good');
+    haptic.impact('light');
+  }
+
+  private leaveAquarium() {
+    const back = this.inside;
+    if (!back) return;
+    this.inside = null;
+    this.player.stop();
+    this.hud.closeSheet();
+    this.hud.setInside(false);
+    this.hud.setTags([]);
+    this.scene.add(this.player.group, this.particles.points);
+    this.player.position.set(back.x, DECK_Y, back.z);
+    this.player.position.y = this.base.heightAt(back.x, back.z);
+    this.player.face(back.facing + Math.PI, true); // turned round, out of the door
+    this.unstuckPlayer();
+    this.hall.dispose();
+    this.setMode('play', true);
+  }
+
+  private onHallTap(x: number, y: number) {
+    const hit = this.rig.pickObjects(x, y, this.hall.pickables);
+    const t = hit && this.hall.tankFromObject(hit.object);
+    if (t) {
+      const route = this.hall.approach(t, this.player.position);
+      if (!route) return this.hud.toast('Can’t reach that tank.', 'bad');
+      haptic.impact('light');
+      this.player.walk(route.path, () => {
+        this.player.lookAt(route.face.x, route.face.z);
+        this.hud.openSheet('tank', { id: t.species.id });
+      });
+      return;
+    }
+    const p = this.rig.pick(x, y, 0);
+    if (!p) return;
+    const path = this.hall.findPath(this.player.position, p);
+    if (path) this.player.walk(path);
+  }
+
+  /** A little shower of pellets into a tank that was just fed. */
+  private feedFx(speciesId: string) {
+    const t = this.inside && this.hall.tanks.find((k) => k.species.id === speciesId);
+    if (!t) return;
+    for (let i = 0; i < 12; i++) this.particles.emit({ x: t.x + (Math.random() - 0.5) * 0.9, y: 2.2, z: t.z + (Math.random() - 0.5) * 0.9, vy: -0.6, life: 1.1, size: 0.07, color: '#c98a4b', alpha: 0.95 });
+  }
+
+  /** One frame inside the hall (the store tick and autosave already ran in frame()). */
+  private hallFrame(dt: number) {
+    if (this.particles.points.parent !== this.hall.scene) this.hall.scene.add(this.particles.points);
+    this.readKeys();
+    this.player.update(dt, this.hall.walkable, this.hall.heightAt);
+    const p = this.player.position;
+    this.rig.goal.set(p.x, 0.6, p.z);
+    this.rig.update(dt);
+    this.hall.update(dt, this.rig.camera, this.store.data.tanks);
+    this.particles.update(dt);
+    this.hud.setTags(this.hall.tags(p, this.store.data.tanks));
+    if (this.hud.sheetOpen === 'tank' || this.hud.sheetOpen === 'feed') {
+      this.sheetT += dt;
+      if (this.sheetT > 1) (this.sheetT = 0), this.hud.refresh();
+    }
+    const tmp = { x: 0, y: 0, visible: false };
+    const v = new THREE.Vector3();
+    this.hud.frame(dt, (q) => this.rig.project(v.set(q.x, q.y, q.z), tmp));
+    this.renderer.render(this.hall.scene, this.rig.camera);
+    if (this.hall.atDoor(p) && !this.player.moving) this.leaveAquarium();
+    else if (this.hall.atDoor(p) && this.player.input.lengthSq() > 0 && this.player.input.y > 0) this.leaveAquarium();
+  }
+
   private frame() {
     const dt = Math.min(0.05, this.clock.getDelta());
     this.elapsed += dt;
@@ -1324,6 +1453,7 @@ export class Game {
     this.saveTimer += dt;
     if ((this.dirty && this.saveTimer > 1.5) || this.saveTimer > 20) this.persist();
 
+    if (this.inside) return this.hallFrame(dt);
     if (this.mode === 'sail') this.updateSea(dt);
     else {
       if (this.mode === 'play') this.readKeys();

@@ -4,7 +4,7 @@
 
 import {
   BOAT_COLORS, BOAT_MAX_LEVEL, BOAT_NAMES, CROPS, CROP_BY_ID, Cost, FINDS, FIND_BY_ID, GEAR, GearKind, HOOKS, KIND_NAME, KIND_ORDER,
-  LURES, PALETTES, RARITY_COLOR, REELS, RODS, ROPE_RECIPE, SMELT_COST, SMELT_SECONDS, SPECIES, SPECIES_BY_ID, STRUCTS,
+  FEED_SECONDS, FEED_TOPUP, LURES, PALETTES, feederReserve, foodOf, RARITY_COLOR, REELS, RODS, ROPE_RECIPE, SMELT_COST, SMELT_SECONDS, SPECIES, SPECIES_BY_ID, STRUCTS,
   STRUCT_ORDER, Species, boatCost, boatTripSeconds, boatUpgradeCost, scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost,
 } from '../data/content';
 import { ACHIEVEMENTS } from '../data/achievements';
@@ -18,13 +18,14 @@ import type { Product } from '@tamamo/sdk';
 import type { CatchInfo, FightView } from '../fishing/Fishing';
 import { AccountView, GramShop, RewardsView, ShopProduct, ShopStage } from '../shop/GramShop';
 import { Store } from '../state/Store';
+import { fedFor } from '../city/AquariumHall';
 import { backButton } from '../telegram';
 import { speciesArt } from './fishArt';
 import { icon } from './icons';
 import { Joystick } from './Joystick';
 
 export type Mode = 'play' | 'build' | 'sail';
-export type SheetKind = 'shop' | 'bag' | 'journal' | 'tile' | 'expand' | 'struct' | 'bed' | 'craft' | 'smelter' | 'tackle' | 'smoke' | 'help' | 'hats' | 'boathouse' | 'crew';
+export type SheetKind = 'shop' | 'bag' | 'journal' | 'tile' | 'expand' | 'struct' | 'bed' | 'craft' | 'smelter' | 'tackle' | 'smoke' | 'help' | 'hats' | 'boathouse' | 'crew' | 'tank' | 'feed';
 
 /** What the sea controls show while sailing. */
 export interface SeaView {
@@ -213,6 +214,11 @@ export class Hud {
           <button class="seabtn" data-act="dock"><i class="ic">${icon.home}</i><span>Dock</span></button>
           <button class="seabtn auto" data-act="autopilot"><i class="ic">${icon.compass}</i><span data-autolbl>Autopilot home</span></button>
         </div>
+        <div class="hallbar hidden">
+          <button class="seabtn" data-act="leaveAquarium"><i class="ic">${icon.home}</i><span>Leave</span></button>
+          <button class="seabtn" data-act="open" data-arg="feed"><i class="ic">${icon.crop('#f08a2c')}</i><span>Fish food <b data-food>0</b></span></button>
+          <button class="seabtn auto" data-act="feedAll"><i class="ic">${icon.fish('#e0705a')}</i><span>Feed hungry <b data-hungry>0</b></span></button>
+        </div>
         <nav class="modes">
           <button class="landonly" data-mode="play"><i class="ic">${icon.rod}</i><span>Play</span></button>
           <button class="landonly" data-mode="build"><i class="ic">${icon.hammer}</i><span>Build</span></button>
@@ -326,6 +332,10 @@ export class Hud {
     this.q('[data-cooler]').textContent = `${d.cooler.length}/${this.store.coolerCap}`;
     this.q('.pill.cooler').classList.toggle('full', d.cooler.length >= this.store.coolerCap);
     this.q('.sailmode').classList.toggle('hidden', !this.store.has('boathouse') && this.mode !== 'sail');
+    this.q('[data-food]').textContent = fmt(d.food);
+    const want = this.store.wantsFood.length;
+    this.q('[data-hungry]').textContent = String(want);
+    this.q('[data-act="feedAll"]').classList.toggle('on', this.store.hungry.length > 0);
     if (this.open) this.renderSheet();
     this.rewardPop();
   }
@@ -403,6 +413,13 @@ export class Hud {
     this.rpop = null;
     this.rpopEl.classList.add('hidden');
     setHtml(this.rpopEl, '');
+  }
+
+  /** Walking round inside the Aquarium: its own bar (leave, fish food, feed) instead of the land modes. */
+  setInside(on: boolean) {
+    this.el.classList.toggle('inside', on);
+    this.q('.hallbar').classList.toggle('hidden', !on);
+    this.refresh();
   }
 
   setMode(m: Mode) {
@@ -767,6 +784,8 @@ export class Hud {
       hats: () => ['Hats', this.hatsHtml()],
       boathouse: () => ['Your Ship', this.boathouseHtml()],
       crew: () => ['Crew', this.crewHtml()],
+      tank: () => this.tankHtml(),
+      feed: () => ['Fish food', this.feedHtml()],
     };
     if (!this.open) return;
     const [title, body] = views[this.open]();
@@ -1030,6 +1049,49 @@ export class Hud {
     }).join('') + '<p class="note">The finest sails and figureheads can only be earned by landing the ocean legends and dragons.</p>';
   }
 
+  /** One tank, looked at up close: who lives in it, and how hungry they are. */
+  private tankHtml(): [string, string] {
+    const s = this.ctx.id ? SPECIES_BY_ID[this.ctx.id] : undefined;
+    if (!s) return ['', ''];
+    const e = this.store.data.journal[s.id];
+    if (!e) {
+      return ['Empty tank', `<div class="jcard unknown tankcard"><div class="fishart">${art(s)}</div><b>???</b><small style="color:${RARITY_COLOR[s.rarity]}">${s.rarity} ${KIND_NAME[s.kind].toLowerCase()}</small></div>
+        <p class="note">This tank is waiting for its first resident. Where to look: ${requirement(s)}.</p>`];
+    }
+    const left = this.store.data.tanks[s.id] ?? 0;
+    const pct = Math.round((left / FEED_SECONDS) * 100);
+    const food = this.store.data.food;
+    const feedable = left < FEED_SECONDS * FEED_TOPUP;
+    const btn = !feedable ? '<span class="max">Not hungry yet</span>'
+      : food >= 1 ? `<button class="btn buy" data-act="feed" data-arg="${s.id}">Feed · 1 food</button>`
+        : '<button class="btn" data-act="open" data-arg="feed">Get fish food</button>';
+    return [s.name, `<div class="jcard tankcard" style="--rar:${RARITY_COLOR[s.rarity]}"><div class="fishart">${art(s)}</div><b>${s.name}</b><small>${s.rarity} ${KIND_NAME[s.kind].toLowerCase()}</small><small>caught ×${e.n} · best ${e.best}cm</small></div>
+      <div class="row"><i class="ic big">${icon.fish(left > 0 ? '#3f9d6a' : '#e0455f')}</i><div class="grow"><b>${fedFor(left)}</b><small>One portion of fish food keeps a tank fed for ${FEED_SECONDS / 3600} hours. Only fed tanks add to the Aquarium's luck. You have ${fmt(food)} food.</small>
+        <div class="bar prog"><i style="width:${pct}%"></i></div></div>${btn}</div>`];
+  }
+
+  /** Grinding crops into fish food, feeding every tank, and what the Fish Feeder is doing. */
+  private feedHtml() {
+    const st = this.store, d = st.data;
+    const want = st.wantsFood.length, hungry = st.hungry.length;
+    const caught = Object.keys(d.journal).length;
+    const rows = CROPS.filter((c) => (d.crops[c.id] ?? 0) > 0).map((c) => {
+      const n = d.crops[c.id];
+      return `<div class="row"><i class="ic big">${icon.crop(c.color)}</i><div class="grow"><b>${c.name} ×${n}</b><small>1 → ${foodOf(c)} fish food · or sells for ${fmt(c.price * st.cropMult)}</small></div>
+        <button class="btn" data-act="grind" data-arg="${c.id}:1">Grind 1</button><button class="btn" data-act="grind" data-arg="${c.id}:all">All</button></div>`;
+    }).join('');
+    const feeders = d.structs.filter((x) => x.type === 'feeder');
+    const harvesters = d.structs.filter((x) => x.type === 'harvester');
+    const auto = feeders.length
+      ? `<p class="note">Fish Feeder${feeders.length > 1 ? 's' : ''} working: keeps ${Math.max(...feeders.map((f) => feederReserve(f.level)))} food ground from your produce (smallest crops first) and feeds any tank under half full.${harvesters.length ? ' Your Harvester keeps the beds picked and replanted.' : ' Add a Harvester (needs a Sprinkler) so the beds pick and replant themselves.'}</p>`
+      : `<p class="note">Build a <b>Fish Feeder</b> (1×1, needs an Aquarium) to grind crops and feed the tanks for you. With sprinklers and a <b>Harvester</b> the whole farm runs itself.</p>`;
+    return `<div class="row"><i class="ic big">${icon.fish('#e0705a')}</i><div class="grow"><b>${fmt(d.food)} fish food</b><small>${caught} tank${caught === 1 ? '' : 's'} · ${hungry ? `${hungry} hungry` : 'none hungry'} · ${want} could eat now</small></div>
+        ${want && d.food >= 1 ? `<button class="btn buy" data-act="feedAll">Feed ${Math.min(want, Math.floor(d.food))}</button>` : ''}</div>
+      ${auto}
+      <p class="note">Grind produce into fish food</p>
+      ${rows || '<p class="note">No produce in your bag. Harvest garden beds to make fish food.</p>'}`;
+  }
+
   private helpHtml() {
     const step = (ic: string, title: string, text: string) =>
       `<div class="row"><i class="ic">${ic}</i><div class="grow"><b>${title}</b><small>${text}</small></div></div>`;
@@ -1040,6 +1102,7 @@ export class Hud {
       step(icon.cooler, 'Sell', 'Catches go in your cooler. Open the Bag and sell them for coins.'),
       step(icon.hammer, 'Build', 'Switch to Build, then tap a + to add platforms or wooden dock tiles, or tap a tile to place structures on it. Drag to pan the view.'),
       step(icon.boat, 'Sail', 'Built a Boathouse? Your own ship is moored beside it — tap it to upgrade and dress it up, or tap Sail to head out. Tap the water to steer, tap the deck to walk around it, Drop anchor to fish from the rail, and beach it by an island to go ashore. Autopilot sails you home.'),
+      step(icon.fish('#e0705a'), 'Aquarium', 'Tap your Aquarium to walk inside: every fish you catch gets its own tank. Keep them fed with fish food ground from your crops, or let a Fish Feeder and a Harvester run it for you.'),
       step(icon.shop, 'Upgrade', 'Spend coins in the Shop on better rods, lures and boats, and grow your dock, to reach rarer fish and dragons.'),
       step(icon.rotate, 'Rotate the view', 'Tap the round arrow button (or press R) to turn the camera 90°. Pinch or scroll to zoom.'),
       `<button class="btn primary wide" data-act="close">Let’s fish!</button>`,
@@ -1202,7 +1265,8 @@ export class Hud {
     const finds = FINDS.map((f) => `<div class="jcard ${fl[f.id] ? '' : 'unknown'}" style="--rar:#e0922f"><div class="fishart">${icon.island}</div><b>${fl[f.id] ? f.name : '???'}</b><small>${fl[f.id] ? `found ×${fl[f.id]}` : f.minOff ? `islands ${f.minOff}m+ out` : 'on island beaches'}</small></div>`).join('');
     const got = new Set(this.store.data.ach);
     const achs = ACHIEVEMENTS.map((a) => `<div class="jcard ach ${got.has(a.id) ? '' : 'unknown'}" style="--rar:#e0b52f"><div class="ach-ic">${got.has(a.id) ? a.icon : '🔒'}</div><b>${a.name}</b><small>${a.info}</small></div>`).join('');
-    return `<p class="note">Discovered ${found}/${SPECIES.length} species · aquarium luck +${this.store.aquariumLuck.toFixed(2)}</p>
+    const care = this.store.has('aquarium') ? ` · ${this.store.fedCount} tanks fed` : '';
+    return `<p class="note">Discovered ${found}/${SPECIES.length} species${care} · aquarium luck +${this.store.aquariumLuck.toFixed(2)}</p>
       <p class="note">Achievements · ${ACHIEVEMENTS.filter((a) => got.has(a.id)).length}/${ACHIEVEMENTS.length}</p><div class="grid">${achs}</div>
       ${groups}<p class="note">Garden</p><div class="grid">${crops}</div>
       <p class="note">Island treasures · ${this.store.data.sea.charted.length} islands charted</p><div class="grid">${finds}</div>`;
@@ -1244,7 +1308,9 @@ export class Hud {
       ? `<div class="row"><div class="grow"><b>Upgrade to Lv ${s.level + 1}</b><small>${d.effect(s.level + 1)}</small></div>${this.costBtn('upgrade', upgradeCost(s.type, s.level), 'Upgrade', s.id)}</div>`
       : d.maxLevel > 1 ? '<p class="note">Max level reached — it’s a landmark now!</p>' : '';
     const shortcut = s.type === 'tackle' ? `<button class="btn primary wide" data-act="open" data-arg="tackle">Browse the gear</button>`
-      : s.type === 'smoke' ? `<button class="btn primary wide" data-act="openSmoke" data-arg="${s.id}">Open the smokehouse</button>` : '';
+      : s.type === 'smoke' ? `<button class="btn primary wide" data-act="openSmoke" data-arg="${s.id}">Open the smokehouse</button>`
+        : s.type === 'feeder' ? `<button class="btn primary wide" data-act="open" data-arg="feed">Fish food &amp; feeding</button>`
+          : s.type === 'aquarium' && this.mode === 'play' ? `<button class="btn primary wide" data-act="enterAquarium">Go inside</button>` : '';
     const colorable = !['bed', 'lantern', 'net'].includes(s.type);
     const swatches = PALETTES.map((p, i) => `<button class="swatch ${i === s.pal ? 'on' : ''}" title="${p.name}" style="background:linear-gradient(135deg, ${p.wall} 50%, ${p.accent} 50%)" data-act="paint" data-arg="${i}"></button>`).join('');
     const body = `<p class="note">${d.effect(s.level)}</p>${shortcut}${up}

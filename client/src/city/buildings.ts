@@ -913,7 +913,35 @@ function sprinkler(k: Kit, L: number) {
   k.cyl(0.035, 0.035, 0.9, '#3f7f93', { x: 0.3, y: 0.12, z: 0.1, rz: Math.PI / 2 }, 6); // hose
 }
 
-const GENS: Record<Exclude<StructType, 'bed' | 'collector' | 'net' | 'lantern' | 'workbench' | 'smelter' | 'sprinkler'>, Gen> =
+/** A feed hopper on legs: crops go in the top, a pipe carries the pellets off toward the tanks. */
+function feeder(k: Kit, L: number, p: Palette) {
+  k.box(0.8, 0.12, 0.8, C.concrete, { y: 0.06 });
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) k.box(0.07, 0.75, 0.07, C.metalDark, { x: sx * 0.26, y: 0.47, z: sz * 0.26 });
+  k.cone(0.34, 0.42, C.metal, { y: 0.98, rx: Math.PI }, 10); // the funnel, point down
+  k.cyl(0.36, 0.36, 0.42 + 0.12 * L, p.accent, { y: 1.4 + 0.06 * L }, 12);
+  k.cyl(0.39, 0.39, 0.06, C.metalDark, { y: 1.62 + 0.12 * L }, 12);
+  // a heap of produce in the hopper
+  for (let i = 0; i < 4; i++) k.sphere(0.1, ['#e0506a', '#f08a2c', '#a5d36b', '#f09a2a'][i], { x: Math.cos(i * 1.6) * 0.15, y: 1.66 + 0.12 * L, z: Math.sin(i * 1.6) * 0.15 }, 6, 4);
+  k.beam(V(0, 0.82, 0), V(0.38, 0.3, 0.2), 0.05, '#3f7f93'); // feed pipe
+  k.box(0.22, 0.18, 0.05, '#f2e6c8', { x: 0, y: 1.3, z: 0.37 }); // label
+  fishShape(k, 0, 1.3, 0.4, 0.16, '#3f7f93');
+}
+
+/** A little rail-mounted picker with a basket and a seed drum. */
+function harvester(k: Kit, L: number) {
+  k.box(0.8, 0.12, 0.8, C.concrete, { y: 0.06 });
+  k.box(0.56, 0.32, 0.46, '#d8a23a', { y: 0.32 }); // body
+  k.box(0.5, 0.06, 0.4, C.metalDark, { y: 0.51 });
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) k.cyl(0.07, 0.07, 0.05, C.dark, { x: sx * 0.24, y: 0.15, z: sz * 0.18, rz: Math.PI / 2 }, 8);
+  k.cyl(0.03, 0.03, 0.5 + 0.12 * L, C.metal, { x: -0.15, y: 0.8 + 0.06 * L }, 6); // mast
+  k.beam(V(-0.15, 1.05 + 0.12 * L, 0), V(0.32 + 0.06 * L, 0.85 + 0.1 * L, 0.1), 0.03, C.metal); // picking arm
+  k.sphere(0.06, '#e0392f', { x: 0.32 + 0.06 * L, y: 0.8 + 0.1 * L, z: 0.1 }, 6, 4);
+  k.box(0.3, 0.16, 0.24, C.wood, { x: 0.12, y: 0.62, z: 0 }); // basket
+  for (let i = 0; i < 3; i++) k.sphere(0.06, ['#e0506a', '#f08a2c', '#a5d36b'][i], { x: 0.06 + i * 0.07, y: 0.72, z: 0 }, 6, 4);
+  k.cyl(0.1, 0.1, 0.2, '#6fb34f', { x: -0.17, y: 0.62, z: 0.1, rz: Math.PI / 2 }, 8); // seed drum
+}
+
+const GENS: Record<Exclude<StructType, 'bed' | 'collector' | 'net' | 'lantern' | 'workbench' | 'smelter' | 'sprinkler' | 'feeder' | 'harvester'>, Gen> =
   { house, market, bait, smoke, boathouse, lighthouse, garden, tackle, aquarium, shrine, nursery };
 
 export function buildStructure(type: StructType, level: number, pal: number, seedKey: string, crop?: CropState): { group: THREE.Group; out: BuildOut } {
@@ -928,6 +956,8 @@ export function buildStructure(type: StructType, level: number, pal: number, see
   else if (type === 'workbench') workbench(k);
   else if (type === 'smelter') smelter(k, level, out);
   else if (type === 'sprinkler') sprinkler(k, level);
+  else if (type === 'feeder') feeder(k, level, p);
+  else if (type === 'harvester') harvester(k, level);
   else GENS[type](k, level, p, rng, out);
   return { group: k.build(), out };
 }

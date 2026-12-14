@@ -156,7 +156,8 @@ export const MAT_NAME: Record<Mat | 'coins', string> = {
 
 export type StructType =
   | 'house' | 'bed' | 'collector' | 'net' | 'lantern' | 'workbench' | 'smelter' | 'sprinkler'
-  | 'market' | 'bait' | 'smoke' | 'boathouse' | 'lighthouse' | 'garden' | 'tackle' | 'aquarium' | 'shrine' | 'nursery';
+  | 'market' | 'bait' | 'smoke' | 'boathouse' | 'lighthouse' | 'garden' | 'tackle' | 'aquarium' | 'shrine' | 'nursery'
+  | 'feeder' | 'harvester';
 
 export interface StructDef {
   name: string;
@@ -185,6 +186,23 @@ export const NURSERY_RANGE = 48;
 export const nurseryRare = (levels: number) => Math.min(1.5, 0.3 * levels);
 export const nurseryReach = (levels: number) => Math.min(12, 2.5 * levels);
 
+/**
+ * Aquarium care. Every species you have caught lives in its own tank in the Aquarium, and each tank
+ * needs feeding: one portion of fish food keeps it fed for FEED_SECONDS. A hungry tank still shows
+ * its fish (sluggish and pale), but only fed tanks count toward the Aquarium's luck. Fish food is
+ * ground from garden crops, worth more the longer the crop takes to grow. A Fish Feeder grinds
+ * crops and tops up tanks by itself; a Harvester picks ripe beds and replants them, so a farm with
+ * sprinklers, a harvester and a feeder keeps the tanks fed with no tapping at all.
+ */
+export const FEED_SECONDS = 2 * 3600;
+/** A tank this low on time counts as wanting food: hand-feeding and feeders top it up from here. */
+export const FEED_TOPUP = 0.5;
+/** Portions of fish food one crop grinds into (radish 2 ... sea melon 90). */
+export const foodOf = (c: { grow: number }) => Math.max(1, Math.round(c.grow / 60));
+/** How much food a Fish Feeder keeps ground and ready, and how often it grinds another crop. */
+export const feederReserve = (level: number) => 20 * level;
+export const feederSeconds = (level: number) => [10, 6, 3][level - 1] ?? 10;
+
 export const STRUCTS: Record<StructType, StructDef> = {
   house: { name: 'Stilt House', blurb: 'Your home. Upgrades stack new floors on top.', size: 2, cost: { coins: 60, wood: 10, rope: 4 }, maxLevel: 6, deckOnly: true, effect: (l) => `Cooler +${3 * l} slots · rent +${(0.3 * l).toFixed(1)}/s` },
   bed: { name: 'Garden Bed', blurb: 'Soil box for growing vegetables.', size: 1, cost: { coins: 15, wood: 3 }, maxLevel: 1, effect: () => 'Plant seeds, water, harvest' },
@@ -203,11 +221,13 @@ export const STRUCTS: Record<StructType, StructDef> = {
   lighthouse: { name: 'Radio Tower', blurb: 'Guides your boats to richer salvage grounds.', size: 2, cost: { coins: 500, wood: 10, scrap: 10, metal: 8 }, maxLevel: 8, requires: 'smelter', effect: (l) => `Boat haul +${12 * l}% (cap +120%)` },
   aquarium: { name: 'Aquarium', blurb: 'Show off the species in your journal. Fish come to look.', size: 2, cost: { coins: 2800, wood: 20, metal: 14, rope: 8 }, maxLevel: 5, requires: 'market', effect: (l) => `Luck +0.06 per species found, up to +${(0.3 * l).toFixed(1)}` },
   nursery: { name: 'Coral Nursery', blurb: 'Grows a reef under the base. Rare fish move in close to feed.', size: 2, cost: { coins: 900, wood: 18, rope: 8, metal: 4, fiber: 12 }, maxLevel: 5, requires: 'bait', effect: (l) => `Rare+ fish ×${(1 + nurseryRare(l)).toFixed(1)} near the base · offshore fish swim ${nurseryReach(l).toFixed(1)} m closer` },
+  feeder: { name: 'Fish Feeder', blurb: 'Grinds crops into fish food and feeds your Aquarium tanks by itself.', size: 1, cost: { coins: 600, metal: 6, scrap: 4, rope: 2 }, maxLevel: 3, requires: 'aquarium', effect: (l) => `Keeps ${feederReserve(l)} food ground · grinds a crop every ${feederSeconds(l)}s · feeds hungry tanks` },
+  harvester: { name: 'Harvester', blurb: 'Picks ripe crops nearby and replants them from your seeds.', size: 1, cost: { coins: 120, metal: 3, scrap: 4, wood: 4, rope: 2 }, maxLevel: 3, requires: 'sprinkler', effect: (l) => `Harvests and replants beds within ${l} tile${l > 1 ? 's' : ''}` },
   shrine: { name: 'Dragon Shrine', blurb: 'Old rites for older things. Dragons begin to surface.', size: 2, cost: { coins: 45000, wood: 40, metal: 40, rope: 20, pearl: 12 }, maxLevel: 3, requires: 'aquarium', effect: (l) => `Dragons appear · mythic luck +${(0.5 * l).toFixed(1)}` },
 };
 
 export const STRUCT_ORDER: StructType[] = [
-  'bed', 'collector', 'net', 'lantern', 'workbench', 'smelter', 'sprinkler',
+  'bed', 'collector', 'net', 'lantern', 'workbench', 'smelter', 'sprinkler', 'harvester', 'feeder',
   'house', 'garden', 'market', 'bait', 'nursery', 'tackle', 'boathouse', 'smoke', 'lighthouse', 'aquarium', 'shrine',
 ];
 

@@ -7,9 +7,9 @@
 // by fishing skill and luck rather than by how long you left the game open.
 
 import {
-  CROP_BY_ID, Cost, DEBRIS, FIND_BY_ID, FIND_RESPAWN_MS, GEAR, GearKind, HOOKS, LURES, MATS, MAT_NAME, MAX_BOATS, Mat, PALETTES, REELS, RODS, ROPE_RECIPE,
+  CROPS, CROP_BY_ID, Cost, DEBRIS, FEED_SECONDS, FEED_TOPUP, FIND_BY_ID, FIND_RESPAWN_MS, GEAR, GearKind, HOOKS, LURES, MATS, MAT_NAME, MAX_BOATS, Mat, PALETTES, REELS, RODS, ROPE_RECIPE,
   NURSERY_RANGE, SMELT_COST, SMELT_SECONDS, SPECIES, STRUCTS, StructType, TREE_LOOT, TREE_REGROW_MS, TreeKind, boatCost, boatLootPool, boatTripSeconds, boatUpgradeCost, boatYield,
-  nurseryRare, nurseryReach, scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost, wetSeconds,
+  feederReserve, feederSeconds, foodOf, nurseryRare, nurseryReach, scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost, wetSeconds,
 } from '../data/content';
 import { ACHIEVEMENTS, Achievement } from '../data/achievements';
 import { GRAM_ITEMS, GramGrant } from '../data/gram';
@@ -21,14 +21,15 @@ import {
   BOUND, DEFAULT_STAIR, MAX_DOCK_TILES, dockBoatBonus, dockLuck, dockTileCost, inBounds, inDockBounds, key, landingOf, parseKey, stairCells, tileCost,
 } from '../data/grid';
 
-export interface Structure { id: string; type: StructType; i: number; j: number; level: number; rot: number; pal: number; crop?: CropState; smelt?: SmeltState; cure?: CureState }
+export interface Structure { id: string; type: StructType; i: number; j: number; level: number; rot: number; pal: number; crop?: CropState; smelt?: SmeltState; cure?: CureState; grind?: number }
 export interface SmeltState { q: number; t: number } // queued ingots, seconds into the current one
 export interface CureState { n: number; value: number; t: number } // fish curing, their raw value, seconds elapsed
 export type StoreEvent =
   | { kind: 'metal'; id: string }
   | { kind: 'sprinkled'; id: string }
   | { kind: 'smoked'; id: string; text: string }
-  | { kind: 'haul'; id: string; text: string };
+  | { kind: 'haul'; id: string; text: string }
+  | { kind: 'harvested'; id: string; text: string };
 export interface CropState { id: string; growth: number; wet: number } // growth 0..1, wet = seconds of moisture left
 export interface BoatState { id: string; level: number; pal: number; t?: number } // t = seconds into the current trip
 /** looted: island key -> [bitmask of emptied item spots, when the first was taken (ms)].
@@ -81,6 +82,10 @@ export interface SaveData {
   boats: BoatState[];
   journal: Record<string, { n: number; best: number }>;
   harvests: Record<string, number>;
+  /** Portions of fish food ground from crops (see FEED_SECONDS in content.ts). */
+  food: number;
+  /** Aquarium tanks by species id: seconds of feeding left (0 = hungry). */
+  tanks: Record<string, number>;
   /** The open ocean: this save's island seed, islands charted, and beach spots already picked clean. */
   sea: SeaState;
   ship: ShipState;
@@ -128,6 +133,8 @@ export const defaultSave = (): SaveData => ({
   boats: [],
   journal: {},
   harvests: {},
+  food: 0,
+  tanks: {},
   sea: newSea(),
   ship: newShip(),
   finds: {},
@@ -175,6 +182,13 @@ export class Store {
     for (const st of SHIP_STYLES) if (st.unlock?.some((id) => data.journal[id]) && !data.ship.owned.includes(st.id)) data.ship.owned.push(st.id);
     data.finds ??= {};
     data.foundLog ??= {};
+    data.food ??= 0;
+    if (!data.tanks) {
+      // saves from before aquarium care: every fish already caught moves in fed, so nobody's
+      // aquarium luck drops the moment they update
+      data.tanks = {};
+      for (const id of Object.keys(data.journal)) data.tanks[id] = FEED_SECONDS;
+    }
     for (const h of HATS) if (h.unlock?.some((id) => data.journal[id]) && !data.hats.includes(h.id)) data.hats.push(h.id);
     // saves from before achievements: credit what they already did, quietly (no toasts on load)
     data.ach ??= [];
@@ -221,7 +235,14 @@ export class Store {
   /** Id of the hat on the player's head, or null when bare-headed. */
   get hatWorn() { return this.data.hat ? this.data.hatId : null; }
   get discovered() { return SPECIES.filter((s) => this.data.journal[s.id]).length; }
-  get aquariumLuck() { return Math.min(0.3 * this.levels('aquarium'), 0.06 * this.discovered); }
+  /** Only fed tanks count: a hungry aquarium brings no luck until it is looked after. */
+  get aquariumLuck() { return Math.min(0.3 * this.levels('aquarium'), 0.06 * this.fedCount); }
+  /** Species in the aquarium whose tank still has food in it. */
+  get fedCount() { return SPECIES.filter((s) => this.data.journal[s.id] && (this.data.tanks[s.id] ?? 0) > 0).length; }
+  /** Caught species whose tank is empty. */
+  get hungry() { return SPECIES.filter((s) => this.data.journal[s.id] && (this.data.tanks[s.id] ?? 0) <= 0); }
+  /** Caught species whose tank could take food now (empty or less than half full). */
+  get wantsFood() { return SPECIES.filter((s) => this.data.journal[s.id] && (this.data.tanks[s.id] ?? 0) < FEED_SECONDS * FEED_TOPUP); }
   get luck() {
     return this.lureTier.luck + Math.min(4, 0.35 * this.levels('bait')) + this.aquariumLuck + dockLuck(this.extraDock);
   }
@@ -388,7 +409,69 @@ export class Store {
         }
       }
     }
+    if (this.runHarvesters(live)) changed = true;
+    if (this.runAquarium(dt * rate)) changed = true;
     if (boats && this.runBoats(dt * rate * (1 + this.perk('ship')), live)) changed = true;
+    return changed;
+  }
+
+  /** Harvesters pick every ripe bed in reach and replant it from the seed bag when they can. */
+  private runHarvesters(live: boolean) {
+    let changed = false;
+    for (const h of this.data.structs) {
+      if (h.type !== 'harvester') continue;
+      for (const b of this.data.structs) {
+        if (b.type !== 'bed' || !b.crop || b.crop.growth < 1) continue;
+        if (Math.max(Math.abs(b.i - h.i), Math.abs(b.j - h.j)) > h.level) continue;
+        const c = this.pick(b);
+        if (live) this.onEvent?.({ kind: 'harvested', id: b.id, text: `+1 ${CROP_BY_ID[c].name}` });
+        if ((this.data.seeds[c] ?? 0) > 0) {
+          this.data.seeds[c]--;
+          b.crop = { id: c, growth: 0, wet: 0 };
+        }
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /**
+   * The tanks get hungry (only while there is an Aquarium to keep them in), and Fish Feeders grind
+   * crops into food up to their reserve and top up any tank that wants it, smallest crops first.
+   */
+  private runAquarium(dt: number) {
+    if (!this.has('aquarium')) return false;
+    let changed = false;
+    const t = this.data.tanks;
+    for (const id of Object.keys(this.data.journal)) {
+      const before = t[id] ?? 0;
+      if (before <= 0) continue;
+      t[id] = Math.max(0, before - dt);
+      if (t[id] === 0) changed = true; // just went hungry
+    }
+    let reserve = 0;
+    for (const f of this.data.structs) {
+      if (f.type !== 'feeder') continue;
+      reserve = Math.max(reserve, feederReserve(f.level));
+      f.grind = (f.grind ?? 0) + dt;
+      const every = feederSeconds(f.level);
+      while (f.grind >= every) {
+        f.grind -= every;
+        if (this.data.food >= feederReserve(f.level)) continue;
+        const crop = CROPS.find((c) => (this.data.crops[c.id] ?? 0) > 0);
+        if (!crop) continue;
+        this.data.crops[crop.id]--;
+        if (!this.data.crops[crop.id]) delete this.data.crops[crop.id];
+        this.data.food += foodOf(crop);
+        changed = true;
+      }
+    }
+    if (reserve > 0) for (const s of this.wantsFood) {
+      if (this.data.food < 1) break;
+      this.data.food--;
+      t[s.id] = FEED_SECONDS;
+      changed = true;
+    }
     return changed;
   }
 
@@ -496,6 +579,8 @@ export class Store {
     const def = SPECIES.find((s) => s.id === speciesId);
     const j = (this.data.journal[speciesId] ??= { n: 0, best: 0 });
     const firstTime = j.n === 0;
+    // a new species moves into its aquarium tank already fed
+    if (firstTime) this.data.tanks[speciesId] = FEED_SECONDS;
     const record = size > j.best;
     j.n++;
     j.best = Math.max(j.best, Math.round(size));
@@ -848,13 +933,59 @@ export class Store {
   harvest(id: string): Result {
     const s = this.structById(id);
     if (!s?.crop || s.crop.growth < 1) return fail('Not ready yet.');
-    const c = s.crop.id;
+    const c = this.pick(s);
+    this.emit();
+    return { ok: true, msg: CROP_BY_ID[c].name };
+  }
+  /** Take a ripe crop off its bed into the produce bag (a seed sometimes falls out too). */
+  private pick(s: Structure) {
+    const c = s.crop!.id;
     this.data.crops[c] = (this.data.crops[c] ?? 0) + 1;
     this.data.harvests[c] = (this.data.harvests[c] ?? 0) + 1;
     if (Math.random() < 0.35) this.data.seeds[c] = (this.data.seeds[c] ?? 0) + 1;
     s.crop = undefined;
+    return c;
+  }
+
+  // ---------- aquarium care ----------
+  /** Grind `n` of a crop (or all of it) into fish food. */
+  makeFood(cropId: string, n: number | 'all'): Result {
+    const c = CROP_BY_ID[cropId];
+    const have = this.data.crops[cropId] ?? 0;
+    if (!c || have <= 0) return fail('None of that crop to grind.');
+    const k = n === 'all' ? have : Math.min(n, have);
+    this.data.crops[cropId] = have - k;
+    if (!this.data.crops[cropId]) delete this.data.crops[cropId];
+    this.data.food += k * foodOf(c);
     this.emit();
-    return { ok: true, msg: CROP_BY_ID[c].name };
+    return { ok: true, msg: `+${k * foodOf(c)} fish food`, amount: k * foodOf(c) };
+  }
+  /** Feed one tank. */
+  feed(speciesId: string): Result {
+    if (!this.has('aquarium')) return fail('Build an Aquarium first.');
+    if (!this.data.journal[speciesId]) return fail('That tank is still empty.');
+    if ((this.data.tanks[speciesId] ?? 0) >= FEED_SECONDS * FEED_TOPUP) return fail('Not hungry yet.');
+    if (this.data.food < 1) return fail('No fish food. Grind some crops first.');
+    this.data.food--;
+    this.data.tanks[speciesId] = FEED_SECONDS;
+    this.emit();
+    return { ok: true, msg: 'Fed!' };
+  }
+  /** Feed every tank that wants it, as far as the food goes. */
+  feedAll(): Result {
+    if (!this.has('aquarium')) return fail('Build an Aquarium first.');
+    const want = this.wantsFood;
+    if (!want.length) return fail('Every tank is well fed.');
+    if (this.data.food < 1) return fail('No fish food. Grind some crops first.');
+    let n = 0;
+    for (const s of want) {
+      if (this.data.food < 1) break;
+      this.data.food--;
+      this.data.tanks[s.id] = FEED_SECONDS;
+      n++;
+    }
+    this.emit();
+    return { ok: true, msg: n < want.length ? `Fed ${n} tanks · out of food for ${want.length - n} more` : `Fed ${n} tank${n > 1 ? 's' : ''}`, amount: n };
   }
 
   // ---------- boats ----------
