@@ -9,7 +9,8 @@
 // a centrepiece and the colour of its light.
 //
 // The hall is its own little scene, built each time you walk in. Walls are cut away on the side
-// the camera looks from, like a dollhouse, so the diorama camera never stares at a wall.
+// the camera looks from, like a dollhouse, so the diorama camera never stares at a wall. Big
+// windows look out on the island and the sea round it (AquariumOutside.ts).
 
 import * as THREE from 'three';
 import { FishKind, KIND_ORDER, RARITY_COLOR, Rarity, SPECIES, SPECIES_BY_ID, Species } from '../data/content';
@@ -22,6 +23,7 @@ import type { SaveData } from '../state/Store';
 import { Kit, shade } from '../world/Kit';
 import { clamp, damp, mulberry32 } from '../util/math';
 import { C, fishShape, pottedPlant } from './props';
+import { AquariumOutside, OutsideLook } from './AquariumOutside';
 
 const COLS = 8;
 const SPARE_ROWS = 2; // empty rows kept at the front, room to move tanks into
@@ -135,10 +137,13 @@ export class AquariumHall {
   private rows = 0;
   private gridLines: THREE.Object3D | null = null;
   private selMark: THREE.Mesh | null = null;
+  private outside: AquariumOutside;
+  private glassMat = new THREE.MeshStandardMaterial({ color: '#d8f3f8', transparent: true, opacity: 0.2, roughness: 0.08, metalness: 0.1, depthWrite: false });
 
   constructor() {
-    this.scene.background = new THREE.Color('#0d2329');
     this.scene.add(new THREE.HemisphereLight('#d6f1ff', '#203038', 1.5));
+    this.outside = new AquariumOutside(this.scene);
+    this.scene.add(this.outside.group);
     const key = new THREE.DirectionalLight('#fff1dc', 1.3);
     key.position.set(-6, 14, 8);
     this.scene.add(key, this.root);
@@ -163,6 +168,7 @@ export class AquariumHall {
     this.d = MARGIN + rows * PITCH + ENTRY;
     this.spawn.set(0, 0, this.d - 1.3);
     const rng = mulberry32(7);
+    this.outside.build(this.w, this.d);
 
     // floor, rugs, walls, the door — one baked, opaque mesh each (walls separately so they can hide)
     const k = new Kit();
@@ -188,23 +194,45 @@ export class AquariumHall {
     const floor = k.build({ receiveShadow: false, castShadow: false });
     this.root.add(floor);
 
-    // walls: back, left, right, and the front with the doorway
+    // walls: back, left, right, and the front with the doorway, with windows looking out
+    let glass = new Kit();
     const wall = (build: (k: Kit) => void, n: THREE.Vector3) => {
       const wk = new Kit();
+      glass = new Kit();
       build(wk);
       const obj = wk.build({ castShadow: false, receiveShadow: false });
+      if (!glass.empty) obj.add(glass.build({ castShadow: false, receiveShadow: false, material: this.glassMat }));
       this.root.add(obj);
       this.walls.push({ obj, n });
     };
     const wallColor = '#3d6470', trim = '#d8c9a3';
-    const waves = (wk: Kit, len: number, t: { x?: number; z?: number; ry?: number }) => wk.with(t, () => {
-      wk.box(len, WALL_H, 0.25, wallColor, { y: WALL_H / 2 });
+    const WW = 2.0, Y0 = 0.95, Y1 = 2.6; // window width, sill and lintel heights
+    /** Window centres along a wall `len` long, evenly spread, none closer than `clear` to the middle. */
+    const spread = (len: number, clear = 0) => {
+      const n = Math.max(0, Math.floor((len - 1.4) / 4.2));
+      return Array.from({ length: n }, (_, i) => (i - (n - 1) / 2) * 4.2).filter((x) => Math.abs(x) >= clear);
+    };
+    const waves = (wk: Kit, len: number, t: { x?: number; z?: number; ry?: number }, wins: number[] = spread(len)) => wk.with(t, () => glass.with(t, () => {
+      let at = -len / 2;
+      const piece = (a: number, b: number) => b - a > 0.01 && wk.box(b - a, WALL_H, 0.25, wallColor, { x: (a + b) / 2, y: WALL_H / 2 });
+      for (const cx of wins) {
+        piece(at, cx - WW / 2);
+        wk.box(WW, Y0, 0.25, wallColor, { x: cx, y: Y0 / 2 });
+        wk.box(WW, WALL_H - Y1, 0.25, wallColor, { x: cx, y: (Y1 + WALL_H) / 2 });
+        wk.box(WW + 0.24, 0.1, 0.42, trim, { x: cx, y: Y0 });
+        wk.box(WW + 0.24, 0.1, 0.34, trim, { x: cx, y: Y1 });
+        for (const sx of [-1, 1]) wk.box(0.1, Y1 - Y0, 0.34, trim, { x: cx + (sx * WW) / 2, y: (Y0 + Y1) / 2 });
+        wk.box(0.06, Y1 - Y0, 0.3, trim, { x: cx, y: (Y0 + Y1) / 2 });
+        glass.box(WW, Y1 - Y0, 0.04, '#ffffff', { x: cx, y: (Y0 + Y1) / 2 });
+        at = cx + WW / 2;
+      }
+      piece(at, len / 2);
       wk.box(len, 0.2, 0.32, trim, { y: WALL_H - 0.1 });
       wk.box(len, 0.35, 0.3, shade(wallColor, 0.7), { y: 0.175 });
       for (let i = 0; i < Math.floor(len / 1.1); i++) wk.cyl(0.16, 0.16, 0.05, i % 2 ? '#5fb3c2' : '#7fcbd6', { x: -len / 2 + 0.55 + i * 1.1, y: WALL_H - 0.45, z: 0.13, rx: Math.PI / 2 }, 10);
-    });
+    }));
     wall((wk) => {
-      waves(wk, this.w * 2 + 0.5, { z: -0.12 });
+      waves(wk, this.w * 2 + 0.5, { z: -0.12 }, spread(this.w * 2 + 0.5, 4.5));
       // a big mural tank set into the back wall
       wk.box(6, 2.0, 0.1, '#2d7f95', { y: 1.6, z: 0.02 }, true);
       wk.box(6.3, 0.15, 0.2, C.metalDark, { y: 2.65, z: 0.05 });
@@ -215,7 +243,7 @@ export class AquariumHall {
     wall((wk) => waves(wk, this.d + 0.5, { x: this.w + 0.12, z: this.d / 2, ry: -Math.PI / 2 }), new THREE.Vector3(1, 0, 0));
     wall((wk) => {
       const side = this.w - 1.1;
-      for (const sx of [-1, 1]) waves(wk, side + 0.25, { x: sx * (1.1 + side / 2), z: this.d + 0.12, ry: Math.PI });
+      for (const sx of [-1, 1]) waves(wk, side + 0.25, { x: sx * (1.1 + side / 2), z: this.d + 0.12, ry: Math.PI }, spread(side + 0.25));
       // the doorway: a frame, a lintel and a glowing EXIT sign
       wk.box(2.6, 0.5, 0.3, trim, { y: WALL_H - 0.25, z: this.d + 0.12 });
       for (const sx of [-1, 1]) wk.box(0.25, WALL_H, 0.36, trim, { x: sx * 1.15, y: WALL_H / 2, z: this.d + 0.12 });
@@ -660,6 +688,7 @@ export class AquariumHall {
   // ------------------------------------------------------------------ frame
   update(dt: number, camera: THREE.Camera, tanks: SaveData['tanks']) {
     this.t += dt;
+    this.outside.update(dt);
     // dollhouse cut-away: hide the walls between the camera and the room
     const look = new THREE.Vector3();
     camera.getWorldDirection(look);
@@ -688,7 +717,13 @@ export class AquariumHall {
     }
   }
 
+  /** Sky, sea and light outside the windows, to match the island's time of day. */
+  setOutside(look: OutsideLook) {
+    this.outside.setLook(look);
+  }
+
   dispose() {
+    this.outside.dispose();
     disposeTree(this.root);
     this.root.clear();
     this.tanks = [];
