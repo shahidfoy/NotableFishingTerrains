@@ -356,6 +356,18 @@ export class AquariumOutside {
     for (let z = pz0 + 0.4; z < pz1; z += 0.45) k.box(2.4, 0.01, 0.03, shade(DECK, 0.75), { y: 0.135, z });
     for (const sx of [-1.1, 1.1]) for (let z = pz0 + 1; z <= pz1; z += 2.5) k.cyl(0.13, 0.13, 1.6, C.woodDark, { x: sx, y: -0.45, z }, 8);
     for (const sx of [-1.15, 1.15]) for (let z = pz0 + 3.5; z <= pz1; z += 5) lanternPost(k, sx, 0.13, z, 1.4);
+    // palms and flowers either side of the path, and a sign for the Aquarium
+    for (const sx of [-1, 1]) for (let z = d + B + 2.5; z < front - 2; z += 4 + rng() * 2) {
+      const x = sx * (4.5 + rng() * (w - 5));
+      palm(k, x, -0.06, z, rng, 1 + rng() * 0.3);
+      bush(k, x + sx * 1.4, -0.06, z + 1.2, rng, 0.8, true);
+    }
+    k.with({ x: 2.4, z: d + B + 1.2, ry: -0.3 }, () => {
+      for (const sx of [-0.7, 0.7]) k.box(0.12, 1.4, 0.12, C.woodDark, { x: sx, y: 0.7 });
+      k.box(1.8, 0.7, 0.12, '#3d6470', { y: 1.25 });
+      k.box(1.9, 0.08, 0.16, '#d8c9a3', { y: 1.62 });
+      for (let i = 0; i < 3; i++) k.box(0.28, 0.12, 0.03, ['#f2b43c', '#e0705a', '#9fd6e0'][i], { x: -0.5 + i * 0.5, y: 1.25, z: 0.07 });
+    });
     rowboat(k, 2.4, pz0 + 8, 0.12, '#d9473f');
     rowboat(k, -2.5, pz0 + 11.5, -0.2, '#3f7fb5');
     k.with({ x: 3.6, y: SEA_Y, z: pz1 - 1.5, ry: 0.15 }, () => sailboat(k, '#f2c14e'));
