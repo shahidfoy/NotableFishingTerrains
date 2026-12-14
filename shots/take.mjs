@@ -4,11 +4,11 @@ import { mkdirSync } from 'node:fs';
 const OUT = new URL('./out/', import.meta.url).pathname;
 mkdirSync(OUT, { recursive: true });
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
-const page = await browser.newPage({ viewport: { width: 430, height: 860 }, deviceScaleFactor: 2 });
+const page = await browser.newPage({ viewport: { width: 430, height: 860 }, deviceScaleFactor: 1 });
 page.on('console', (m) => console.log('[page]', m.type(), m.text()));
 page.on('pageerror', (e) => console.log('[pageerror]', e.message));
 const wait = (ms) => page.waitForTimeout(ms);
-const shot = async (name) => { await page.screenshot({ path: OUT + name + '.png' }); console.log('saved', name); };
+const shot = async (name) => { await page.screenshot({ path: OUT + name + '.png', timeout: 180000 }); console.log('saved', name); };
 
 await page.goto('http://localhost:5173/?slot=shots');
 await page.waitForFunction(() => window.game?.store && window.game.hud, null, { timeout: 60000 });
