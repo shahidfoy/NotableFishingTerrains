@@ -540,6 +540,26 @@ const aquarium: Gen = (k, L, p, rng) => {
   };
   tank(-1.35, 1.75, 1.5, 1.5, '#4fb8c9');
   if (L >= 2) tank(1.35, 1.75, 1.5, 1.8, '#3f9dc4');
+  // the way down to the gallery under the base: a stairwell between the tanks, steps fading
+  // into the dark with the water's glow at the bottom, a rail round it and a glass canopy
+  // with a lit sign pointing down
+  {
+    const sw = 0.9, z0 = 1.12, z1 = 2.32, y = 0.32;
+    k.box(sw + 0.12, 0.05, z1 - z0 + 0.06, C.metalDark, { y: y - 0.01, z: (z0 + z1) / 2 });
+    k.box(sw, 0.04, z1 - z0, '#16333a', { y, z: (z0 + z1) / 2 });
+    for (let i = 0; i < 6; i++) k.box(sw - 0.06, 0.03, 0.15, shade('#cfc6b0', 1 - i * 0.14), { y: y + 0.03, z: z1 - 0.1 - i * 0.17 });
+    k.box(sw - 0.06, 0.03, 0.12, '#5fc6cf', { y: y + 0.03, z: z0 + 0.08 }, true);
+    for (const s of [-1, 1]) {
+      k.box(0.04, 0.04, z1 - z0, C.metalDark, { x: s * (sw / 2 + 0.02), y: y + 0.42, z: (z0 + z1) / 2 });
+      for (const zz of [z0 + 0.04, (z0 + z1) / 2, z1 - 0.04]) k.box(0.04, 0.42, 0.04, C.metalDark, { x: s * (sw / 2 + 0.02), y: y + 0.21, z: zz });
+      k.box(0.06, 1.25, 0.06, C.metalDark, { x: s * (sw / 2 + 0.02), y: y + 0.62, z: z0 + 0.04 });
+    }
+    k.box(sw + 0.04, 0.04, 0.04, C.metalDark, { y: y + 0.42, z: z0 + 0.04 });
+    k.box(sw + 0.16, 0.05, 0.85, '#bfe9e6', { y: y + 1.12, z: z0 + 0.4, rx: -0.28 });
+    k.box(0.62, 0.24, 0.06, C.dark, { y: y + 1.42, z: z0 + 0.04 });
+    k.box(0.56, 0.18, 0.04, '#8fe6df', { y: y + 1.42, z: z0 + 0.08 }, true);
+    k.cone(0.07, 0.11, C.dark, { y: y + 1.42, z: z0 + 0.11, rx: Math.PI }, 3);
+  }
   if (L >= 3) {
     // rooftop show tank under a glass dome
     k.box(2.4, 1.0, 1.8, '#5fc6cf', { y: 0.3 + h + 0.6, z: hz }, true);
