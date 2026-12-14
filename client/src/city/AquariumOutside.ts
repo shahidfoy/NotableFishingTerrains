@@ -484,7 +484,7 @@ export class AquariumOutside {
     if (camera) {
       // close in, the palms on the camera's side would hide the room: leave them out of the picture
       camera.getWorldDirection(this.look);
-      const near = camera.position.y < 10;
+      const near = camera.position.y < 24;
       for (const s of this.tall) s.obj.visible = !(near && s.n.dot(this.look) < -0.2);
     }
     this.seaU.uTime.value = this.t;
