@@ -1560,6 +1560,8 @@ export class Game {
   private hallFrame(dt: number) {
     if (this.particles.points.parent !== this.hall.scene) this.hall.scene.add(this.particles.points);
     this.readKeys();
+    this.daylight.tick(dt);
+    this.hall.setOutside(this.daylight.look);
     this.player.update(dt, this.hall.walkable, this.hall.heightAt);
     const p = this.player.position;
     this.rig.goal.set(p.x, 0.6, p.z);
