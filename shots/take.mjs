@@ -98,6 +98,14 @@ await page.evaluate(() => {
   g.rig.frame(c, 9, true);
 });
 await wait(2000);
+await shot('1-base-aquarium');
+await page.evaluate(() => {
+  const g = window.game;
+  const aq = g.store.data.structs.find((s) => s.type === 'aquarium');
+  g.rig.frame(g.base.centerOf(aq), 4.5, true);
+});
+await wait(2000);
+await shot('1b-stairs-hint');
 
 // 2. inside the hall
 await page.evaluate(() => window.game.enterAquarium());
