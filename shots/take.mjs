@@ -10,7 +10,7 @@ page.on('pageerror', (e) => console.log('[pageerror]', e.message));
 const wait = (ms) => page.waitForTimeout(ms);
 const shot = async (name) => { await page.screenshot({ path: OUT + name + '.png', timeout: 180000 }); console.log('saved', name); };
 
-await page.goto('http://localhost:5173/?slot=shots');
+await page.goto('http://localhost:5173/?slot=shots&hour=13');
 await page.waitForFunction(() => window.game?.store && window.game.hud, null, { timeout: 60000 });
 await wait(2500);
 
@@ -113,10 +113,10 @@ console.log('hall', JSON.stringify(await page.evaluate(() => ({ tanks: window.ga
 const view = (fn, arg) => page.evaluate(fn, arg);
 
 // 12-13. zoomed out: the island round the hall, then the sea and islands further out
-await view(() => { const g = window.game; g.hud.closeSheet(); g.player.position.set(0, 0, g.hall.depth / 2); g.rig.frame(g.player.position.clone(), 22, true); });
+await view(() => { const g = window.game; g.hud.closeSheet(); g.player.position.set(0, 0, g.hall.depth / 2); g.rig.frame(g.player.position.clone(), 8, true); });
 await wait(2500);
 await shot('12-outside-island');
-await view(() => { const g = window.game; g.rig.frame(g.player.position.clone(), 48, true); });
+await view(() => { const g = window.game; g.rig.frame(g.player.position.clone(), 15, true); });
 await wait(2500);
 await shot('13-outside-sea');
 
@@ -137,7 +137,7 @@ await view(() => { const g = window.game; g.rig.yaw -= Math.PI / 2; g.rig.goalYa
 // 16-17. the same at night (the sky and sea follow the island's clock)
 await view(() => { history.replaceState(null, '', location.pathname + '?slot=shots&hour=21.5'); });
 await wait(2500);
-await view(() => { const g = window.game; g.player.position.set(0, 0, g.hall.depth / 2); g.rig.frame(g.player.position.clone(), 22, true); });
+await view(() => { const g = window.game; g.player.position.set(0, 0, g.hall.depth / 2); g.rig.frame(g.player.position.clone(), 8, true); });
 await wait(2500);
 await shot('16-night-island');
 await view(() => { const g = window.game; g.player.position.set(-g.hall.halfWidth + 1, 0, g.hall.depth / 2); g.rig.frame(g.player.position.clone(), 7.5, true); });
