@@ -258,6 +258,9 @@ export class AquariumOutside {
   private foamU: Record<string, THREE.IUniform>;
   private boats: { obj: THREE.Object3D; cx: number; cz: number; r: number; a: number; sp: number }[] = [];
   private clouds: { obj: THREE.Object3D; sp: number }[] = [];
+  /** Palms and umbrellas on each side of the hall, hidden when they'd stand between a close camera and the room. */
+  private tall: { obj: THREE.Object3D; n: THREE.Vector3 }[] = [];
+  private look = new THREE.Vector3();
   private skyCanvas = document.createElement('canvas');
   private skyTex: THREE.CanvasTexture;
   private skyKey = '';
@@ -294,6 +297,12 @@ export class AquariumOutside {
     const rng = mulberry32(11);
     const k = new Kit();
     const ox = w + 0.3; // outer face of the hall's floor
+    const sides = { f: new Kit(), b: new Kit(), l: new Kit(), r: new Kit() };
+    const side = (x: number, z: number) => {
+      const dx = x < -ox ? -ox - x : x > ox ? x - ox : 0, dz = z < -0.3 ? -0.3 - z : z > d + 0.3 ? z - d - 0.3 : 0;
+      return dx > dz ? (x < 0 ? sides.l : sides.r) : z < d / 2 ? sides.b : sides.f;
+    };
+    const palmAt = (x: number, z: number, s: number) => palm(side(x, z), x, -0.06, z, rng, s);
 
     // the island: sand on top, wet sand sloping into the sea, surf along the shore
     const cx = -2, cz = d / 2 + 3.5, ax = w + 9.5, az = d / 2 + 8;
@@ -359,7 +368,7 @@ export class AquariumOutside {
     // palms and flowers either side of the path, and a sign for the Aquarium
     for (const sx of [-1, 1]) for (let z = d + B + 2.5; z < front - 2; z += 4 + rng() * 2) {
       const x = sx * (4.5 + rng() * (w - 5));
-      palm(k, x, -0.06, z, rng, 1 + rng() * 0.3);
+      palmAt(x, z, 1 + rng() * 0.3);
       bush(k, x + sx * 1.4, -0.06, z + 1.2, rng, 0.8, true);
     }
     k.with({ x: 2.4, z: d + B + 1.2, ry: -0.3 }, () => {
@@ -374,13 +383,13 @@ export class AquariumOutside {
 
     // the beach: palms, umbrellas, loungers, a sandcastle, rocks at the waterline
     const lx = -ox - B - 5;
-    for (let z = -1; z < d + 8; z += 3.4 + rng() * 2) palm(k, lx + (rng() - 0.5) * 1.6, -0.06, z, rng, 1.1 + rng() * 0.3);
-    for (let z = 2; z < d + 6; z += 3 + rng() * 2) palm(k, ox + B + 3.8 + rng() * 0.8, -0.06, z, rng, 1 + rng() * 0.3);
+    for (let z = -1; z < d + 8; z += 3.4 + rng() * 2) palmAt(lx + (rng() - 0.5) * 1.6, z, 1.1 + rng() * 0.3);
+    for (let z = 2; z < d + 6; z += 3 + rng() * 2) palmAt(ox + B + 3.8 + rng() * 0.8, z, 1 + rng() * 0.3);
     const brolly = ['#e4574b', '#3f9fb0', '#f2c14e', '#7a5a9c'];
     let bi = 0;
     for (let z = 4; z < d; z += 7) {
       const bx = lx - 2.2;
-      umbrella(k, bx, z, brolly[bi++ % brolly.length]);
+      umbrella(side(bx, z), bx, z, brolly[bi++ % brolly.length]);
       lounger(k, bx + 0.9, z + 0.4, -0.25, brolly[bi % brolly.length]);
     }
     k.with({ x: lx - 1.6, z: d + 4 }, () => {
@@ -409,6 +418,13 @@ export class AquariumOutside {
     });
     (this.seaU.uIsle.value as THREE.Vector4).set(cx, cz, ax - 0.5, az - 0.5);
     this.group.add(k.build({ castShadow: false, receiveShadow: false, material: this.mat }));
+    const normal = { f: [0, 1], b: [0, -1], l: [-1, 0], r: [1, 0] } as const;
+    for (const key of ['f', 'b', 'l', 'r'] as const) {
+      if (sides[key].empty) continue;
+      const obj = sides[key].build({ castShadow: false, receiveShadow: false, material: this.mat });
+      this.group.add(obj);
+      this.tall.push({ obj, n: new THREE.Vector3(normal[key][0], 0, normal[key][1]) });
+    }
 
     // the sea, out to the horizon
     const sea = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), new THREE.ShaderMaterial({ uniforms: this.seaU, vertexShader: seaVertex, fragmentShader: seaFragment, fog: true }));
@@ -463,8 +479,14 @@ export class AquariumOutside {
     this.mat.color.set('#ffffff').lerp(new THREE.Color('#3a4a78'), l.night * 0.8);
   }
 
-  update(dt: number) {
+  update(dt: number, camera?: THREE.Camera) {
     this.t += dt;
+    if (camera) {
+      // close in, the palms on the camera's side would hide the room: leave them out of the picture
+      camera.getWorldDirection(this.look);
+      const near = camera.position.y < 10;
+      for (const s of this.tall) s.obj.visible = !(near && s.n.dot(this.look) < -0.2);
+    }
     this.seaU.uTime.value = this.t;
     this.foamU.uTime.value = this.t;
     for (const b of this.boats) {
@@ -490,5 +512,6 @@ export class AquariumOutside {
     this.group.clear();
     this.boats = [];
     this.clouds = [];
+    this.tall = [];
   }
 }

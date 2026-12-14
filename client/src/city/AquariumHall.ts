@@ -688,7 +688,7 @@ export class AquariumHall {
   // ------------------------------------------------------------------ frame
   update(dt: number, camera: THREE.Camera, tanks: SaveData['tanks']) {
     this.t += dt;
-    this.outside.update(dt);
+    this.outside.update(dt, camera);
     // dollhouse cut-away: hide the walls between the camera and the room
     const look = new THREE.Vector3();
     camera.getWorldDirection(look);
