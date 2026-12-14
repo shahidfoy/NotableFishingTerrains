@@ -27,7 +27,8 @@ const info = await page.evaluate(async () => {
     for (const [i, j] of tiles()) { const r = s.place(type, i, j); if (r.ok) return d.structs[d.structs.length - 1]; }
     log.push('could not place ' + type); return null;
   };
-  for (const t of ['garden', 'market', 'sprinkler', 'collector']) place(t);
+  for (const t of ['workbench', 'smelter', 'garden', 'market', 'sprinkler']) place(t);
+  log.push('tiles ' + d.tiles.length);
   const aq = place('aquarium');
   const feeder = place('feeder');
   const harv = place('harvester');
