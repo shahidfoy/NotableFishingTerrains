@@ -1,0 +1,29 @@
+# Throwaway: screenshots of the walk-in aquarium for PR 59. Delete this branch after.
+name: aquarium screenshots
+on:
+  push:
+    branches: [claude/scratch-aquarium-screenshots]
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+        working-directory: client
+      - run: npm i --no-save playwright@1 && npx playwright install --with-deps chromium
+        working-directory: client
+      - run: (npx vite --port 5173 --strictPort > vite.log 2>&1 &) && sleep 6
+        working-directory: client
+      - run: node ../shots/take.mjs
+        working-directory: client
+      - if: always()
+        run: tail -50 client/vite.log || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aquarium-shots
+          path: shots/out
