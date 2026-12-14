@@ -1,8 +1,8 @@
-// Inside the Aquarium: a hall you walk around in, with one glass tank for every species in the game.
-// The species you have caught swim in theirs (in their own shape and colours, with the same body
-// motion as out in the sea); the ones still to find wait as dry, empty tanks with a "???" plaque.
-// Tanks run in journal order (fish, shellfish, cephalopods, ... ocean legends), and a coloured rug
-// under each section shows where one kind ends and the next begins.
+// Inside the Aquarium: a hall you walk around in, with a glass tank for every species you have
+// caught, swimming in its own shape and colours with the same body motion as out in the sea.
+// Tanks stand on a grid of floor cells. The player arranges them (Arrange in the hall's bar), and
+// where they put each one is saved (SaveData.tankPos); a new catch takes the first free spot in
+// journal order. A coloured rug under each tank shows its kind (fish, shellfish, ... legends).
 //
 // Rarer fish get more room: wide tanks for rare and epic species, two-by-two showcase tanks for
 // legendary and mythic ones. Every caught fish's tank can be dressed up (data/decor.ts): its sand,
@@ -23,6 +23,8 @@ import { clamp, damp, mulberry32 } from '../util/math';
 import { C, fishShape, pottedPlant } from './props';
 
 const COLS = 8;
+const SPARE_ROWS = 2; // empty rows kept at the front, room to move tanks into
+const MAX_ROWS = 24;
 const PITCH = 3.4; // tank centre to tank centre
 const TANK = 1.9; // footprint of a small tank and its plinth (bigger tanks span more cells)
 const PLINTH = 0.55;
@@ -49,6 +51,9 @@ export interface Tank {
   caught: boolean;
   x: number;
   z: number;
+  /** Floor cell of the tank's back-left corner. */
+  c: number;
+  r: number;
   size: TankSize;
   /** Half the tank's footprint across and deep, and its glass height. */
   hx: number;
@@ -84,8 +89,11 @@ export class AquariumHall {
   private gw = 0;
   private gh = 0;
   private t = 0;
-  /** Where each tank stands, by its place in the journal order (kept for restyling one tank). */
-  private slots: { x: number; z: number }[] = [];
+  /** Where each tank stands (floor cell of its back-left corner), by species. */
+  private slots = new Map<string, { c: number; r: number }>();
+  private rows = 0;
+  private gridLines: THREE.Object3D | null = null;
+  private selMark: THREE.Mesh | null = null;
 
   constructor() {
     this.scene.background = new THREE.Color('#0d2329');
@@ -97,16 +105,19 @@ export class AquariumHall {
 
   get halfWidth() { return this.w; }
   get depth() { return this.d; }
-  /** Tanks in journal order, packed COLS cells to a row (bigger tanks take more cells). */
+  /** Species in journal order. */
   static order() {
     return KIND_ORDER.flatMap((k) => SPECIES.filter((s) => s.kind === k));
   }
 
+  get cols() { return COLS; }
+
   /** (Re)build the hall for this save: which tanks hold fish, how big each catch was. */
   build(data: SaveData) {
     this.dispose();
-    const list = AquariumHall.order();
-    const rows = this.layout(list);
+    const list = AquariumHall.order().filter((s) => data.journal[s.id]);
+    const rows = this.layout(list, data.tankPos ?? {});
+    this.rows = rows;
     this.w = (COLS * PITCH) / 2 + MARGIN;
     this.d = MARGIN + rows * PITCH + ENTRY;
     this.spawn.set(0, 0, this.d - 1.3);
@@ -118,8 +129,8 @@ export class AquariumHall {
     for (let x = -this.w; x < this.w; x += 1.2) k.box(0.025, 0.012, this.d, '#24343b', { x, y: 0.006, z: this.d / 2 });
     for (let z = 0; z < this.d; z += 1.2) k.box(this.w * 2, 0.012, 0.025, '#24343b', { y: 0.006, z });
     const rugs = new Map<FishKind, { x0: number; x1: number; z0: number; z1: number }[]>();
-    list.forEach((s, n) => {
-      const { x, z } = this.slots[n];
+    list.forEach((s) => {
+      const { x, z } = this.centre(s);
       const sz = SIZE[TANK_SIZE[s.rarity]];
       const hw = (sz.cw * PITCH) / 2, hd = (sz.ch * PITCH) / 2;
       const r = rugs.get(s.kind) ?? [];
@@ -170,43 +181,116 @@ export class AquariumHall {
     }, new THREE.Vector3(0, 0, 1));
 
     // the tanks
-    list.forEach((s, n) => this.tanks.push(this.makeTank(s, n, data)));
+    list.forEach((s) => this.tanks.push(this.makeTank(s, data)));
+    // the floor grid, shown while arranging, and the marker under a picked-up tank
+    const gk = new Kit();
+    for (let c = 0; c <= COLS; c++) gk.box(0.05, 0.015, rows * PITCH, '#8fd3df', { x: -(COLS * PITCH) / 2 + c * PITCH, y: 0.045, z: MARGIN + (rows * PITCH) / 2 }, true);
+    for (let r = 0; r <= rows; r++) gk.box(COLS * PITCH, 0.015, 0.05, '#8fd3df', { y: 0.045, z: MARGIN + r * PITCH }, true);
+    this.gridLines = gk.build({ castShadow: false, receiveShadow: false });
+    this.gridLines.visible = false;
+    this.root.add(this.gridLines);
+    this.selMark = new THREE.Mesh(new THREE.BoxGeometry(1, 0.04, 1), new THREE.MeshBasicMaterial({ color: '#f2c14e', transparent: true, opacity: 0.85 }));
+    this.selMark.visible = false;
+    this.root.add(this.selMark);
     this.grid();
   }
 
-  /**
-   * Pack the tanks into rows of COLS cells, in journal order: each goes in the first gap it fits,
-   * so small tanks fill in beside the big ones. Sets each tank's centre; returns the rows used.
-   */
-  private layout(list: Species[]) {
-    const used: boolean[][] = [];
-    const free = (r: number, c: number) => !used[r]?.[c];
-    this.slots = list.map((s) => {
-      const { cw, ch } = SIZE[TANK_SIZE[s.rarity]];
-      for (let r = 0; ; r++) for (let c = 0; c + cw <= COLS; c++) {
-        let ok = true;
-        for (let a = 0; a < ch && ok; a++) for (let b = 0; b < cw && ok; b++) ok = free(r + a, c + b);
-        if (!ok) continue;
-        for (let a = 0; a < ch; a++) for (let b = 0; b < cw; b++) (used[r + a] ??= [])[c + b] = true;
-        return { x: -(COLS * PITCH) / 2 + (c + cw / 2) * PITCH, z: MARGIN + (r + ch / 2) * PITCH };
-      }
-    });
-    return used.length;
+  /** Cells a species' tank takes across and deep. */
+  static span(s: Species) {
+    const { cw, ch } = SIZE[TANK_SIZE[s.rarity]];
+    return { cw, ch };
   }
 
-  /** Rebuild one tank in place, after its decorations change (or it gets its first fish). */
+  private centre(s: Species) {
+    const { c, r } = this.slots.get(s.id)!;
+    const { cw, ch } = AquariumHall.span(s);
+    return { x: -(COLS * PITCH) / 2 + (c + cw / 2) * PITCH, z: MARGIN + (r + ch / 2) * PITCH };
+  }
+
+  /**
+   * Where every tank stands: saved spots first (where they still fit), then each tank without one
+   * takes the first free gap in journal order, so small tanks fill in beside the big ones.
+   * Returns the rows the hall needs, with a couple spare at the front to move tanks into.
+   */
+  private layout(list: Species[], saved: Record<string, [number, number]>) {
+    const used: boolean[][] = [];
+    const fits = (c: number, r: number, cw: number, ch: number) => {
+      if (c < 0 || r < 0 || c + cw > COLS || r + ch > MAX_ROWS) return false;
+      for (let a = 0; a < ch; a++) for (let b = 0; b < cw; b++) if (used[r + a]?.[c + b]) return false;
+      return true;
+    };
+    const take = (s: Species, c: number, r: number) => {
+      const { cw, ch } = AquariumHall.span(s);
+      for (let a = 0; a < ch; a++) for (let b = 0; b < cw; b++) (used[r + a] ??= [])[c + b] = true;
+      this.slots.set(s.id, { c, r });
+    };
+    this.slots.clear();
+    const later: Species[] = [];
+    for (const s of list) {
+      const p = saved[s.id];
+      const { cw, ch } = AquariumHall.span(s);
+      if (p && fits(p[0], p[1], cw, ch)) take(s, p[0], p[1]);
+      else later.push(s);
+    }
+    for (const s of later) {
+      const { cw, ch } = AquariumHall.span(s);
+      search: for (let r = 0; r < MAX_ROWS; r++) for (let c = 0; c + cw <= COLS; c++) if (fits(c, r, cw, ch)) {
+        take(s, c, r);
+        break search;
+      }
+    }
+    return Math.min(MAX_ROWS, Math.max(3, used.length + SPARE_ROWS));
+  }
+
+  /** Every tank's spot (back-left floor cell), to save. */
+  positions(): Record<string, [number, number]> {
+    return Object.fromEntries([...this.slots].map(([id, p]) => [id, [p.c, p.r]]));
+  }
+
+  /** The spot a tank would take if dropped centred on this floor point. */
+  spotAt(s: Species, x: number, z: number) {
+    const { cw, ch } = AquariumHall.span(s);
+    return { c: Math.round((x + (COLS * PITCH) / 2) / PITCH - cw / 2), r: Math.round((z - MARGIN) / PITCH - ch / 2) };
+  }
+
+  /** Could this species' tank stand at (c, r), ignoring where it stands now? */
+  canPlace(s: Species, c: number, r: number) {
+    const { cw, ch } = AquariumHall.span(s);
+    if (c < 0 || r < 0 || c + cw > COLS || r + ch > this.rows) return false;
+    for (const t of this.tanks) {
+      if (t.species.id === s.id) continue;
+      const o = AquariumHall.span(t.species);
+      if (c < t.c + o.cw && t.c < c + cw && r < t.r + o.ch && t.r < r + ch) return false;
+    }
+    return true;
+  }
+
+  /** Arranging: show the floor grid, and mark the tank picked up (null: none). */
+  arranging(on: boolean, picked: string | null = null) {
+    if (this.gridLines) this.gridLines.visible = on;
+    const t = picked ? this.tanks.find((k) => k.species.id === picked) : undefined;
+    if (!this.selMark) return;
+    this.selMark.visible = on && !!t;
+    if (t) {
+      this.selMark.scale.set(t.hx * 2 + 0.5, 1, t.hz * 2 + 0.5);
+      this.selMark.position.set(t.x, 0.04, t.z);
+    }
+  }
+
+  /** Rebuild one tank in place, after its decorations change. */
   restyle(speciesId: string, data: SaveData) {
     const n = this.tanks.findIndex((t) => t.species.id === speciesId);
     if (n < 0) return;
     const old = this.tanks[n];
     this.root.remove(old.group);
     disposeTree(old.group);
-    this.tanks[n] = this.makeTank(old.species, n, data);
+    this.tanks[n] = this.makeTank(old.species, data);
   }
 
-  private makeTank(s: Species, n: number, data: SaveData): Tank {
-    const { x, z } = this.slots[n];
-    const rng = mulberry32(7 + n * 131);
+  private makeTank(s: Species, data: SaveData): Tank {
+    const { x, z } = this.centre(s);
+    const { c, r } = this.slots.get(s.id)!;
+    const rng = mulberry32(7 + SPECIES.indexOf(s) * 131);
     const entry = data.journal[s.id];
     const caught = !!entry;
     const size = TANK_SIZE[s.rarity];
@@ -273,7 +357,7 @@ export class AquariumHall {
     g.add(glass);
 
     const tank: Tank = {
-      species: s, caught, x, z, size, hx: TW / 2, hz: TD / 2, glassH: GH, group: g, scale: 1,
+      species: s, caught, x, z, c, r, size, hx: TW / 2, hz: TD / 2, glassH: GH, group: g, scale: 1,
       a: rng() * Math.PI * 2, rx: 0.4, rz: 0.4, dir: rng() < 0.5 ? 1 : -1, y: y0 + GH / 2, hunger: 0, color: new THREE.Color(s.color),
     };
     if (caught) this.addFish(tank, entry.best, y0, dims.grow);
@@ -433,7 +517,7 @@ export class AquariumHall {
     return this.tanks.map((t) => t.group);
   }
 
-  /** Name tags for the tanks near you: the species (or ???), and whether it is hungry. */
+  /** Name tags for the tanks near you: the species, and whether it is hungry. */
   tags(p: THREE.Vector3, tanks: SaveData['tanks'], range = 5.2) {
     return this.tanks
       .filter((t) => Math.hypot(t.x - p.x, t.z - p.z) < range)
@@ -483,6 +567,8 @@ export class AquariumHall {
     disposeTree(this.root);
     this.root.clear();
     this.tanks = [];
+    this.gridLines = null;
+    this.selMark = null;
     this.walls = [];
   }
 }
