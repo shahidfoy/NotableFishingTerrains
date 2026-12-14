@@ -246,9 +246,11 @@ export class AquariumHall {
     if (prop) k.with({ x: -iw * 0.22, y: y0 + 0.12, z: -id / 2 + 0.42 * Math.min(1.6, TD / TANK), s: Math.min(TW, TD) / TANK }, () => centrepiece(k, prop.id, rng));
     // frame: corner posts and rims (the glass itself is a separate see-through box)
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) k.box(0.06, GH, 0.06, '#9fb9bd', { x: (sx * TW) / 2 - sx * 0.03, y: y0 + GH / 2, z: (sz * TD) / 2 - sz * 0.03 });
-    k.box(TW, 0.08, TD, C.metalDark, { y: y0 + GH + 0.04 });
-    // a strip light on the lid, in the tank's light colour: lit for caught tanks
-    k.box(TW * 0.7, 0.05, 0.12, light ? light.color : '#5a6467', { y: y0 + GH + 0.1 }, caught);
+    // an open rim (a solid lid would hide the tank from the diorama camera above)
+    for (const sx of [-1, 1]) k.box(0.08, 0.08, TD, C.metalDark, { x: sx * (TW / 2 - 0.04), y: y0 + GH + 0.04 });
+    for (const sz of [-1, 1]) k.box(TW, 0.08, 0.08, C.metalDark, { z: sz * (TD / 2 - 0.04), y: y0 + GH + 0.04 });
+    // a light bar along the back rim, in the tank's light colour: lit for caught tanks
+    k.box(TW * 0.8, 0.07, 0.14, light ? light.color : '#5a6467', { y: y0 + GH + 0.1, z: -TD / 2 + 0.1 }, caught);
     g.add(k.build({ castShadow: false, receiveShadow: false }));
 
     // water (caught) or bare glass (empty)
