@@ -19,14 +19,15 @@ import type { CatchInfo, FightView } from '../fishing/Fishing';
 import { AccountView, GramShop, RewardsView, ShopProduct, ShopStage } from '../shop/GramShop';
 import { Store } from '../state/Store';
 import { fedFor } from '../city/AquariumHall';
-import { DECOR, DECOR_SLOT_NAME, DecorSlot, TANK_SIZE, TANK_SIZE_NAME } from '../data/decor';
+import { DECOR, DECOR_SLOT_NAME, DecorSlot, SHARED_MAX, SPACE, TANK_SIZE, TANK_SIZE_NAME, TankSize, sharedSize } from '../data/decor';
+import { HALL_ITEMS } from '../data/hallItems';
 import { backButton } from '../telegram';
 import { speciesArt } from './fishArt';
 import { icon } from './icons';
 import { Joystick } from './Joystick';
 
 export type Mode = 'play' | 'build' | 'sail';
-export type SheetKind = 'shop' | 'bag' | 'journal' | 'tile' | 'expand' | 'struct' | 'bed' | 'craft' | 'smelter' | 'tackle' | 'smoke' | 'help' | 'hats' | 'boathouse' | 'crew' | 'tank' | 'feed' | 'decor';
+export type SheetKind = 'shop' | 'bag' | 'journal' | 'tile' | 'expand' | 'struct' | 'bed' | 'craft' | 'smelter' | 'tackle' | 'smoke' | 'help' | 'hats' | 'boathouse' | 'crew' | 'tank' | 'feed' | 'decor' | 'combine' | 'hallitems';
 
 /** What the sea controls show while sailing. */
 export interface SeaView {
@@ -218,6 +219,8 @@ export class Hud {
         <div class="hallbar hidden">
           <button class="seabtn" data-act="leaveAquarium"><i class="ic">${icon.home}</i><span>Leave</span></button>
           <button class="seabtn" data-act="arrangeTanks"><i class="ic">${icon.hammer}</i><span data-arrangelbl>Arrange</span></button>
+          <button class="seabtn arrangeonly" data-act="open" data-arg="hallitems"><i class="ic">${icon.shop}</i><span>Add items</span></button>
+          <button class="seabtn putaway hidden" data-act="putAway"><i class="ic">${icon.bag}</i><span>Put away</span></button>
           <button class="seabtn feedonly" data-act="open" data-arg="feed"><i class="ic">${icon.crop('#f08a2c')}</i><span>Fish food <b data-food>0</b></span></button>
           <button class="seabtn auto feedonly" data-act="feedAll"><i class="ic">${icon.fish('#e0705a')}</i><span>Feed hungry <b data-hungry>0</b></span></button>
         </div>
@@ -421,13 +424,16 @@ export class Hud {
   setInside(on: boolean) {
     this.el.classList.toggle('inside', on);
     if (!on) this.setArranging(false);
+    this.stick.reset();
     this.q('.hallbar').classList.toggle('hidden', !on);
     this.refresh();
   }
 
-  /** Arranging tanks in the hall: the Arrange button reads Done, and the feeding buttons step aside. */
-  setArranging(on: boolean) {
+  /** Arranging tanks in the hall: the Arrange button reads Done, and the feeding buttons step aside
+   * for Add items (and Put away, while an item is picked up). */
+  setArranging(on: boolean, itemPicked = false) {
     this.el.classList.toggle('arranging', on);
+    this.q('.putaway').classList.toggle('hidden', !on || !itemPicked);
     this.q('[data-arrangelbl]').textContent = on ? 'Done' : 'Arrange';
     if (on) this.closeSheet();
   }
@@ -797,6 +803,8 @@ export class Hud {
       tank: () => this.tankHtml(),
       feed: () => ['Fish food', this.feedHtml()],
       decor: () => this.decorHtml(),
+      combine: () => this.combineHtml(),
+      hallitems: () => ['Add to the hall', this.hallItemsHtml()],
     };
     if (!this.open) return;
     const [title, body] = views[this.open]();
@@ -1060,15 +1068,16 @@ export class Hud {
     }).join('') + '<p class="note">The finest sails and figureheads can only be earned by landing the ocean legends and dragons.</p>';
   }
 
-  /** One tank, looked at up close: who lives in it, and how hungry they are. */
-  private tankHtml(): [string, string] {
-    const s = this.ctx.id ? SPECIES_BY_ID[this.ctx.id] : undefined;
-    if (!s) return ['', ''];
+  /** The size of a tank (one species, or a shared tank sized to the room its creatures take). */
+  private tankSizeOf(key: string): TankSize {
+    const st = this.store;
+    if (!key.startsWith('s:')) return TANK_SIZE[SPECIES_BY_ID[key].rarity];
+    return sharedSize(st.spaceOf(st.membersOf(key))) ?? 'grand';
+  }
+
+  /** Who lives in a tank, as one row each: how long they stay fed, and feeding them. */
+  private residentRow(s: Species, shared: boolean) {
     const e = this.store.data.journal[s.id];
-    if (!e) {
-      return ['Empty tank', `<div class="jcard unknown tankcard"><div class="fishart">${art(s)}</div><b>???</b><small style="color:${RARITY_COLOR[s.rarity]}">${s.rarity} ${KIND_NAME[s.kind].toLowerCase()}</small></div>
-        <p class="note">This tank is waiting for its first resident. Where to look: ${requirement(s)}.</p>`];
-    }
     const left = this.store.data.tanks[s.id] ?? 0;
     const pct = Math.round((left / FEED_SECONDS) * 100);
     const food = this.store.data.food;
@@ -1076,37 +1085,99 @@ export class Hud {
     const btn = !feedable ? '<span class="max">Not hungry yet</span>'
       : food >= 1 ? `<button class="btn buy" data-act="feed" data-arg="${s.id}">Feed · 1 food</button>`
         : '<button class="btn" data-act="open" data-arg="feed">Get fish food</button>';
+    const out = shared ? `<button class="btn" data-act="leaveTank" data-arg="${s.id}">Own tank</button>` : '';
+    return `<div class="row"><span class="rowart">${art(s)}</span><div class="grow"><b>${s.name}</b><small style="color:${RARITY_COLOR[s.rarity]}">${s.rarity} · caught ×${e?.n ?? 0} · best ${e?.best ?? 0}cm</small><small>${fedFor(left)}</small>
+      <div class="bar prog"><i style="width:${pct}%"></i></div></div>${btn}${out}</div>`;
+  }
+
+  /** One tank, looked at up close: who lives in it, how hungry they are, its look and who could share it. */
+  private tankHtml(): [string, string] {
+    const key = this.ctx.id ?? '';
     const st = this.store;
-    const looks = (['sand', 'prop', 'light'] as DecorSlot[]).map((k) => st.decorOf(s.id, k)).filter((x): x is string => !!x).map((x) => DECOR.find((d) => d.id === x)!.name);
-    return [s.name, `<div class="jcard tankcard" style="--rar:${RARITY_COLOR[s.rarity]}"><div class="fishart">${art(s)}</div><b>${s.name}</b><small>${s.rarity} ${KIND_NAME[s.kind].toLowerCase()}</small><small>caught ×${e.n} · best ${e.best}cm</small></div>
-      <div class="row"><i class="ic big">${icon.fish(left > 0 ? '#3f9d6a' : '#e0455f')}</i><div class="grow"><b>${fedFor(left)}</b><small>One portion of fish food keeps a tank fed for ${FEED_SECONDS / 3600} hours. Only fed tanks add to the Aquarium's luck. You have ${fmt(food)} food.</small>
-        <div class="bar prog"><i style="width:${pct}%"></i></div></div>${btn}</div>
-      <div class="row"><span class="swatch" style="background:${st.decorOf(s.id, 'light') === 'day' ? '#5fc0cf' : DECOR.find((d) => d.id === st.decorOf(s.id, 'light'))!.color}"></span><div class="grow"><b>${TANK_SIZE_NAME[TANK_SIZE[s.rarity]]}</b><small>${looks.join(' · ')}</small></div><button class="btn" data-act="openDecor" data-arg="${s.id}">Decorate</button></div>`];
+    if (!st.isTank(key)) return ['', ''];
+    const members = st.membersOf(key).map((id) => SPECIES_BY_ID[id]).filter((m): m is Species => !!m);
+    const shared = key.startsWith('s:');
+    const s = members[0];
+    const light = st.decorOf(key, 'light');
+    const looks = (['sand', 'prop', 'light'] as DecorSlot[]).map((k) => st.decorOf(key, k)).filter((x): x is string => !!x).map((x) => DECOR.find((d) => d.id === x)!.name);
+    const size = this.tankSizeOf(key);
+    const head = shared
+      ? `<p class="note">${members.length} creatures share this ${TANK_SIZE_NAME[size].toLowerCase()} (room used ${st.spaceOf(members.map((m) => m.id))} of ${SHARED_MAX}). Each one still needs its own portion of food.</p>`
+      : `<div class="jcard tankcard" style="--rar:${RARITY_COLOR[s.rarity]}"><div class="fishart">${art(s)}</div><b>${s.name}</b><small>${s.rarity} ${KIND_NAME[s.kind].toLowerCase()}</small></div>`;
+    const rows = members.map((m) => this.residentRow(m, shared)).join('');
+    const share = `<div class="row"><i class="ic big">${icon.fish('#5fc0cf')}</i><div class="grow"><b>${shared ? 'Add a creature' : 'Share a tank'}</b><small>${shared ? 'Move another creature in, if there is room' : 'Put this one in with others, in one bigger tank'}</small></div><button class="btn" data-act="openCombine" data-arg="${key}">${shared ? 'Add' : 'Share'}</button></div>`;
+    const deco = `<div class="row"><span class="swatch" style="background:${light === 'day' ? '#5fc0cf' : DECOR.find((d) => d.id === light)!.color}"></span><div class="grow"><b>${TANK_SIZE_NAME[size]}</b><small>${looks.join(' · ')}</small></div><button class="btn" data-act="openDecor" data-arg="${key}">Decorate</button></div>`;
+    const title = shared ? (members.length === 2 ? `${members[0].name} & ${members[1].name}` : 'Shared tank') : s.name;
+    return [title, head + rows + share + deco + `<p class="note">One portion of fish food keeps a creature fed for ${FEED_SECONDS / 3600} hours. Only fed creatures add to the Aquarium's luck. You have ${fmt(st.data.food)} food.</p>`];
+  }
+
+  /** Who can share a tank: creatures to move into this one, or shared tanks this one could join. */
+  private combineHtml(): [string, string] {
+    const key = this.ctx.id ?? '';
+    const st = this.store;
+    if (!st.isTank(key)) return ['', ''];
+    const shared = key.startsWith('s:');
+    const used = st.spaceOf(st.membersOf(key));
+    const row = (s: Species, btn: string, note: string) =>
+      `<div class="row"><span class="rowart">${art(s)}</span><div class="grow"><b>${s.name}</b><small style="color:${RARITY_COLOR[s.rarity]}">${s.rarity} · takes ${SPACE[s.rarity]} room</small>${note ? `<small>${note}</small>` : ''}</div>${btn}</div>`;
+    const singles = SPECIES.filter((s) => s.id !== key && st.isTank(s.id));
+    const fits = singles.filter((s) => st.canJoin(key, s.id));
+    const into = fits.map((s) => {
+      const size = sharedSize(used + SPACE[s.rarity])!;
+      return row(s, `<button class="btn buy" data-act="joinTank" data-arg="${key}|${s.id}">Move in</button>`, `Makes a ${TANK_SIZE_NAME[size].toLowerCase()}`);
+    }).join('');
+    // a fish with its own tank could also join a shared tank that is already standing
+    const join = shared ? '' : Object.keys(st.data.shared).map((sid) => `s:${sid}`).filter((k) => st.canJoin(k, key)).map((k) => {
+      const names = st.membersOf(k).map((id) => SPECIES_BY_ID[id]?.name).filter(Boolean).join(', ');
+      return `<div class="row"><i class="ic big">${icon.fish('#5fc0cf')}</i><div class="grow"><b>Shared tank</b><small>${names}</small></div><button class="btn buy" data-act="joinTank" data-arg="${k}|${key}">Join</button></div>`;
+    }).join('');
+    const tooBig = singles.length - fits.length;
+    const title = shared ? 'Add to the shared tank' : `Share with ${SPECIES_BY_ID[key].name}`;
+    const intro = `<p class="note">Creatures that share a tank swim together in one bigger tank (room used now: ${used} of ${SHARED_MAX}). Common and uncommon fish take 1 room, rare and epic 2, legendary and mythic 4.</p>`;
+    return [title, intro + (join ? `<h2 class="gram-h">Join a shared tank</h2>${join}` : '')
+      + `<h2 class="gram-h">${shared ? 'Move in' : 'Move in with it'}</h2>`
+      + (into || '<p class="note">No one else fits. Catch more fish, or take someone out of a shared tank first.</p>')
+      + (tooBig ? `<p class="note">${tooBig} more ${tooBig === 1 ? 'is' : 'are'} too big to fit in this tank.</p>` : '')];
+  }
+
+  /** Landmarks and items for the hall: unlocked ones are free to put out; locked ones say how to earn them. */
+  private hallItemsHtml() {
+    const st = this.store, d = st.data;
+    return HALL_ITEMS.map((x) => {
+      const open = x.unlocked(d);
+      const n = st.hallItemCount(x.id);
+      const btn = !open ? `<small class="need">🔒 ${x.how}</small>`
+        : n >= x.max ? '<span class="max">In the hall</span>'
+          : `<button class="btn buy" data-act="placeItem" data-arg="${x.id}">Place</button>`;
+      const count = x.max > 1 && n ? ` · ${n} of ${x.max} out` : '';
+      return `<div class="row ${open ? '' : 'dim'}"><div class="grow"><b>${x.name}</b><small>${x.info}${x.cw > 1 ? ' · takes 2 spaces' : ''}${count}</small></div>${btn}</div>`;
+    }).join('') + '<p class="note">Landmarks unlock as you play and are free to put out. To move one or put it away, tap it while arranging.</p>';
   }
 
   /** Dressing up one tank: sand, a centrepiece and the light, bought once and used in any tank. */
   private decorHtml(): [string, string] {
-    const s = this.ctx.id ? SPECIES_BY_ID[this.ctx.id] : undefined;
-    if (!s || !this.store.data.journal[s.id]) return ['', ''];
+    const key = this.ctx.id ?? '';
     const st = this.store;
+    if (!st.isTank(key)) return ['', ''];
     const slots: DecorSlot[] = ['sand', 'prop', 'light'];
     const body = slots.map((slot) => {
-      const inUse = st.decorOf(s.id, slot);
-      const row = (id: string | null, name: string, info: string, color: string, btn: string) =>
+      const inUse = st.decorOf(key, slot);
+      const row = (name: string, info: string, color: string, btn: string) =>
         `<div class="row"><span class="swatch" style="background:${color}"></span><div class="grow"><b>${name}</b><small>${info}</small></div>${btn}</div>`;
-      const none = slot === 'prop' ? row(null, 'Nothing', 'Just sand, a rock and some weed', 'transparent',
-        inUse === null ? '<span class="max">In use</span>' : `<button class="btn" data-act="useDecor" data-arg="${s.id}:prop:">Use</button>`) : '';
+      const none = slot === 'prop' ? row('Nothing', 'Just sand, a rock and some weed', 'transparent',
+        inUse === null ? '<span class="max">In use</span>' : `<button class="btn" data-act="useDecor" data-arg="${key}|prop|">Use</button>`) : '';
       const rows = DECOR.filter((d) => d.slot === slot).map((d) => {
         const owned = st.ownsDecor(d.id);
         const btn = inUse === d.id ? '<span class="max">In use</span>'
-          : owned ? `<button class="btn" data-act="useDecor" data-arg="${s.id}:${slot}:${d.id}">Use</button>`
-          : d.cost ? `<button class="btn buy" data-act="buyDecor" data-arg="${s.id}:${d.id}" ${st.canAfford(d.cost) ? '' : 'disabled'}>${this.chips(d.cost)}</button>`
+          : owned ? `<button class="btn" data-act="useDecor" data-arg="${key}|${slot}|${d.id}">Use</button>`
+          : d.cost ? `<button class="btn buy" data-act="buyDecor" data-arg="${key}|${d.id}" ${st.canAfford(d.cost) ? '' : 'disabled'}>${this.chips(d.cost)}</button>`
           : '<button class="btn buy" data-act="gramShop">GRAM shop</button>';
-        return row(d.id, d.name, d.gram && !owned ? `${d.info} · GRAM set` : d.info, d.color, btn);
+        return row(d.name, d.gram && !owned ? `${d.info} · GRAM set` : d.info, d.color, btn);
       });
       return `<h2 class="gram-h">${DECOR_SLOT_NAME[slot]}</h2>` + none + rows.join('');
     }).join('');
-    return [`${s.name}'s tank`, body + '<p class="note">Buy a decoration once and use it in as many tanks as you like. The Abyss and Royal Reef sets are sold in the GRAM shop.</p>'];
+    const name = key.startsWith('s:') ? 'The shared tank' : `${SPECIES_BY_ID[key].name}'s tank`;
+    return [name, body + '<p class="note">Buy a decoration once and use it in as many tanks as you like. The Abyss and Royal Reef sets are sold in the GRAM shop.</p>'];
   }
 
   /** Grinding crops into fish food, feeding every tank, and what the Fish Feeder is doing. */
