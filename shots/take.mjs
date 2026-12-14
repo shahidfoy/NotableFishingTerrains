@@ -17,6 +17,7 @@ await wait(2500);
 const info = await page.evaluate(async () => {
   const g = window.game, s = g.store, d = s.data;
   const C = await import('/src/data/content.ts');
+  const C2 = await import('/src/data/decor.ts');
   d.coins = 1e7;
   for (const m of Object.keys(d.mats)) d.mats[m] = 5000;
   const log = [];
@@ -45,11 +46,26 @@ const info = await page.evaluate(async () => {
     d.journal[x.id] = { n: 1 + (k % 5), best: 40 + k * 3 };
     d.tanks[x.id] = k % 7 === 2 ? 0 : (k % 3 + 1) * 2400;
   });
+  d.decor = C2.DECOR.map((x) => x.id);
+  const caughtIds = Object.keys(d.journal);
+  const bySpecies = Object.fromEntries(sp.map((x) => [x.id, x]));
+  const big = caughtIds.filter((id) => ['legendary', 'mythic'].includes(bySpecies[id].rarity));
+  const wide = caughtIds.filter((id) => ['rare', 'epic'].includes(bySpecies[id].rarity));
+  const looks = [
+    { sand: 'abysssand', prop: 'vent', light: 'abyssglow' },
+    { sand: 'pearlsand', prop: 'palace', light: 'golden' },
+    { sand: 'coralsand', prop: 'coral', light: 'neon' },
+    { sand: 'volcanic', prop: 'wreck', light: 'moon' },
+    { prop: 'castle', light: 'sunset' },
+    { sand: 'pebbles', prop: 'chest' },
+  ];
+  d.tankLook = {};
+  [...big, ...wide].slice(0, 14).forEach((id, n) => { d.tankLook[id] = looks[n % looks.length]; });
   d.food = 14;
   d.crops = { radish: 6, carrot: 3 };
   d.seeds = { radish: 5, carrot: 4 };
   s.emit();
-  return { log, aq: aq && [aq.i, aq.j], feeder: feeder && [feeder.i, feeder.j], harv: harv && [harv.i, harv.j], caught: Object.keys(d.journal).length, species: sp.length, hungry: s.hungry.map((x) => x.id) };
+  return { big, wide: wide.length, log, aq: aq && [aq.i, aq.j], feeder: feeder && [feeder.i, feeder.j], harv: harv && [harv.i, harv.j], caught: Object.keys(d.journal).length, species: sp.length, hungry: s.hungry.map((x) => x.id) };
 });
 console.log(JSON.stringify(info));
 await wait(1500);
@@ -75,37 +91,34 @@ await page.evaluate(() => { const g = window.game; g.rig.frame(g.player.position
 await wait(1500);
 await shot('3-hall-wide');
 
-// 4. a caught fish's tank card, 5. a hungry tank, 6. an empty tank, 7. the fish food sheet
-const ids = await page.evaluate(() => {
-  const g = window.game, d = g.store.data;
-  const t = g.hall.tanks;
-  return {
-    fed: t.find((k) => k.caught && d.tanks[k.species.id] > 0)?.species.id,
-    hungry: t.find((k) => k.caught && !(d.tanks[k.species.id] > 0))?.species.id,
-    empty: t.find((k) => !k.caught)?.species.id,
-  };
-});
-console.log(JSON.stringify(ids));
-for (const [n, id] of [['4-tank-fed', ids.fed], ['5-tank-hungry', ids.hungry], ['6-tank-empty', ids.empty]]) {
+// 4. a showcase tank up close, 5. its tank card, 6. the Decorate sheet
+const big = info.big[0], big2 = info.big[1];
+for (const [n, id] of [['4-showcase', big], ['5-showcase-2', big2]]) {
   if (!id) continue;
   await page.evaluate((id) => {
     const g = window.game;
+    g.hud.closeSheet();
     const t = g.hall.tanks.find((k) => k.species.id === id);
-    g.player.position.set(t.x, 0, t.z + 2.2);
-    g.rig.frame(g.player.position.clone(), 5.5, true);
-    g.hud.openSheet('tank', { id });
+    g.player.position.set(t.x, 0, t.z + t.hz + 1.2);
+    g.rig.frame(new g.player.position.constructor(t.x, 0.6, t.z), 6, true);
   }, id);
-  await wait(1800);
+  await wait(2500);
   await shot(n);
 }
-await page.evaluate(() => window.game.hud.openSheet('feed'));
-await wait(1200);
-await shot('7-fish-food');
+await page.evaluate((id) => window.game.hud.openSheet('tank', { id }), big);
+await wait(1500);
+await shot('6-tank-card');
+await page.evaluate((id) => window.game.hud.openSheet('decor', { id }), big);
+await wait(1500);
+await shot('7-decorate');
+await page.evaluate(() => { const el = document.querySelector('.sheet .body'); if (el) el.scrollTop = 99999; });
+await wait(800);
+await shot('7b-decorate-light');
 
 // 8. desktop size view of the hall
 await page.evaluate(() => window.game.hud.closeSheet());
 await page.setViewportSize({ width: 1280, height: 800 });
-await page.evaluate(() => { const g = window.game; g.player.position.set(0, 0, g.hall.spawn.z - 2); g.rig.frame(g.player.position.clone(), 12, true); });
+await page.evaluate(() => { const g = window.game; g.player.position.set(0, 0, g.hall.spawn.z - 2); g.rig.frame(g.player.position.clone(), 15, true); });
 await wait(2000);
 await shot('8-hall-desktop');
 

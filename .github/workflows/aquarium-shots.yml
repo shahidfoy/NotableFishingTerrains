@@ -16,6 +16,9 @@ jobs:
           node-version: 22
       - run: npm ci
         working-directory: client
+      - name: Server tests (the GRAM catalog changed)
+        run: npm ci && npm test
+        working-directory: server
       - run: npm i --no-save playwright@1 && npx playwright install --with-deps chromium
         working-directory: client
       - run: (npx vite --port 5173 --strictPort > vite.log 2>&1 &) && sleep 6
