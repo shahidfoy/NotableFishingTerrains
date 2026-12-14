@@ -498,11 +498,13 @@ export class AquariumHall {
     g.userData.piece = p.key;
     const k = new Kit();
     const w = p.cw * PITCH - (PITCH - TANK), d = p.ch * PITCH - (PITCH - TANK);
-    hallItemModel(k, p.def!.id, w, d, mulberry32(p.uid!.length * 977 + p.uid!.charCodeAt(0)));
+    // models are drawn about life size; shown a bit larger so they hold their own beside the tanks
+    const sc = p.def!.id === 'whale' ? 1.2 : 1.4;
+    k.with({ s: sc }, () => hallItemModel(k, p.def!.id, w / sc, d / sc, mulberry32(p.uid!.length * 977 + p.uid!.charCodeAt(0))));
     g.add(k.build({ castShadow: false, receiveShadow: false }));
     this.root.add(g);
     // most items stand smaller than their cell, so the player can walk closer round them
-    const fill = p.def!.id === 'whale' ? 0.9 : 0.62;
+    const fill = p.def!.id === 'whale' ? 0.92 : 0.75;
     return { key: p.key, uid: p.uid!, def: p.def!, x, z, c, r, hx: (w / 2) * fill, hz: (d / 2) * fill, group: g };
   }
 
@@ -884,7 +886,7 @@ function hallItemModel(k: Kit, id: string, w: number, d: number, rng: () => numb
     }
     case 'whale': {
       const bone = '#ece3cf';
-      const len = Math.min(w * 0.85, 4.4);
+      const len = Math.min(w * 0.9, 4.4);
       for (const x of [-len * 0.3, len * 0.3]) {
         k.box(0.5, 0.18, 0.5, '#4a3426', { x, y: 0.09 });
         k.cyl(0.05, 0.05, 0.9, C.metalDark, { x, y: 0.55 }, 6);
