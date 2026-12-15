@@ -13,7 +13,7 @@
   "dependencies": {
     "@pixiv/three-vrm": "^3.5.5",
     "@tamamo/sdk": "^1.4.0",
-    "@tonconnect/ui": "^5.0.1",
+    "@tonconnect/ui": "^6.2.1",
     "three": "^0.186.1"
   },
   "devDependencies": {
