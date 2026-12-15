@@ -77,5 +77,13 @@ function badTags(html) {
   return [...bad];
 }
 
-/** Telegram counts the text after entities are parsed: tags do not count, &amp; is one character. */
-const visibleLength = (html) => html.replace(/<[^>]+>/g, '').replace(/&(amp|lt|gt|quot);/g, '_').length;
+/**
+ * Telegram counts the text after entities are parsed: tags do not count, &amp; is one character.
+ * Counted, not stripped: this only measures the text, it never cleans HTML for sending.
+ */
+function visibleLength(html) {
+  let length = html.length;
+  // one pass, left to right, so an entity inside a tag (an href's &amp;) goes with its tag
+  for (const [token] of html.matchAll(/<[^>]+>|&(?:amp|lt|gt|quot);/g)) length -= token.startsWith('<') ? token.length : token.length - 1;
+  return length;
+}

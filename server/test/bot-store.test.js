@@ -124,5 +124,28 @@ for (const [name, open] of Object.entries(implementations)) {
   });
 }
 
+test('file bot store: ids like __proto__ are ordinary keys and never reach Object.prototype', async () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'nft-botstore-')), 'bot.json');
+  const store = new FileBotStore(file);
+  for (const id of ['__proto__', 'constructor']) {
+    await store.upsertUser({ id, firstName: 'Eve', started: true });
+    await store.setPrefs(id, { news: false });
+    await store.markBlocked(id);
+    assert.deepEqual(await store.recordAchievements(id, ['__proto__', 'first-catch']), ['__proto__', 'first-catch']);
+    assert.deepEqual(await store.recordAchievements(id, ['__proto__']), [], 'recorded once');
+    assert.equal(await store.claimBroadcast(id, 60_000) !== null, true);
+  }
+  for (const key of ['started', 'news', 'blockedAt', 'firstName', 'first-catch', 'cursor']) {
+    assert.equal(key in {}, false, `Object.prototype.${key} must not exist`);
+  }
+
+  // and they survive a restart as the same ordinary entries
+  const reopened = new FileBotStore(file);
+  assert.equal((await reopened.getUser('__proto__')).firstName, 'Eve');
+  assert.deepEqual((await reopened.achievementsFor('constructor')).map((a) => a.id).sort(), ['__proto__', 'first-catch']);
+  assert.deepEqual(await reopened.recordAchievements('__proto__', ['first-catch']), []);
+  assert.equal(await reopened.getUser('toString'), null);
+});
+
 const pick = ({ id, firstName, started, canWrite, news, achievementAlerts, blockedAt }) =>
   ({ id, firstName, started, canWrite, news, achievementAlerts, blockedAt });
