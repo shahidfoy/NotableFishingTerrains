@@ -37,17 +37,31 @@ import { dirname } from 'node:path';
 
 const reachable = (u) => (u.started || u.canWrite) && !u.blockedAt;
 
+/**
+ * A lookup table keyed by ids that come from outside (Telegram ids, player ids, announcement ids):
+ * no prototype, so a key such as "__proto__" or "constructor" is only ever an ordinary entry and
+ * can never reach Object.prototype.
+ */
+const dict = (entries = {}) => Object.assign(Object.create(null), entries);
+
 export class FileBotStore {
   constructor(file) {
     this.file = file;
+    let saved = {};
     try {
-      this.state = JSON.parse(readFileSync(file, 'utf8'));
+      saved = JSON.parse(readFileSync(file, 'utf8'));
     } catch {
-      this.state = { users: {}, achievements: {}, broadcasts: {} };
+      // no file yet: start empty
     }
-    // added with web sign-in; a file from before it has neither
-    this.state.logins ??= {};
-    this.state.links ??= {};
+    // logins and links were added with web sign-in; a file from before it has neither
+    this.state = {
+      users: dict(saved.users),
+      achievements: dict(),
+      broadcasts: dict(saved.broadcasts),
+      logins: dict(saved.logins),
+      links: dict(saved.links),
+    };
+    for (const [playerId, earned] of Object.entries(saved.achievements ?? {})) this.state.achievements[playerId] = dict(earned);
   }
 
   async upsertUser({ id, firstName = '', languageCode = null, started, canWrite }) {
@@ -84,7 +98,7 @@ export class FileBotStore {
   }
 
   async recordAchievements(playerId, ids) {
-    const mine = this.state.achievements[playerId] ??= {};
+    const mine = this.state.achievements[playerId] ??= dict();
     const fresh = [...new Set(ids)].filter((id) => !mine[id]);
     const now = new Date().toISOString();
     for (const id of fresh) mine[id] = now;

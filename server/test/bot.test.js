@@ -92,6 +92,14 @@ test('the validator catches what Telegram would refuse', () => {
   assert.match(validateAnnouncements([{ ...ok, image: 'http://insecure/a.jpg' }])[0], /https/);
 });
 
+test('the length limit counts what Telegram shows: tags are free, an entity is one character', () => {
+  // "📰 T\n\n" before the text is 6 UTF-16 units; the &amp; inside the href goes with its tag
+  const text = (n) => `<a href="https://x.y/?a=1&amp;b=2">${'x'.repeat(n)}</a>&amp;`;
+  const at = (n) => ({ id: 'long-one', date: '2026-10-11', title: 'T', text: text(n) });
+  assert.deepEqual(validateAnnouncements([at(4096 - 6 - 1)]), []);
+  assert.match(validateAnnouncements([at(4096 - 6)])[0], /4097 characters, over Telegram's 4096/);
+});
+
 test('telegramUser reads the name and whether the bot may write', () => {
   const user = telegramUser(initData({ id: 7, first_name: 'Bo', language_code: 'de', allows_write_to_pm: true }), BOT_TOKEN);
   assert.deepEqual(user, { id: 7, firstName: 'Bo', languageCode: 'de', allowsWriteToPm: true });
