@@ -163,4 +163,14 @@ await page.evaluate(() => { const g = window.game; g.player.position.set(0, 0, g
 await wait(2000);
 await shot('11-hall-desktop');
 
+// 18-19. the open floor at dusk, from two angles (the floor used to flicker)
+await page.evaluate(() => { history.replaceState(null, '', location.pathname + '?slot=shots&hour=18'); });
+await wait(2500);
+await page.evaluate(() => { const g = window.game; g.player.position.set(-g.hall.halfWidth / 2, 0, g.hall.depth * 0.6); g.rig.frame(g.player.position.clone(), 10, true); });
+await wait(2000);
+await shot('18-dusk-floor');
+await page.evaluate(() => { const g = window.game; g.rig.yaw += Math.PI / 2; g.rig.goalYaw += Math.PI / 2; g.rig.frame(g.player.position.clone(), 12, true); });
+await wait(2000);
+await shot('19-dusk-floor-turned');
+
 await browser.close();
