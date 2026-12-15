@@ -11,13 +11,13 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@pixiv/three-vrm": "^3.5.5",
-    "@tamamo/sdk": "^1.4.0",
+    "@pixiv/three-vrm": "^3.6.1",
+    "@tamamo/sdk": "^1.7.0",
     "@tonconnect/ui": "^5.0.1",
-    "three": "^0.186.1"
+    "three": "^0.187.0"
   },
   "devDependencies": {
-    "@types/three": "^0.186.0",
+    "@types/three": "^0.187.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.1"
   }
