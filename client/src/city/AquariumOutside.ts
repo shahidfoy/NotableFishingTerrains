@@ -244,8 +244,10 @@ export class AquariumOutside {
     bed.rotation.x = -Math.PI / 2;
     bed.position.set(0, FLOOR_Y, cz);
     this.group.add(bed);
-    // the hall sits on a low concrete footing, like the base's own slabs
-    k.box(ox * 2 + 1.2, 0.5, d + 1.8, C.concrete, { y: -0.25, z: cz });
+    // the hall sits on a low concrete footing, like the base's own slabs. Its top stays a little
+    // below the hall's floor (whose top is at y = 0): at the same height the two fight over which
+    // is drawn, and the floor flickers between dark and light as the camera moves.
+    k.box(ox * 2 + 1.2, 0.5, d + 1.8, C.concrete, { y: -0.33, z: cz });
 
     // the pillars your base stands on, every three tiles, with weed and barnacles round their feet
     const pillars: Record<Side, THREE.Matrix4[]> = { f: [], b: [], l: [], r: [] };
