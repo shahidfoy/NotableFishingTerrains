@@ -190,12 +190,23 @@ export class DayNight {
     }
   }
 
-  update(dt: number, camera: THREE.Camera, focus: THREE.Vector3, t: number) {
+  /** Keep the time of day current (about once a second) without touching the sky's position. */
+  tick(dt: number) {
     this.clock += dt;
     if (this.clock > 1) {
       this.clock = 0;
       this.refresh();
     }
+  }
+
+  /** Sky, sea tint and darkness right now, for scenes of their own like the Aquarium's outside. */
+  get look() {
+    const s = this.state;
+    return { top: s.top, mid: s.mid, hor: s.hor, tint: s.tint, spec: s.spec, night: s.lamp };
+  }
+
+  update(dt: number, camera: THREE.Camera, focus: THREE.Vector3, t: number) {
+    this.tick(dt);
     const s = this.state;
     this.sky.position.copy(camera.position);
     (this.stars.material as THREE.PointsMaterial).opacity = s.stars * (0.85 + Math.sin(t * 1.3) * 0.08);

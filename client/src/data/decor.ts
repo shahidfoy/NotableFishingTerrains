@@ -56,8 +56,20 @@ export const DECOR_SLOT_NAME: Record<DecorSlot, string> = { sand: 'Sand', prop: 
 export type TankLook = Partial<Record<DecorSlot, string>>;
 
 /** Tank size by rarity: rarer fish and creatures need more room. */
-export type TankSize = 'small' | 'wide' | 'showcase';
+export type TankSize = 'small' | 'wide' | 'showcase' | 'grand';
 export const TANK_SIZE: Record<Rarity, TankSize> = {
   common: 'small', uncommon: 'small', rare: 'wide', epic: 'wide', legendary: 'showcase', mythic: 'showcase',
 };
-export const TANK_SIZE_NAME: Record<TankSize, string> = { small: 'Small tank', wide: 'Wide tank', showcase: 'Showcase tank' };
+export const TANK_SIZE_NAME: Record<TankSize, string> = { small: 'Small tank', wide: 'Wide tank', showcase: 'Showcase tank', grand: 'Grand tank' };
+
+/**
+ * Shared tanks: several creatures in one tank. Each takes room by rarity (the bigger and rarer,
+ * the more), and the shared tank is the smallest size that holds them all, up to a grand tank.
+ */
+export const SPACE: Record<Rarity, number> = { common: 1, uncommon: 1, rare: 2, epic: 2, legendary: 4, mythic: 4 };
+const SHARED: [TankSize, number][] = [['wide', 4], ['showcase', 8], ['grand', 12]];
+export const SHARED_MAX = SHARED[SHARED.length - 1][1];
+/** The size a shared tank needs for this much room (null: too much for even a grand tank). */
+export function sharedSize(space: number): TankSize | null {
+  return SHARED.find(([, cap]) => space <= cap)?.[0] ?? null;
+}

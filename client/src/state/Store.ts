@@ -8,11 +8,12 @@
 
 import {
   CROPS, CROP_BY_ID, Cost, DEBRIS, FEED_SECONDS, FEED_TOPUP, FIND_BY_ID, FIND_RESPAWN_MS, GEAR, GearKind, HOOKS, LURES, MATS, MAT_NAME, MAX_BOATS, Mat, PALETTES, REELS, RODS, ROPE_RECIPE,
-  NURSERY_RANGE, SMELT_COST, SMELT_SECONDS, SPECIES, STRUCTS, StructType, TREE_LOOT, TREE_REGROW_MS, TreeKind, boatCost, boatLootPool, boatTripSeconds, boatUpgradeCost, boatYield,
+  NURSERY_RANGE, SMELT_COST, SMELT_SECONDS, SPECIES, SPECIES_BY_ID, STRUCTS, StructType, TREE_LOOT, TREE_REGROW_MS, TreeKind, boatCost, boatLootPool, boatTripSeconds, boatUpgradeCost, boatYield,
   feederReserve, feederSeconds, foodOf, nurseryRare, nurseryReach, scaleCost, smokeBatch, smokeMult, smokeSeconds, upgradeCost, wetSeconds,
 } from '../data/content';
 import { ACHIEVEMENTS, Achievement } from '../data/achievements';
-import { DECOR_BY_ID, DECOR_DEFAULT, DecorSlot, TankLook } from '../data/decor';
+import { DECOR_BY_ID, DECOR_DEFAULT, DecorSlot, SPACE, TankLook, sharedSize } from '../data/decor';
+import { HALL_ITEM_BY_ID } from '../data/hallItems';
 import { GRAM_ITEMS, GramGrant } from '../data/gram';
 import { HATS, HAT_BY_ID } from '../data/hats';
 import { ROD_SKIN_BY_ID } from '../data/rodSkins';
@@ -91,8 +92,15 @@ export interface SaveData {
   decor: string[];
   /** Each tank's decorations, by species id. */
   tankLook: Record<string, TankLook>;
-  /** Where the player put each tank in the Aquarium hall: [column, row] of its back-left floor cell. */
+  /**
+   * Where the player put each thing in the Aquarium hall: [column, row] of its back-left floor cell.
+   * Keyed by species id (a tank of its own), 's:' + shared tank id, or 'i:' + hall item uid.
+   */
   tankPos: Record<string, [number, number]>;
+  /** Shared tanks: id -> the species living together in it (two or more). */
+  shared: Record<string, string[]>;
+  /** Landmarks and items standing in the Aquarium hall (data/hallItems.ts). */
+  hallItems: { uid: string; id: string }[];
   /** The open ocean: this save's island seed, islands charted, and beach spots already picked clean. */
   sea: SeaState;
   ship: ShipState;
@@ -145,6 +153,8 @@ export const defaultSave = (): SaveData => ({
   decor: [],
   tankLook: {},
   tankPos: {},
+  shared: {},
+  hallItems: [],
   sea: newSea(),
   ship: newShip(),
   finds: {},
@@ -196,6 +206,8 @@ export class Store {
     data.decor ??= [];
     data.tankLook ??= {};
     data.tankPos ??= {};
+    data.shared ??= {};
+    data.hallItems ??= [];
     if (!data.tanks) {
       // saves from before aquarium care: every fish already caught moves in fed, so nobody's
       // aquarium luck drops the moment they update
@@ -1171,8 +1183,8 @@ export class Store {
     return Object.values(DECOR_DEFAULT).includes(id) || this.data.decor.includes(id);
   }
   /** The decoration a tank shows in a slot (null: no centrepiece). */
-  decorOf(speciesId: string, slot: DecorSlot): string | null {
-    const id = this.data.tankLook[speciesId]?.[slot];
+  decorOf(tank: string, slot: DecorSlot): string | null {
+    const id = this.data.tankLook[tank]?.[slot];
     return id && this.ownsDecor(id) ? id : DECOR_DEFAULT[slot];
   }
   /** Buy a decoration with coins: it can then go in any tank. */
@@ -1187,7 +1199,7 @@ export class Store {
   }
   /** Put a decoration you own in a tank (id null: take the centrepiece out). */
   setDecor(speciesId: string, slot: DecorSlot, id: string | null): Result {
-    if (!this.data.journal[speciesId]) return fail('That tank is still empty.');
+    if (!this.isTank(speciesId)) return fail('That tank is still empty.');
     if (id !== null && (DECOR_BY_ID[id]?.slot !== slot || !this.ownsDecor(id))) return fail('You don’t own that yet.');
     if (id === null && slot !== 'prop') return fail('Pick one.');
     const look = (this.data.tankLook[speciesId] ??= {});
@@ -1198,11 +1210,103 @@ export class Store {
     return OK;
   }
 
-  /** Save where every tank in the hall stands (after the player moves one). */
+  // ---------- the Aquarium hall: shared tanks and landmarks ----------
+  /** The shared tank a species lives in, if any. */
+  sharedOf(speciesId: string): string | null {
+    for (const [sid, m] of Object.entries(this.data.shared)) if (m.includes(speciesId)) return sid;
+    return null;
+  }
+  /** A tank in the hall: a caught species in a tank of its own, or a shared tank ('s:' + id). */
+  isTank(key: string) {
+    if (key.startsWith('s:')) return !!this.data.shared[key.slice(2)];
+    return !!this.data.journal[key] && !this.sharedOf(key);
+  }
+  /** The species living in a tank. */
+  membersOf(key: string): string[] {
+    if (key.startsWith('s:')) return this.data.shared[key.slice(2)] ?? [];
+    return this.data.journal[key] ? [key] : [];
+  }
+  /** Room the creatures in a tank take (data/decor.ts SPACE). */
+  spaceOf(ids: string[]) {
+    return ids.reduce((n, id) => n + (SPECIES_BY_ID[id] ? SPACE[SPECIES_BY_ID[id].rarity] : 0), 0);
+  }
+  /** Could this creature move into that tank? (A shared tank grows up to a grand tank.) */
+  canJoin(key: string, speciesId: string) {
+    if (!this.isTank(key) || !this.isTank(speciesId) || key === speciesId) return false;
+    return !!sharedSize(this.spaceOf([...this.membersOf(key), speciesId]));
+  }
+  /** Move a creature with a tank of its own in with another tank's: two single tanks become a shared one. */
+  joinTank(key: string, speciesId: string): Result & { key?: string } {
+    if (!this.canJoin(key, speciesId)) return fail('There isn’t room for it in that tank.');
+    const d = this.data;
+    let sid = key.startsWith('s:') ? key.slice(2) : '';
+    if (!sid) {
+      for (let n = 1; !sid; n++) if (!d.shared[`t${n}`]) sid = `t${n}`;
+      d.shared[sid] = [key];
+      // the shared tank takes the first tank's spot and look
+      if (d.tankPos[key]) d.tankPos[`s:${sid}`] = d.tankPos[key];
+      if (d.tankLook[key]) d.tankLook[`s:${sid}`] = d.tankLook[key];
+      delete d.tankPos[key];
+    }
+    d.shared[sid].push(speciesId);
+    delete d.tankPos[speciesId];
+    this.emit();
+    return { ok: true, msg: `${SPECIES_BY_ID[speciesId].name} moved in`, key: `s:${sid}` };
+  }
+  /** Give a creature in a shared tank its own tank again (a tank left with one creature stops being shared). */
+  leaveTank(speciesId: string): Result & { key?: string } {
+    const sid = this.sharedOf(speciesId);
+    if (!sid) return fail('It already has a tank of its own.');
+    const d = this.data;
+    const rest = d.shared[sid].filter((x) => x !== speciesId);
+    let left = `s:${sid}`;
+    if (rest.length > 1) d.shared[sid] = rest;
+    else {
+      left = rest[0];
+      // one left: it keeps the tank, its spot and its look
+      const last = rest[0];
+      delete d.shared[sid];
+      if (d.tankPos[`s:${sid}`]) d.tankPos[last] = d.tankPos[`s:${sid}`];
+      if (d.tankLook[`s:${sid}`]) d.tankLook[last] = d.tankLook[`s:${sid}`];
+      delete d.tankPos[`s:${sid}`];
+      delete d.tankLook[`s:${sid}`];
+    }
+    this.emit();
+    return { ok: true, msg: `${SPECIES_BY_ID[speciesId].name} has its own tank again`, key: left };
+  }
+  /** How many of a hall item stand in the hall. */
+  hallItemCount(id: string) {
+    return this.data.hallItems.filter((x) => x.id === id).length;
+  }
+  /** Put an unlocked landmark or item in the hall (it takes the first free spot until moved). */
+  addHallItem(id: string): Result & { uid?: string } {
+    const def = HALL_ITEM_BY_ID[id];
+    if (!def) return fail('Unknown item.');
+    if (!def.unlocked(this.data)) return fail(`Locked: ${def.how ?? ''}`);
+    if (this.hallItemCount(id) >= def.max) return fail(def.max > 1 ? `The hall has room for ${def.max} of these.` : 'It’s already in the hall.');
+    let uid = '';
+    for (let n = 1; !uid; n++) if (!this.data.hallItems.some((x) => x.uid === `${id}${n}`)) uid = `${id}${n}`;
+    this.data.hallItems.push({ uid, id });
+    this.emit();
+    return { ok: true, msg: `${def.name} added`, uid };
+  }
+  /** Take an item back out of the hall (it can be put back any time). */
+  removeHallItem(uid: string): Result {
+    const n = this.data.hallItems.findIndex((x) => x.uid === uid);
+    if (n < 0) return fail('That isn’t in the hall.');
+    const def = HALL_ITEM_BY_ID[this.data.hallItems[n].id];
+    this.data.hallItems.splice(n, 1);
+    delete this.data.tankPos[`i:${uid}`];
+    this.emit();
+    return { ok: true, msg: `${def?.name ?? 'Item'} put away` };
+  }
+
+  /** Save where everything in the hall stands (after the player moves something). */
   setTankPositions(pos: Record<string, [number, number]>): Result {
     const next: Record<string, [number, number]> = {};
     for (const [id, p] of Object.entries(pos)) {
-      if (!this.data.journal[id] || !Array.isArray(p) || p.length !== 2) continue;
+      const known = id.startsWith('i:') ? this.data.hallItems.some((x) => `i:${x.uid}` === id) : this.isTank(id);
+      if (!known || !Array.isArray(p) || p.length !== 2) continue;
       const [c, r] = p;
       if (!Number.isInteger(c) || !Number.isInteger(r) || c < 0 || r < 0) continue;
       next[id] = [c, r];

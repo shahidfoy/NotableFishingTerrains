@@ -728,8 +728,8 @@ export class Game {
       case 'enterAquarium': return this.enterAquarium();
       case 'openDecor': return this.hud.openSheet('decor', { id: arg });
       case 'buyDecor': {
-        // "species:decor": buying puts it straight into the tank it was bought from
-        const [sp, dec] = (arg ?? '').split(':');
+        // "tank|decor": buying puts it straight into the tank it was bought from
+        const [sp, dec] = (arg ?? '').split('|');
         r = s.buyDecor(dec);
         if (r.ok) {
           s.setDecor(sp, DECOR_BY_ID[dec].slot, dec);
@@ -739,14 +739,59 @@ export class Game {
         break;
       }
       case 'useDecor': {
-        // "species:slot:decor" (an empty decor takes the centrepiece out)
-        const [sp, slot, dec] = (arg ?? '').split(':');
+        // "tank|slot|decor" (an empty decor takes the centrepiece out)
+        const [sp, slot, dec] = (arg ?? '').split('|');
         r = s.setDecor(sp, slot as DecorSlot, dec || null);
         if (r.ok && this.inside) this.hall.restyle(sp, s.data);
         break;
       }
       case 'leaveAquarium': return this.leaveAquarium();
       case 'arrangeTanks': return this.inside ? this.arrange(this.arranging === null) : undefined;
+      case 'openCombine': return this.hud.openSheet('combine', { id: arg });
+      case 'joinTank': {
+        // "tank|species": the species moves into that tank
+        const [key, sp] = (arg ?? '').split('|');
+        const j = s.joinTank(key, sp);
+        r = j;
+        if (j.ok) {
+          this.hud.toast(j.msg!, 'good');
+          if (this.inside) this.rebuildHall();
+          this.hud.openSheet('tank', { id: j.key });
+        }
+        break;
+      }
+      case 'leaveTank': {
+        const j = s.leaveTank(arg!);
+        r = j;
+        if (j.ok) {
+          this.hud.toast(j.msg!, 'good');
+          if (this.inside) this.rebuildHall();
+          this.hud.openSheet('tank', { id: j.key });
+        }
+        break;
+      }
+      case 'placeItem': {
+        const j = s.addHallItem(arg!);
+        r = j;
+        if (j.ok && this.inside) {
+          this.hud.closeSheet();
+          this.rebuildHall();
+          if (this.arranging === null) this.arrange(true);
+          this.pickPiece(`i:${j.uid}`);
+        }
+        break;
+      }
+      case 'putAway': {
+        const key = this.arranging;
+        if (!key?.startsWith('i:')) return;
+        r = s.removeHallItem(key.slice(2));
+        if (r.ok) {
+          this.hud.toast(r.msg!, 'good');
+          this.rebuildHall();
+          this.pickPiece('');
+        }
+        break;
+      }
       case 'feed':
         r = s.feed(arg!);
         if (r.ok) {
@@ -1359,6 +1404,8 @@ export class Game {
     if (k.has('s') || k.has('arrowdown')) fz += 1;
     if (k.has('a') || k.has('arrowleft')) fx -= 1;
     if (k.has('d') || k.has('arrowright')) fx += 1;
+    // inside the Aquarium the on-screen stick walks you round too (on land you tap where to go)
+    if (this.inside && this.hud.stick.active) (fx += this.hud.stick.x), (fz += this.hud.stick.y);
     // camera-relative: screen-right and screen-down on the ground plane
     const cy = Math.cos(this.rig.yaw), sy = Math.sin(this.rig.yaw);
     this.player.input.set(fx * cy + fz * sy, -fx * sy + fz * cy);
@@ -1396,10 +1443,10 @@ export class Game {
     this.rig.frame(p.clone(), 6.5, true);
     this.arranging = null;
     this.hud.setInside(true);
-    const n = this.hall.tanks.length;
+    const n = this.store.discovered;
     const hungry = this.store.hungry.length;
-    if (!n) this.hud.toast('No fish yet. Each species you catch gets its own tank here.', 'info');
-    else this.hud.toast(hungry ? `${hungry} tank${hungry > 1 ? 's are' : ' is'} hungry · tap a tank to look closer` : `Your Aquarium · ${n} of ${SPECIES.length} species · tap a tank to look closer`, hungry ? 'info' : 'good');
+    if (!this.hall.tanks.length) this.hud.toast('No fish yet. Each species you catch gets its own tank here.', 'info');
+    else this.hud.toast(hungry ? `${hungry} tank${hungry > 1 ? 's are' : ' is'} hungry · tap a tank to look closer` : `Your Aquarium, under the base · ${n} of ${SPECIES.length} species · tap a tank to look closer`, hungry ? 'info' : 'good');
     haptic.impact('light');
   }
 
@@ -1423,45 +1470,55 @@ export class Game {
 
   /** Start or stop arranging the tanks: tap a tank to pick it up, then tap the floor where it should go. */
   private arrange(on: boolean) {
-    if (on && !this.hall.tanks.length) return this.hud.toast('Catch a fish first, then its tank can be moved.', 'info');
+    if (on && !this.hall.tanks.length && !this.hall.items.length) return this.hud.toast('Catch a fish first, then its tank can be moved.', 'info');
     this.arranging = on ? '' : null;
     if (on) this.player.stop();
     this.hall.arranging(on);
-    this.hud.setArranging(on);
-    this.hud.hint(on ? 'Tap a tank to pick it up' : '');
+    this.hud.setArranging(on, false);
+    this.hud.hint(on ? 'Tap a tank or item to pick it up' : '');
     // pull the camera back while arranging, so the whole floor shows
     this.rig.frame(this.player.position.clone(), on ? Math.max(9, this.hall.depth * 0.45) : 6.5);
     haptic.impact('light');
   }
 
-  private onArrangeTap(x: number, y: number) {
-    const hit = this.rig.pickObjects(x, y, this.hall.pickables);
-    const t = hit && this.hall.tankFromObject(hit.object);
-    if (t) {
-      this.arranging = this.arranging === t.species.id ? '' : t.species.id;
-      this.hall.arranging(true, this.arranging || null);
-      this.hud.hint(this.arranging ? `Tap the floor where the ${t.species.name} tank should go` : 'Tap a tank to pick it up');
-      haptic.impact('light');
-      return;
-    }
-    const sp = this.arranging ? SPECIES_BY_ID[this.arranging] : null;
-    if (!sp) return this.hud.toast('Tap a tank first, then the spot to move it to.', 'info');
-    const p = this.rig.pick(x, y, 0);
-    if (!p) return;
-    const { c, r } = this.hall.spotAt(sp, p.x, p.z);
-    if (!this.hall.canPlace(sp, c, r)) return this.hud.toast('It won’t fit there. Pick a clear spot.', 'bad');
-    const pos = this.hall.positions();
-    pos[sp.id] = [c, r];
-    this.store.setTankPositions(pos);
-    // rebuild the hall around the new layout, keeping you where you stand
+  /** Arranging: pick up a tank or item ('' : nothing). */
+  private pickPiece(key: string) {
+    this.arranging = key;
+    this.hall.arranging(true, key || null);
+    this.hud.setArranging(true, key.startsWith('i:'));
+    this.hud.hint(key ? `Tap the floor where the ${this.hall.nameOf(key)} should go` : 'Tap a tank or item to pick it up');
+  }
+
+  /** Build the hall again after its layout changed, keeping you where you stand. */
+  private rebuildHall() {
     const me = this.player.position.clone();
     this.hall.build(this.store.data);
     this.hall.scene.add(this.player.group);
     if (!this.hall.walkable(me.x, me.z)) me.copy(this.hall.spawn).setZ(this.hall.spawn.z - 1.6);
     this.player.position.copy(me);
-    this.arranging = '';
-    this.hall.arranging(true);
-    this.hud.hint('Moved. Tap another tank to move it, or Done');
+    if (this.arranging !== null) this.hall.arranging(true, this.arranging || null);
+  }
+
+  private onArrangeTap(x: number, y: number) {
+    const hit = this.rig.pickObjects(x, y, this.hall.pickables);
+    const key = hit && this.hall.pieceFromObject(hit.object);
+    if (key) {
+      this.pickPiece(this.arranging === key ? '' : key);
+      haptic.impact('light');
+      return;
+    }
+    const picked = this.arranging;
+    if (!picked) return this.hud.toast('Tap a tank or item first, then the spot to move it to.', 'info');
+    const p = this.rig.pick(x, y, 0);
+    if (!p) return;
+    const { c, r } = this.hall.spotAt(picked, p.x, p.z);
+    if (!this.hall.canPlace(picked, c, r)) return this.hud.toast('It won’t fit there. Pick a clear spot.', 'bad');
+    const pos = this.hall.positions();
+    pos[picked] = [c, r];
+    this.store.setTankPositions(pos);
+    this.rebuildHall();
+    this.pickPiece('');
+    this.hud.hint('Moved. Tap another tank or item to move it, or Done');
     haptic.impact('medium');
   }
 
@@ -1469,13 +1526,20 @@ export class Game {
     if (this.arranging !== null) return this.onArrangeTap(x, y);
     const hit = this.rig.pickObjects(x, y, this.hall.pickables);
     const t = hit && this.hall.tankFromObject(hit.object);
+    const item = !t && hit ? this.hall.items.find((k) => k.key === this.hall.pieceFromObject(hit.object)) : undefined;
+    if (item) {
+      // walk over to it and say what it is
+      const path = this.hall.findPath(this.player.position, new THREE.Vector3(item.x, 0, item.z + item.hz + 0.6));
+      if (path) this.player.walk(path, () => this.player.lookAt(item.x, item.z));
+      return this.hud.toast(`${item.def.name} · ${item.def.info}`, 'info');
+    }
     if (t) {
       const route = this.hall.approach(t, this.player.position);
       if (!route) return this.hud.toast('Can’t reach that tank.', 'bad');
       haptic.impact('light');
       this.player.walk(route.path, () => {
         this.player.lookAt(route.face.x, route.face.z);
-        this.hud.openSheet('tank', { id: t.species.id });
+        this.hud.openSheet('tank', { id: t.key });
       });
       return;
     }
@@ -1487,7 +1551,7 @@ export class Game {
 
   /** A little shower of pellets into a tank that was just fed. */
   private feedFx(speciesId: string) {
-    const t = this.inside && this.hall.tanks.find((k) => k.species.id === speciesId);
+    const t = this.inside && this.hall.tankOf(speciesId);
     if (!t) return;
     for (let i = 0; i < 12; i++) this.particles.emit({ x: t.x + (Math.random() - 0.5) * 0.9, y: 2.2, z: t.z + (Math.random() - 0.5) * 0.9, vy: -0.6, life: 1.1, size: 0.07, color: '#c98a4b', alpha: 0.95 });
   }
@@ -1496,6 +1560,8 @@ export class Game {
   private hallFrame(dt: number) {
     if (this.particles.points.parent !== this.hall.scene) this.hall.scene.add(this.particles.points);
     this.readKeys();
+    this.daylight.tick(dt);
+    this.hall.setOutside(this.daylight.look);
     this.player.update(dt, this.hall.walkable, this.hall.heightAt);
     const p = this.player.position;
     this.rig.goal.set(p.x, 0.6, p.z);
