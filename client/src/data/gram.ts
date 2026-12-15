@@ -24,6 +24,8 @@ export interface GramItem {
   hats?: string[];
   /** A rod finish from data/rodSkins.ts, owned for good and fitted. */
   rodSkin?: string;
+  /** Aquarium tank decorations from data/decor.ts, owned for good. */
+  decor?: string[];
   /** Can be bought again and again (server/src/catalog.js `once: false`), so never shown as owned. */
   repeat?: boolean;
   /** Sold only for earned tokens (server/src/catalog.js `earnedOnly`): no GRAM or wallet buttons. */
@@ -49,6 +51,9 @@ export const GRAM_ITEMS: Record<string, GramItem> = {
   samurai_kabuto: { label: 'Samurai Kabuto', hat: 'kabuto' },
   // every coin-shop hat but the crown, which also asks for pearls and stays an achievement
   hat_trunk: { label: 'Hat Trunk', hats: ['frog', 'chef', 'cat', 'panda', 'bunny', 'captain', 'fox', 'pirate', 'wizard', 'viking'] },
+  // ---- aquarium tank decorations (data/decor.ts): sand, centrepiece and light as one set
+  tank_abyss_set: { label: 'Abyss Tank Set', decor: ['abysssand', 'vent', 'abyssglow'] },
+  tank_royal_set: { label: 'Royal Reef Tank Set', decor: ['pearlsand', 'palace', 'golden'] },
   dragon_scale: { label: 'Dragon Scale', mats: { scale: 1 }, repeat: true },
   // ---- supply packs (earned $TONFISH only)
   wood_100: supply('100 Wood', { mats: { wood: 100 } }),

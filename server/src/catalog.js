@@ -22,8 +22,8 @@
  * needs for gas would cost far more than the pack. Tamamo still requires a GRAM price on every
  * product; theirs is nominal, and the shop server refuses to open a wallet payment for them.
  *
- * `lasting` marks what the player keeps once delivered: a hat, a rod finish, the hat trunk's hats
- * (client/src/data/gram.ts `hat`, `hats`, `rodSkin`). Everything else is contents, used up once
+ * `lasting` marks what the player keeps once delivered: a hat, a rod finish, the hat trunk's hats,
+ * aquarium tank sets (client/src/data/gram.ts `hat`, `hats`, `rodSkin`, `decor`). Everything else is contents, used up once
  * delivered: materials and seeds (the dragon scale, the supply packs, the Starter Kit). It matters
  * for items held as Tamamogram NFTs (src/tamamogram-nfts.js): a lasting item is the player's while
  * their wallet holds the NFT, contents are handed out once per NFT, ever.
@@ -85,6 +85,21 @@ export const CATALOG = {
     name: 'Hat Trunk',
     description: 'Every hat in the coin hat shop at once (all but the Golden Crown), without the grind.',
     priceGram: '8',
+    once: true,
+    lasting: true,
+  },
+  // ---- aquarium tank sets: decorations for the walk-in Aquarium (client/src/data/decor.ts)
+  tank_abyss_set: {
+    name: 'Abyss Tank Set',
+    description: 'Glowing abyss sand, a deep-sea vent and sea-green Abyss Glow light, for every tank in your Aquarium.',
+    priceGram: '4',
+    once: true,
+    lasting: true,
+  },
+  tank_royal_set: {
+    name: 'Royal Reef Tank Set',
+    description: 'Pearl sand, a Pearl Palace and Golden Hour light, for every tank in your Aquarium.',
+    priceGram: '6',
     once: true,
     lasting: true,
   },
