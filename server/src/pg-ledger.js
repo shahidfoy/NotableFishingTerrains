@@ -173,6 +173,21 @@ export class PgLedger {
     return rows.map((r) => ({ paymentId: r.payment_id, nft: r.nft_address, item: r.item }));
   }
 
+  async catchBadgesFor(playerId, mode) {
+    await this.ready;
+    const { rows } = await this.pool.query(
+      `select badge from ${this.schema}.catch_badges where player_id = $1 and mode = $2`, [playerId, mode]);
+    return rows.map((r) => r.badge);
+  }
+
+  async recordCatchBadge({ playerId, badge, mode }) {
+    await this.ready;
+    const { rowCount } = await this.pool.query(
+      `insert into ${this.schema}.catch_badges (player_id, badge, mode) values ($1, $2, $3)
+       on conflict (player_id, badge, mode) do nothing`, [playerId, badge, mode]);
+    return rowCount > 0;
+  }
+
   async mintWhere(column, value) {
     await this.ready;
     const { rows } = await this.pool.query(

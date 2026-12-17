@@ -17,6 +17,7 @@ import { Player } from '../player/Player';
 import { loadCustomAvatar } from '../player/Vrm';
 import { GramShop } from '../shop/GramShop';
 import { AchievementSync } from '../state/AchievementSync';
+import { BadgeSync } from '../state/BadgeSync';
 import type { Achievement } from '../data/achievements';
 import { createSaveService, saveOk } from '../state/SaveService';
 import { Store, Structure, defaultSave } from '../state/Store';
@@ -58,6 +59,8 @@ export class Game {
   private gramSyncedAt = 0;
   /** Inside Telegram: reports achievements to the server, so the bot can message the player. */
   private achSync = new AchievementSync(() => this.store.data.ach);
+  /** For Telegram players: earns the Tamamogram badge of every species in the journal. */
+  private badgeSync = new BadgeSync(() => SPECIES.filter((s) => this.store.data.journal[s.id]).map((s) => s.id));
   /** Achievement toasts waiting their turn, so a catch that earns three shows all three. */
   private achQueue: Achievement[] = [];
   private water!: Water;
@@ -191,6 +194,8 @@ export class Game {
     this.initGram();
     // registers this player with the bot, and catches up anything earned since the last report
     this.achSync.report(4000);
+    // badges for everything already in the journal, including catches from before badges existed
+    this.badgeSync.report(6000);
   }
 
   /** New achievements: a toast for each, a buzz, and a message from the bot inside Telegram. */
@@ -228,6 +233,7 @@ export class Game {
     const gram = this.gram;
     if (!gram) return;
     gram.onChange = () => this.hud.refresh();
+    gram.onSignedIn = () => this.badgeSync.report(0);
     gram.onGrants = (grants) => {
       const got = this.store.deliverGram(grants);
       if (!got.length) return;
@@ -346,6 +352,7 @@ export class Game {
         if (res.hatUnlocked) setTimeout(() => this.hud.toast(`New hat unlocked: ${res.hatUnlocked}! (Bag → Hats)`, 'good'), 1200);
         if (res.shipUnlocked) setTimeout(() => this.hud.toast(`Ship finery unlocked: ${res.shipUnlocked}! (Boathouse → Style)`, 'good'), res.hatUnlocked ? 3800 : 1200);
         if (!res.kept) haptic.notify('warning');
+        if (res.firstTime) this.badgeSync.report();
       },
       haulMove: (pos) => {
         if (!this.hauled) return;

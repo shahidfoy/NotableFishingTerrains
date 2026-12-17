@@ -13,6 +13,7 @@ four dragons living far offshore.
 - `server/`: the optional **GRAM shop** backend (Node, `@tamamo/sdk`, Postgres): hats and items sold with Tamamo Payments, in GRAM or (cheaper) $TONFISH
 - `docs/ARCHITECTURE.md`: system design, data model, API, and the phase plan (backend is Phase 2)
 - `docs/GRAM_SHOP.md`: how the GRAM shop works, written as a reference for adding Tamamo Payments to any web game
+- `docs/BADGES.md`: the Tamamogram badge for each catchable species, and how to switch them on
 
 ## Learn Tamamo Payments from a real game
 

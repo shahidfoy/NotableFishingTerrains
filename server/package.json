@@ -12,10 +12,11 @@
     "start": "node --env-file-if-exists=.env src/index.js",
     "dev": "node --watch --env-file-if-exists=.env src/index.js",
     "setup-products": "node --env-file-if-exists=.env scripts/setup-products.js",
+    "check-badges": "node --env-file-if-exists=.env scripts/check-badges.js",
     "test": "node --test test/*.test.js"
   },
   "dependencies": {
-    "@tamamo/sdk": "^1.7.0",
+    "@tamamo/sdk": "^1.9.0",
     "pg": "^8.23.1"
   }
 }

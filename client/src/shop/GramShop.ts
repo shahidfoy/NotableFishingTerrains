@@ -100,7 +100,7 @@ const webIdentity = (): Record<string, string> => {
  * Who the player is, for the shop server: Telegram's signed initData inside the Mini App, else the
  * Telegram session they signed in with, else the stored id (or the cookie).
  */
-const identity = (): Record<string, string> => {
+export const identity = (): Record<string, string> => {
   if (tg?.initData) return { 'X-Telegram-Init-Data': tg.initData };
   const session = stored(SESSION_KEY);
   return session ? { 'X-Player-Session': session } : webIdentity();
@@ -249,6 +249,8 @@ export class GramShop {
   onChange: () => void = () => {};
   /** The server listed purchases: deliver whichever this save has not had yet. */
   onGrants: (grants: GramGrant[]) => void = () => {};
+  /** A browser player just signed in with Telegram (catch badges can now reach their account). */
+  onSignedIn: () => void = () => {};
 
   private config: ShopConfig | null = null;
   private sdk: Promise<{ tamamo: Tamamo; TamamoError: typeof TamamoErrorType; stageLabel: (s: PurchaseStage) => string }> | null = null;
@@ -532,6 +534,7 @@ export class GramShop {
           this.setAccount({ name: poll.firstName ?? '', pending: null, note: '' });
           this.sync();
           this.loadRewards();
+          this.onSignedIn();
           return;
         }
         if (poll.status === 'expired') break;
