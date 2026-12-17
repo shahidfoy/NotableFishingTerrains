@@ -59,8 +59,10 @@ export class Game {
   private gramSyncedAt = 0;
   /** Inside Telegram: reports achievements to the server, so the bot can message the player. */
   private achSync = new AchievementSync(() => this.store.data.ach);
-  /** For Telegram players: earns the Tamamogram badge of every species in the journal. */
-  private badgeSync = new BadgeSync(() => SPECIES.filter((s) => this.store.data.journal[s.id]).map((s) => s.id));
+  /** For Telegram players: earns the Tamamogram badge of each legendary and mythic species in the journal. */
+  private badgeSync = new BadgeSync(() => SPECIES
+    .filter((s) => (s.rarity === 'legendary' || s.rarity === 'mythic') && this.store.data.journal[s.id])
+    .map((s) => s.id));
   /** Achievement toasts waiting their turn, so a catch that earns three shows all three. */
   private achQueue: Achievement[] = [];
   private water!: Water;

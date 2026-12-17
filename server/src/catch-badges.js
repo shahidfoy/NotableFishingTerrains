@@ -1,11 +1,11 @@
 /**
- * Catch badges: a Tamamogram badge for every fish and creature in the game, awarded the first
- * time a player lands one. They show on the player's Tamamo profile and on the game's Tamamogram
- * page. Off unless CATCH_BADGES=true (see docs/BADGES.md).
+ * Catch badges: a Tamamogram badge for each of the game's rarest catches (its legendary and mythic
+ * fish and creatures), awarded the first time a player lands one. They show on the player's Tamamo
+ * profile and on the game's Tamamogram page. Off unless CATCH_BADGES=true (see docs/BADGES.md).
  *
  * The species, their names and their order mirror client/src/data/content.ts; test/catch-badges.test.js
- * checks that, so a species added to the game without a badge fails the tests. Each badge's key is
- * `catch-<species id>`: Tamamo keys are fixed once made, so never rename one.
+ * checks that, so a legendary or mythic species added to the game without a badge fails the tests.
+ * Each badge's key is `catch-<species id>`: Tamamo keys are fixed once made, so never rename one.
  *
  * Who caught what lives in the player's save, on their device: the server never sees a catch. So
  * a badge is awarded on the game's report (the journal's species), from a Telegram account the
@@ -13,94 +13,42 @@
  * modified client could report every species.
  */
 
-/** [species id, name, rarity, kind, night] in the game's order. */
+/** The rarities that earn a badge. */
+export const BADGE_RARITIES = ['legendary', 'mythic'];
+
+/** [species id, name, rarity, description] in the game's order. */
 const SPECIES = [
-  ['anchovy', "Anchovy", 'common', 'fish'],
-  ['sardine', "Sardine", 'common', 'fish'],
-  ['shrimp', "Shrimp", 'common', 'shell'],
-  ['jelly', "Moon Jelly", 'common', 'odd'],
-  ['mackerel', "Mackerel", 'common', 'fish'],
-  ['mullet', "Grey Mullet", 'common', 'fish'],
-  ['crab', "Rock Crab", 'common', 'shell'],
-  ['bream', "Sea Bream", 'common', 'fish'],
-  ['puffer', "Pufferfish", 'uncommon', 'odd'],
-  ['flounder', "Flounder", 'uncommon', 'fish'],
-  ['snapper', "Red Snapper", 'uncommon', 'fish'],
-  ['squid', "Squid", 'uncommon', 'ceph'],
-  ['seabass', "Sea Bass", 'uncommon', 'fish'],
-  ['cuttle', "Cuttlefish", 'uncommon', 'ceph'],
-  ['parrot', "Parrotfish", 'uncommon', 'fish'],
-  ['moray', "Moray Eel", 'uncommon', 'fish'],
-  ['lobster', "Spiny Lobster", 'uncommon', 'shell'],
-  ['octopus', "Octopus", 'rare', 'ceph'],
-  ['lionfish', "Lionfish", 'rare', 'odd'],
-  ['grouper', "Grouper", 'rare', 'fish'],
-  ['ray', "Stingray", 'rare', 'ray'],
-  ['amberjack', "Amberjack", 'rare', 'fish'],
-  ['kingcrab', "King Crab", 'rare', 'shell'],
-  ['tuna', "Bluefin Tuna", 'rare', 'fish'],
-  ['koi', "Golden Koi", 'epic', 'fish'],
-  ['angler', "Anglerfish", 'epic', 'odd'],
-  ['swordfish', "Swordfish", 'epic', 'fish'],
-  ['hammerhead', "Hammerhead", 'epic', 'shark'],
-  ['manta', "Manta Ray", 'epic', 'ray'],
-  ['sunfish', "Ocean Sunfish", 'epic', 'odd'],
-  ['coelacanth', "Coelacanth", 'epic', 'fish'],
-  ['marlin', "Blue Marlin", 'legendary', 'fish'],
-  ['oarfish', "Giant Oarfish", 'legendary', 'odd'],
-  ['whiteshark', "Great White", 'legendary', 'shark'],
-  ['kraken', "Colossal Squid", 'legendary', 'ceph'],
-  ['megalodon', "Megalodon", 'legendary', 'shark'],
-  ['reefdragon', "Coral Wyrm", 'mythic', 'dragon'],
-  ['stormdragon', "Storm Serpent", 'mythic', 'dragon'],
-  ['abyssdragon', "Abyssal Leviathan", 'mythic', 'dragon'],
-  ['tidedragon', "Tide Emperor", 'mythic', 'dragon'],
-  ['sunkoi', "Sunfire Koi", 'legendary', 'myth'],
-  ['sirenray', "Siren Ray", 'legendary', 'myth'],
-  ['ghostmarlin', "Ghost Marlin", 'legendary', 'myth'],
-  ['narwhal', "Narwhal", 'legendary', 'myth'],
-  ['whitewhale', "White Whale", 'legendary', 'myth'],
-  ['seakraken', "Kraken", 'mythic', 'myth'],
-  ['islandturtle', "Island Turtle", 'mythic', 'myth'],
-  ['worldserpent', "World Serpent", 'mythic', 'myth'],
-  ['lanternfish', "Lanternfish", 'common', 'fish', true],
-  ['combjelly', "Comb Jelly", 'common', 'odd', true],
-  ['hatchetfish', "Hatchetfish", 'uncommon', 'fish', true],
-  ['crystaljelly', "Crystal Jelly", 'uncommon', 'odd', true],
-  ['fireflysquid', "Firefly Squid", 'uncommon', 'ceph', true],
-  ['lionsmane', "Lion's Mane Jelly", 'rare', 'odd', true],
-  ['viperfish', "Viperfish", 'rare', 'fish', true],
-  ['moonkoi', "Moonlit Koi", 'epic', 'fish', true],
-  ['crownjelly', "Abyssal Crown Jelly", 'epic', 'odd', true],
-  ['auroraray', "Aurora Ray", 'legendary', 'myth', true],
-  ['starwhale', "Starlight Whale", 'mythic', 'myth', true],
-  ['phantommedusa', "Phantom Medusa", 'mythic', 'myth', true],
+  ['marlin', 'Blue Marlin', 'legendary', 'Landed a Blue Marlin, the open sea\'s fastest fighter.'],
+  ['oarfish', 'Giant Oarfish', 'legendary', 'Landed a Giant Oarfish, the long silver ribbon of the twilight deep.'],
+  ['whiteshark', 'Great White', 'legendary', 'Landed a Great White and lived to tell it.'],
+  ['kraken', 'Colossal Squid', 'legendary', 'Landed a Colossal Squid up from the black abyss.'],
+  ['megalodon', 'Megalodon', 'legendary', 'Landed a Megalodon, the shark too big for any boat.'],
+  ['reefdragon', 'Coral Wyrm', 'mythic', 'Landed the Coral Wyrm, the reef\'s sea dragon, called up at a Dragon Shrine.'],
+  ['stormdragon', 'Storm Serpent', 'mythic', 'Landed the Storm Serpent, the sea dragon that rides the thunder.'],
+  ['abyssdragon', 'Abyssal Leviathan', 'mythic', 'Landed the Abyssal Leviathan, the sea dragon of the deepest dark.'],
+  ['tidedragon', 'Tide Emperor', 'mythic', 'Landed the Tide Emperor, greatest of the sea dragons.'],
+  ['sunkoi', 'Sunfire Koi', 'legendary', 'Landed the Sunfire Koi, the island\'s burning gold legend.'],
+  ['sirenray', 'Siren Ray', 'legendary', 'Landed the Siren Ray, the lagoon legend sailors sing about.'],
+  ['ghostmarlin', 'Ghost Marlin', 'legendary', 'Landed the Ghost Marlin out of the fog of the open ocean.'],
+  ['narwhal', 'Narwhal', 'legendary', 'Landed a Narwhal from under the far northern ice.'],
+  ['whitewhale', 'White Whale', 'legendary', 'Landed the White Whale at last.'],
+  ['seakraken', 'Kraken', 'mythic', 'Landed the Kraken, sinker of ships.'],
+  ['islandturtle', 'Island Turtle', 'mythic', 'Landed the Island Turtle, a whole island on its back.'],
+  ['worldserpent', 'World Serpent', 'mythic', 'Landed the World Serpent, coiled around the edge of the world.'],
+  ['auroraray', 'Aurora Ray', 'legendary', 'Landed the Aurora Ray, a night legend that swims under the northern lights.'],
+  ['starwhale', 'Starlight Whale', 'mythic', 'Landed the Starlight Whale, a night legend made of stars.'],
+  ['phantommedusa', 'Phantom Medusa', 'mythic', 'Landed the Phantom Medusa, a night legend that drifts under the full moon.'],
 ];
 
-/** Tamamo's limits on a custom badge: key [a-z0-9][a-z0-9_-]{0,39}, name 40, description 140. */
+/** Tamamo's rule for badge keys. */
 export const KEY_PATTERN = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 
-const ARTICLE = (name) => (/^[AEIOU]/.test(name) ? 'an' : 'a');
-
-/** A sentence for the badge, from what kind of catch it is. */
-function describe(name, rarity, kind, night) {
-  if (kind === 'dragon') return `Landed the ${name}, a sea dragon that only rises for a Dragon Shrine.`;
-  if (kind === 'myth') return night
-    ? `Landed the ${name}, a night legend of the open ocean.`
-    : `Landed the ${name}, a legend of the open ocean.`;
-  if (night) return `Landed ${ARTICLE(name)} ${name}, a glowing catch that only bites after dark.`;
-  if (rarity === 'legendary') return `Landed ${ARTICLE(name)} ${name}, one of the legendary catches of the deep.`;
-  if (rarity === 'epic') return `Landed ${ARTICLE(name)} ${name}, an epic catch few anglers ever see.`;
-  if (rarity === 'rare') return `Landed ${ARTICLE(name)} ${name}, a rare catch.`;
-  return `Landed ${ARTICLE(name)} ${name} in Notable Fishing Terrains.`;
-}
-
 /** Every catch badge: { key, species, name, description, rarity, art } in the game's order. */
-export const CATCH_BADGES = SPECIES.map(([species, name, rarity, kind, night = false]) => ({
+export const CATCH_BADGES = SPECIES.map(([species, name, rarity, description]) => ({
   key: `catch-${species}`,
   species,
   name,
-  description: describe(name, rarity, kind, night),
+  description,
   rarity,
   art: `badges/art/catch-${species}.png`,
 }));

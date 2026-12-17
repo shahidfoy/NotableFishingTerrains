@@ -1,5 +1,5 @@
-// Tamamogram catch badges: tells the server which species this player has in their journal, and
-// the server awards the badge of each one it has not awarded yet (server: POST /api/badges/catches,
+// Tamamogram catch badges: tells the server which of the rarest species (legendary and mythic) this
+// player has in their journal, and the server awards the badge of each one it has not awarded yet (server: POST /api/badges/catches,
 // src/catch-badges.js). Badges go on a Telegram account, so this only runs for Telegram players:
 // inside the Mini App, or in a browser signed in with Telegram.
 //
@@ -34,6 +34,8 @@ export class BadgeSync {
     const who = identity();
     // an anonymous browser player has no Telegram account to put a badge on: wait for a sign-in
     if (!who['X-Telegram-Init-Data'] && !who['X-Player-Session']) return;
+    const caught = this.caught();
+    if (!caught.length) return; // nothing that earns a badge yet
     if (this.sending) {
       this.again = true;
       return;
@@ -44,7 +46,7 @@ export class BadgeSync {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', ...who },
-        body: JSON.stringify({ caught: this.caught() }),
+        body: JSON.stringify({ caught }),
       });
       if (res.status === 404 || res.status === 403) this.off = true; // switched off, or not a Telegram player
       else if (res.status >= 500 || res.status === 429) this.report(120_000);

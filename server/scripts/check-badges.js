@@ -1,6 +1,6 @@
 // Shows which catch badges (src/catch-badges.js) are made on Tamamogram and which are still to
-// make. Read only: badges are made in the dashboard (Payments > Badges), because Tamamo has no
-// secret-key API for making them. Run with the key of the mode you set up (test or live).
+// make. Read only: `npm run create-badges` makes them (Tamamo 4.26+), or make them by hand in the
+// dashboard (Payments > Badges).
 //
 //   npm run check-badges            the table: key, name, art file, and its state on Tamamogram
 //   npm run check-badges -- --todo  only the ones still to make, with their description to paste

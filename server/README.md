@@ -192,7 +192,7 @@ Setup is in [docs/DEPLOY.md](../docs/DEPLOY.md#3-turn-on-the-telegram-bot).
 | `TOKEN_PAYMENTS` | no | `true` to also take $TONFISH (Tamamo token payments; see `docs/GRAM_SHOP.md`). Default off. |
 | `TOKEN_URL` | no | Where "Get TONFISH" goes. Default: $TONFISH's page on Tamamo. |
 | `TELEGRAM_PURCHASES` | no | `true` to sell inside the Telegram Mini App. Default off. |
-| `CATCH_BADGES` | no | `true` to award a Tamamogram badge for each species a Telegram player catches (needs Tamamo 4.25 with badges on, `TAMAMO_SECRET_KEY` and `TELEGRAM_BOT_TOKEN`; see `docs/BADGES.md`). Default off. |
+| `CATCH_BADGES` | no | `true` to award a Tamamogram badge for each legendary or mythic species a Telegram player catches (needs Tamamo 4.25 with badges on, `TAMAMO_SECRET_KEY` and `TELEGRAM_BOT_TOKEN`; see `docs/BADGES.md`). Default off. |
 | `TELEGRAM_BOT_TOKEN` | **yes** | Verifies Telegram players' initData. Needed for Telegram sales, achievements, catch badges and the bot. |
 | `TELEGRAM_WEBHOOK_SECRET` | **yes** | Turns the bot on (with an https `PUBLIC_URL`). Telegram echoes it on every update. |
 | `TELEGRAM_COMMUNITY_URL`, `X_URL` | no | Extra buttons under the welcome message. |
