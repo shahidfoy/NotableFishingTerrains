@@ -164,3 +164,14 @@ create table if not exists {{schema}}.reward_checkins (
   created_at timestamptz not null default now(),
   primary key (player_id, day)
 );
+
+-- Catch badges (src/catch-badges.js): the Tamamogram badges Tamamo has awarded each player, one row
+-- per player, badge and key mode, so a species the game reports again is not sent to Tamamo again.
+-- Tamamo's own record is the truth (an award is idempotent there too); this only saves the calls.
+create table if not exists {{schema}}.catch_badges (
+  player_id  text not null,                      -- 'tg_<telegram user id>': badges belong to Telegram accounts
+  badge      text not null,                      -- the Tamamo badge key, 'catch-<species id>'
+  mode       text not null check (mode in ('test', 'live')),
+  awarded_at timestamptz not null default now(),
+  primary key (player_id, badge, mode)
+);

@@ -51,6 +51,10 @@ import { isItem } from './catalog.js';
  *   mintOf(paymentId)         -> { paymentId, nft, playerId, item } | null
  *   mintOfNft(nft)            -> { paymentId, nft, playerId, item } | null
  *   mintsFor(playerId)        -> [{ paymentId, nft, item }]
+ *
+ * and for catch badges (src/catch-badges.js), so a badge Tamamo has awarded is not asked for again:
+ *   catchBadgesFor(playerId, mode)      -> the badge keys awarded to this player in that mode
+ *   recordCatchBadge({ playerId, badge, mode })  -> false when it was already recorded
  */
 
 /** Why a confirmed payment cannot be recorded as a purchase, or null when it can. */
@@ -118,6 +122,7 @@ export class FileLedger {
     this.state.checkins ??= {};
     this.state.nftHoldings ??= {};
     this.state.nftMints ??= {};
+    this.state.catchBadges ??= {};
   }
 
   /** Apply a VERIFIED Tamamo webhook event. Never call this with an unchecked body. */
@@ -228,6 +233,18 @@ export class FileLedger {
     return Object.entries(this.state.nftMints)
       .filter(([, m]) => m.playerId === playerId)
       .map(([paymentId, m]) => ({ paymentId, nft: m.nft, item: m.item }));
+  }
+
+  async catchBadgesFor(playerId, mode) {
+    return Object.keys(this.state.catchBadges[`${playerId}|${mode}`] ?? {});
+  }
+
+  async recordCatchBadge({ playerId, badge, mode }) {
+    const mine = this.state.catchBadges[`${playerId}|${mode}`] ??= {};
+    if (mine[badge]) return false;
+    mine[badge] = new Date().toISOString();
+    this.save();
+    return true;
   }
 
   async close() {}

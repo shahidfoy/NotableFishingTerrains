@@ -1,0 +1,14 @@
+{
+  "name": "notable-fishing-terrains-badge-art",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "Renders the catch badge art (one per species) from the game's journal illustrations.",
+  "scripts": {
+    "render": "node render.mjs"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "esbuild": "^0.28.2"
+  }
+}

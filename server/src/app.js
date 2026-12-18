@@ -10,6 +10,7 @@ import { RewardsClient, dailyAmount, parseSchedule, toUnits, utcDay } from './re
 import { WalletProofsClient, isProof, proofDomains } from './wallet-proofs.js';
 import { NFT_RECHECK_MS, NftReader, TonCenterClient, rawAddress, toncenterBaseUrl } from './tamamogram-nfts.js';
 import { isAchievement } from './bot/achievements.js';
+import { CatchBadgeAwarder, keyMode } from './catch-badges.js';
 import { loadAnnouncements } from './bot/announcements.js';
 import { TelegramApi } from './bot/api.js';
 import { Bot } from './bot/bot.js';
@@ -42,6 +43,11 @@ import { FileBotStore, PgBotStore } from './bot/store.js';
  *   POST /api/achievements                   the game reports what this Telegram player has earned;
  *                                            new ones are recorded and the bot messages the player
  *   GET  /api/health                         for the host's health check
+ *
+ * and Tamamogram catch badges (src/catch-badges.js), for Telegram players, when CATCH_BADGES=true:
+ *
+ *   POST /api/badges/catches                 {caught: [species ids]}: the game's journal; awards the
+ *                                            badge of every species not awarded yet
  *
  * and sign-in with Telegram for players outside the Mini App (src/auth.js), with the bot:
  *
@@ -127,6 +133,10 @@ export function createApp(env = process.env, options = {}) {
     nftCollection: String(env.TAMAMOGRAM_NFT_COLLECTION ?? '').trim(),
     toncenterUrl: toncenterBaseUrl(env),
     toncenterApiKey: env.TONCENTER_API_KEY ?? '',
+    // Tamamogram catch badges, one per species (src/catch-badges.js, docs/BADGES.md): off unless
+    // CATCH_BADGES=true. Needs the secret key (it awards) and the bot token (it is how a player's
+    // Telegram account is checked), and Tamamo with badges on (TAMAMO_BADGES_ENABLED, 4.25.0+).
+    catchBadges: env.CATCH_BADGES === 'true',
   };
   const secure = config.publicUrl.startsWith('https://');
   // Postgres when DATABASE_URL is set (production); otherwise a JSON file, for local development.
@@ -150,6 +160,7 @@ export function createApp(env = process.env, options = {}) {
   const botStore = !config.botToken ? null : options.botStore
     ?? (ledger instanceof PgLedger ? new PgBotStore(ledger) : new FileBotStore(env.BOT_DATA_FILE || 'data/bot.json'));
   const bot = botStore ? createBot(env, config, botStore, options, log) : null;
+  const catchBadges = createCatchBadges(config, tamamo, ledger, log);
 
   /**
    * Who is buying, or null when the request claims an identity it cannot prove (answer 401).
@@ -647,6 +658,18 @@ export function createApp(env = process.env, options = {}) {
     return true;
   }
 
+  /** At most 20 badge reports per player per 10 minutes: each can be a Tamamo call per new species. */
+  const badgeReports = new Map();
+  function badgeReportAllowed(playerId) {
+    const now = Date.now();
+    const recent = (badgeReports.get(playerId) ?? []).filter((t) => now - t < 10 * 60_000);
+    if (recent.length >= 20) return false;
+    recent.push(now);
+    badgeReports.set(playerId, recent);
+    if (badgeReports.size > 10_000) badgeReports.delete(badgeReports.keys().next().value);
+    return true;
+  }
+
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://local');
     try {
@@ -736,6 +759,29 @@ export function createApp(env = process.env, options = {}) {
           }
         }
         return send(res, 200, { recorded: fresh, notified });
+      }
+
+      // ---- Catch badges: the game's journal, for the Tamamogram badge of each species -----------
+      if (req.method === 'POST' && url.pathname === '/api/badges/catches') {
+        if (!catchBadges) return send(res, 404, { error: 'CATCH_BADGES_OFF', message: 'Catch badges are not switched on' });
+        if (!String(req.headers['content-type']).startsWith('application/json')) {
+          return send(res, 415, { error: 'INVALID_REQUEST', message: 'Send JSON' });
+        }
+        const playerId = player(req, res);
+        if (playerId === null) return send(res, 401, { error: 'AUTHENTICATION_REQUIRED', message: 'Telegram sign-in could not be verified' });
+        // A badge goes on a Telegram account (Tamamo shows it on that person's profile), and an
+        // anonymous browser id is not one: web players earn them once they sign in with Telegram.
+        if (!playerId.startsWith('tg_')) return send(res, 403, { error: 'SIGN_IN_REQUIRED', message: 'Sign in with Telegram to earn badges' });
+        if (!badgeReportAllowed(playerId)) return send(res, 429, { error: 'RATE_LIMITED', message: 'Too many badge reports, try again later' });
+        let body;
+        try {
+          body = JSON.parse((await readBody(req, 8192)) || '{}');
+        } catch {
+          return send(res, 400, { error: 'INVALID_REQUEST', message: 'Body is not JSON' });
+        }
+        const caught = Array.isArray(body.caught) ? body.caught.slice(0, 200) : [];
+        const result = await catchBadges.report(playerId.slice(3), caught);
+        return send(res, 200, { awarded: result.awarded, pending: result.pending, retry: Boolean(result.stopped) });
       }
 
       if (req.method === 'GET' && url.pathname === '/api/health') return send(res, 200, { ok: true });
@@ -1138,6 +1184,15 @@ function createNftReader(config, tamamo, options, log) {
     fetch: options.fetch,
     log,
   });
+}
+
+/** The catch badge awarder, or null (with a line in the log) when CATCH_BADGES is off or cannot work. */
+function createCatchBadges(config, tamamo, ledger, log) {
+  if (!config.catchBadges) return null;
+  if (!tamamo) return log.warn('CATCH_BADGES=true but TAMAMO_SECRET_KEY is not set: catch badges stay off.'), null;
+  if (!config.botToken) return log.warn('CATCH_BADGES=true but TELEGRAM_BOT_TOKEN is not set (it verifies players): catch badges stay off.'), null;
+  if (!tamamo.badges) return log.warn('CATCH_BADGES=true but @tamamo/sdk is older than 1.9.0 (no badges): run npm install. Catch badges stay off.'), null;
+  return new CatchBadgeAwarder({ badges: tamamo.badges, store: ledger, mode: keyMode(config.secretKey), log });
 }
 
 /** The bot, or null without a webhook secret or an https URL. */
