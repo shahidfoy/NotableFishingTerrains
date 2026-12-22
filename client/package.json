@@ -12,13 +12,13 @@
   },
   "dependencies": {
     "@pixiv/three-vrm": "^3.6.1",
-    "@tamamo/sdk": "^1.7.0",
+    "@tamamo/sdk": "^1.10.0",
     "@tonconnect/ui": "^5.0.1",
     "three": "^0.187.0"
   },
   "devDependencies": {
     "@types/three": "^0.187.0",
-    "typescript": "^7.0.2",
-    "vite": "^8.3.1"
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
   }
 }
