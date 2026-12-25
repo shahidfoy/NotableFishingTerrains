@@ -110,7 +110,7 @@ export function createApp(env = process.env, options = {}) {
     // TOKEN_PAYMENTS=true, and Tamamo must accept the token for the key's mode too (Payments >
     // Settings > Your token). TOKEN_URL is where the shop sends players who have none.
     tokenPayments: env.TOKEN_PAYMENTS === 'true',
-    tokenUrl: env.TOKEN_URL || 'https://tamamogram.com/token/EQDvZinjs0In-011JT-cg2K12XzgZU3s-KphV1X7XyzmgWma',
+    tokenUrl: env.TOKEN_URL || 'https://tamamogram.com/token/EQApVvzjiMRYo0hCV39kB6q5zwPFFZqv8MWsj6omRgmGNVyB',
     // The bot's @username, for sign-in links (t.me/<username>?start=login_...).
     botUsername: (env.TELEGRAM_BOT_USERNAME || 'NotableFishingTerrainsBot').replace(/^@/, ''),
     // Earning $TONFISH from the game's Tamamo rewards pool: off unless REWARDS=true. REWARD_DAILY is
